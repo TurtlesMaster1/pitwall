@@ -74,6 +74,10 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .pc__bar > i { display: block; height: 100%; background: var(--alert); transition: width .15s linear; }
 .cc__h { display: flex; align-items: center; gap: 10px; height: 44px; padding-right: 14px; border-bottom: 1px solid var(--hair); }
 .cc__p { width: 44px; height: 44px; display: grid; place-items: center; background: var(--text); color: var(--on-light); font-size: var(--fs-20); font-weight: var(--fw-black); border-radius: var(--r-3) 0 0 0; flex: none; }
+.cc__lap { display: flex; flex-direction: column; justify-content: center; line-height: 1.1; flex: none; margin-right: -2px; }
+.cc__lap .label { font-size: 10px; }
+.cc__lap b { font-size: var(--fs-16); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.cc__lap b small { font-size: var(--fs-12); font-weight: var(--fw-regular); color: var(--text-2); }
 .cc__nm { font-size: var(--fs-16); font-weight: var(--fw-bold); letter-spacing: .03em; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc__nm small { display: block; font-size: var(--fs-12); font-weight: var(--fw-regular); color: var(--text-2); letter-spacing: 0; margin-top: -3px; }
 .cc__gap { font-size: var(--fs-14); font-weight: var(--fw-semi); white-space: nowrap; }

@@ -269,7 +269,7 @@ export async function openLivery() {
   const status = (cur) => { rm.hidden = !cur; st.textContent = cur ? "Livery on" : "Plain team colour"; };
 
   $("[data-close]").addEventListener("click", m.close);
-  $("[data-designer]").addEventListener("click", async () => { m.close(); (await import("../router.js")).navigate("/livery"); });
+  $("[data-designer]").addEventListener("click", () => { m.close(); location.href = "/livery.html"; });
   $("[data-tpl]").addEventListener("click", async () => {
     try {
       const c = await (await lib()).buildTemplate();

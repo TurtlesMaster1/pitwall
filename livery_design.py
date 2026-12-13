@@ -1,22 +1,25 @@
 """PITWALL Grand Prix livery designs: the editable source of a baked livery PNG.
 
-The livery designer (static/js/ui/pages/livery.js) paints the car in the browser and uploads the result as the usual
-1024 x 1024 PNG (POST /api/my/livery, see server.py clean_png). So that a player can reopen and keep editing, the design
-that made the PNG is stored beside it as one small JSON file, validated here (stdlib only; the routes call nothing else).
+The livery designer (static/livery.html, static/js/livery_gp.js) works like the rally designer: pictures, shapes and text are
+DECALS projected onto the 3-D car. On Save it bakes the car's paint plus every decal into the usual 1024 x 1024 livery PNG
+(POST /api/my/livery, see server.py clean_png), which is all the race and every viewer ever load. So that a player can reopen
+the designer and keep editing, the design that made the PNG is stored beside it as one small JSON file, validated here
+(stdlib only; the routes call nothing else).
 
-    design = {"v": 1,
-              "base":   {"mode": "team" | "solid", "c": "#rrggbb"}            body paint (team = leave the team colours showing)
-              "pat":    {"k": PATTERNS, "c": "#rrggbb", "c2": "#rrggbb", "a": 0.1..1}      one big pattern over the paint
-              "decals": [decal, ...]                                            at most MAX_DECALS, drawn in order, last on top}
-    decal  = {"k": SHAPES | "text" | "img",
-              "view": "R" | "L" | "T"   which sheet view it sits on: right side, left side, top (js/three/livery.js LIV)
-              "u": x, "v": y            centre on that view, metres in the livery sheet frame (x along the car, v up for the
-                                        sides / to the car's right for the top)
-              "w": width, "h": height   metres;  "r": rotation, degrees, as seen from outside;  "o": opacity 0..1
-              "c": "#rrggbb"            colour (shapes and text);  "m": 0|1 also paint the mirror image on the other side;
-              "f": 0|1 flip left-right
-              "s": text (k == "text", up to MAX_TEXT chars);  "fo": FONTS key
-              "d": data URL of a small PNG / WebP / JPEG (k == "img", up to MAX_IMG_CHARS characters, at most MAX_IMGS of them)}
+    design = {"v": 2,
+              "base":   {"mode": "team" | "solid", "c": "#rrggbb"}                      body paint (team = leave the team colours showing)
+              "pat":    {"k": PATTERNS, "c": "#rrggbb", "c2": "#rrggbb", "a": 0.1..1}   one big pattern over the paint
+              "images": [image, ...]     what the decals show, at most MAX_IMAGES
+              "decals": [decal, ...]     at most MAX_DECALS, drawn in list order, last on top}
+    image  = {"k": "img",   "d": data URL of a small PNG / WebP / JPEG (<= MAX_IMG_CHARS), "name": label}
+           | {"k": "shape", "s": SHAPES key, "c": "#rrggbb", "name": label}
+           | {"k": "text",  "s": the text (<= MAX_TEXT chars), "fo": FONTS key, "c": "#rrggbb", "name": label}
+    decal  = {"i": index into images
+              "p": [x, y, z]   centre of the projector on the car, the NOVA car frame (metres: +X forward, +Y up, +Z to the car's right)
+              "n": [x, y, z]   outward surface normal there (the projector looks along -n)
+              "r": roll, radians, turning the picture about n;  "w": width, "h": height, metres on the body
+              "d": half-depth of the projector box, metres: how far off the plane a surface still gets paint
+              "o": opacity 0..1;  "f": 0|1 flip left-right;  "m": 0|1 also paint the mirror image on the other side (z -> -z)}
 
 Stored as <root>/<user>.design.json = the design plus {"rev": ms timestamp that only grows, "liv": version tag of the livery PNG
 it was saved with}. If the player later uploads a raw PNG the tags differ and the designer says the design is out of date.
@@ -28,21 +31,21 @@ import os
 import re
 import time
 
-MAX_DECALS = 30
-MAX_IMGS = 4
+MAX_DECALS = 24
+MAX_IMAGES = 8
 MAX_TEXT = 24
-MAX_IMG_CHARS = 60_000
-MAX_BODY = 330_000                  # a whole POST body
+MAX_IMG_CHARS = 100_000
+MAX_IMG_TOTAL = 500_000
+MAX_BODY = 700_000                  # a whole POST body
 MIN_GAP = 3.0                       # seconds between two saves by one user
 MAX_PER_HOUR = 60
 
 SHAPES = ("rect", "round", "circle", "ring", "tri", "chevron", "diamond", "star", "bolt", "cross", "wave")
 PATTERNS = ("none", "stripe", "twin", "band", "fade", "nose", "diag")
 FONTS = ("display", "sans", "condensed", "mono", "serif", "script")
-VIEWS = ("R", "L", "T")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 IMG_RE = re.compile(r"^data:image/(png|webp|jpeg);base64,([A-Za-z0-9+/]+={0,2})$")
-LIMITS = {"u": (-4.0, 4.0), "v": (-2.0, 2.0), "w": (0.01, 6.0), "h": (0.01, 6.0), "r": (-180.0, 180.0), "o": (0.0, 1.0)}
+LIMITS = {"w": (0.02, 6.0), "h": (0.02, 6.0), "d": (0.02, 1.5), "o": (0.0, 1.0)}
 
 
 class DesignError(ValueError):
@@ -59,6 +62,12 @@ def _clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
+def _vec(v, what):
+    if not isinstance(v, (list, tuple)) or len(v) != 3:
+        raise DesignError("%s must be a list of 3 numbers" % what)
+    return [_num(x, what) for x in v]
+
+
 def _color(v, what, default=None):
     if v is None and default is not None:
         return default
@@ -71,19 +80,48 @@ def _flag(v):
     return 1 if v in (1, True) else 0
 
 
+def _label(v, default):
+    s = "".join(ch for ch in str(v if v is not None else "") if ch.isprintable()).strip()[:24]
+    return s or default
+
+
 def _image(d):
     m = IMG_RE.match(d) if isinstance(d, str) and len(d) <= MAX_IMG_CHARS else None
     if not m:
-        raise DesignError("an image decal must be a small PNG, WebP or JPEG (up to %d KB)" % (MAX_IMG_CHARS // 1024))
+        raise DesignError("a picture must be a small PNG, WebP or JPEG (up to %d KB)" % (MAX_IMG_CHARS // 1000))
     try:
         raw = base64.b64decode(m.group(2), validate=True)
     except ValueError:
-        raise DesignError("image decal is not valid base64")
+        raise DesignError("picture is not valid base64")
     kind = m.group(1)
     ok = (raw[:8] == b"\x89PNG\r\n\x1a\n" if kind == "png" else raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" if kind == "webp" else raw[:2] == b"\xff\xd8")
     if not ok:
-        raise DesignError("image decal does not look like a %s" % kind.upper())
+        raise DesignError("picture does not look like a %s" % kind.upper())
     return d
+
+
+def _clean_image(i, im):
+    if not isinstance(im, dict):
+        raise DesignError("image %d is not an object" % (i + 1))
+    k = im.get("k")
+    if k == "img":
+        return {"k": "img", "d": _image(im.get("d")), "name": _label(im.get("name"), "Image")}
+    if k == "shape":
+        if im.get("s") not in SHAPES:
+            raise DesignError("image %d: unknown shape" % (i + 1))
+        return {"k": "shape", "s": im["s"], "c": _color(im.get("c"), "shape colour", "#ffffff"), "name": _label(im.get("name"), "Shape")}
+    if k == "text":
+        s = im.get("s")
+        if not isinstance(s, str):
+            raise DesignError("image %d: text is missing" % (i + 1))
+        s = "".join(ch for ch in s if ch.isprintable())[:MAX_TEXT]
+        if not s.strip():
+            raise DesignError("image %d: text is empty" % (i + 1))
+        fo = im.get("fo", "display")
+        if fo not in FONTS:
+            raise DesignError("image %d: unknown font" % (i + 1))
+        return {"k": "text", "s": s, "fo": fo, "c": _color(im.get("c"), "text colour", "#ffffff"), "name": _label(im.get("name"), s)}
+    raise DesignError("image %d: unknown kind" % (i + 1))
 
 
 def validate(doc):
@@ -94,48 +132,39 @@ def validate(doc):
     mode = base.get("mode", "team")
     if mode not in ("team", "solid"):
         raise DesignError("base.mode must be team or solid")
-    out = {"v": 1, "base": {"mode": mode, "c": _color(base.get("c"), "base colour", "#c8ccd2")}}
+    out = {"v": 2, "base": {"mode": mode, "c": _color(base.get("c"), "base colour", "#c8ccd2")}}
     pat = doc.get("pat") if isinstance(doc.get("pat"), dict) else {}
     k = pat.get("k", "none")
     if k not in PATTERNS:
         raise DesignError("unknown pattern")
     out["pat"] = {"k": k, "c": _color(pat.get("c"), "pattern colour", "#ffffff"), "c2": _color(pat.get("c2"), "pattern colour", "#111111"),
                   "a": round(_clamp(_num(pat.get("a", 0.5), "pattern size"), 0.1, 1.0), 3)}
-    decals = doc.get("decals", [])
-    if not isinstance(decals, list):
-        raise DesignError("decals must be a list")
+    images, decals = doc.get("images", []), doc.get("decals", [])
+    if not isinstance(images, list) or not isinstance(decals, list):
+        raise DesignError("images and decals must be lists")
+    if len(images) > MAX_IMAGES:
+        raise DesignError("at most %d different pictures" % MAX_IMAGES)
     if len(decals) > MAX_DECALS:
         raise DesignError("at most %d decals" % MAX_DECALS)
-    imgs, items = 0, []
-    for i, d in enumerate(decals):
+    out["images"] = [_clean_image(i, im) for i, im in enumerate(images)]
+    if sum(len(im.get("d", "")) for im in out["images"]) > MAX_IMG_TOTAL:
+        raise DesignError("the pictures are too big together: use smaller or simpler ones")
+    items = []
+    for j, d in enumerate(decals):
         if not isinstance(d, dict):
-            raise DesignError("decal %d is not an object" % (i + 1))
-        kind = d.get("k")
-        if kind not in SHAPES + ("text", "img"):
-            raise DesignError("decal %d: unknown kind" % (i + 1))
-        if d.get("view") not in VIEWS:
-            raise DesignError("decal %d: view must be R, L or T" % (i + 1))
-        c = {"k": kind, "view": d["view"]}
-        for key in ("u", "v", "w", "h", "r", "o"):
-            c[key] = round(_clamp(_num(d.get(key, 1.0 if key == "o" else 0.0), key), *LIMITS[key]), 4)
-        c["c"] = _color(d.get("c"), "decal colour", "#ffffff")
-        c["m"], c["f"] = _flag(d.get("m")), _flag(d.get("f"))
-        if kind == "text":
-            s = d.get("s")
-            if not isinstance(s, str):
-                raise DesignError("decal %d: text is missing" % (i + 1))
-            s = "".join(ch for ch in s if ch.isprintable())[:MAX_TEXT]
-            if not s.strip():
-                raise DesignError("decal %d: text is empty" % (i + 1))
-            fo = d.get("fo", "display")
-            if fo not in FONTS:
-                raise DesignError("decal %d: unknown font" % (i + 1))
-            c["s"], c["fo"] = s, fo
-        elif kind == "img":
-            imgs += 1
-            if imgs > MAX_IMGS:
-                raise DesignError("at most %d image decals" % MAX_IMGS)
-            c["d"] = _image(d.get("d"))
+            raise DesignError("decal %d is not an object" % (j + 1))
+        i = d.get("i")
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(images):
+            raise DesignError("decal %d: it must show one of the pictures" % (j + 1))
+        p = [round(_clamp(x, -6.0, 6.0), 4) for x in _vec(d.get("p"), "p")]
+        n = _vec(d.get("n"), "n")
+        ln = math.sqrt(sum(x * x for x in n))
+        if ln < 0.5 or ln > 2.0:
+            raise DesignError("n must be a unit vector")
+        c = {"i": i, "p": p, "n": [round(x / ln, 5) for x in n], "r": round(_clamp(_num(d.get("r", 0.0), "r"), -7.0, 7.0), 4)}
+        for key, (lo, hi) in LIMITS.items():
+            c[key] = round(_clamp(_num(d.get(key, 1.0 if key == "o" else 0.3), key), lo, hi), 4)
+        c["f"], c["m"] = _flag(d.get("f")), _flag(d.get("m"))
         items.append(c)
     out["decals"] = items
     return out
@@ -163,7 +192,7 @@ def save(root, user, design, liv_ver):
 
 
 def load(root, user):
-    """-> the stored record ({"v", "base", "pat", "decals", "rev", "liv"}) or None."""
+    """-> the stored record (the design plus "rev" and "liv") or None."""
     try:
         with open(path(root, user), "r", encoding="utf-8") as f:
             rec = json.load(f)

@@ -961,14 +961,19 @@ class Car:
         if self.status == "pit_in":
             # stop at the box (or short of it while the teammate is in it: one box per team)
             taken = self.box_wait(bu)
-            dist = (bu - BOX_QUEUE_M if taken else bu) - self.pit_u
+            stop_u = bu - BOX_QUEUE_M if taken else bu
+            ahead = SIM.lane_ahead(self)
+            blocked = ahead is not None and ahead - V2["pit_queue_gap"] < stop_u
+            if blocked:
+                stop_u = ahead - V2["pit_queue_gap"]
+            dist = stop_u - self.pit_u
             v_stop = math.sqrt(max(0.0, 2 * 9.0 * max(dist, 0)))
             target = min(lim, v_stop)
             if self.pit_v > target:
                 self.pit_v = max(target, self.pit_v - 30.0 * dt)
             else:
                 self.pit_v = min(target, self.pit_v + 10.0 * dt)
-            if taken:
+            if taken or blocked:
                 if dist <= 0.05:
                     self.pit_v = 0.0
             elif dist <= 0.05:
@@ -1004,7 +1009,15 @@ class Car:
                 self.damage = 0.0
                 self.status = "pit_out"
         elif self.status == "pit_out":
-            self.pit_v = min(lim, self.pit_v + 9.0 * dt)
+            target = lim
+            ahead = SIM.lane_ahead(self)
+            if ahead is not None:
+                room = max(0.0, ahead - V2["pit_queue_gap"] - self.pit_u)
+                target = min(lim, math.sqrt(max(0.0, 2 * 9.0 * room)), room / max(dt, 1e-3))
+            if self.pit_v > target:
+                self.pit_v = max(target, self.pit_v - 30.0 * dt)
+            else:
+                self.pit_v = min(target, self.pit_v + 9.0 * dt)
             if self.pit_u >= track.pit_len - 0.5:
                 # release onto the track
                 self.status = "track"
@@ -1842,11 +1855,23 @@ class Sim:
         return self.clock() < self.start_at
 
     def lane_ahead(self, car):
-        """pit_u of the nearest car ahead of `car` in the pit lane (still moving in it), or None."""
+        """pit_u of the nearest car ahead of `car` in the pit lane (still moving in it), or None.
+        When 2+ cars of the same team are pitting (pit_in/boxed) at the same time during live racing,
+        their boxed car also blocks the lane so other cars behind them cannot get past."""
+        double_teams = set()
+        if self.clock() >= self.start_at and self.phase != "quali":
+            counts = {}
+            for o in self.cars.values():
+                if o.status in ("pit_in", "boxed") and not self.car_held(o):
+                    counts[o.owner] = counts.get(o.owner, 0) + 1
+            double_teams = {owner for owner, n in counts.items() if n >= 2}
         best = None
         for o in self.cars.values():
-            if o is car or o.status not in ("pit_in", "pit_out"):
+            if o is car:
                 continue
+            if o.status not in ("pit_in", "pit_out"):
+                if not (o.status == "boxed" and o.owner in double_teams and not self.car_held(o)):
+                    continue
             if o.pit_u > car.pit_u and (best is None or o.pit_u < best):
                 best = o.pit_u
         return best
@@ -1871,6 +1896,8 @@ class Sim:
                 continue
             if o.status == "pit_in" and o.owner == car.owner and o.slot == car.slot and o.pit_u < bu:
                 continue        # the teammate queued for this box: it waits for us, it can't be hit
+            if o.pit_u < bu and o.pit_v < 0.1:
+                continue        # stopped behind us in the queue: it waits for us to pull out, it can't be hit
             gap = bu - o.pit_u
             if -6.0 <= gap <= behind and (gap <= 6.0 or gap / max(o.pit_v, 0.1) < secs):
                 return True

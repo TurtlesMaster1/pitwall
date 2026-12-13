@@ -544,6 +544,42 @@ function build() {
       }
     }
   }
+  // Covered pedestrian crossing on a secondary straight. Put the stair towers
+  // outside both fences and reserve their footprints before planting trees.
+  if (T.id?.startsWith("gen-")) {
+    const tower = W + 6;
+    for (let i = Math.floor(n * 0.32); i < n * 0.76; i += 4) {
+      if (T.curvature.slice(i - 20, i + 21).some(k => Math.abs(k) > 0.0015)) continue;
+      const ends = [-tower, tower].map(d => offset(cl, i, d));
+      if (!ends.every(([x, y]) => clearOf(x, y, tower - 2))) continue;
+
+      const bridge = new THREE.Group();
+      const steel = std({ color: 0x263442, roughness: 0.45, metalness: 0.5 });
+      const panel = std({ color: 0xe2e6e8, roughness: 0.6 });
+      const glass = std({ color: 0x41647b, roughness: 0.18, metalness: 0.4 });
+      const trim = std({ color: 0xf05b30 });
+      function part(material, width, height, length, y, z = 0) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, length), material);
+        mesh.position.set(0, y, z);
+        mesh.castShadow = mesh.receiveShadow = true;
+        bridge.add(mesh);
+      }
+      for (const z of [-tower, tower]) {
+        part(panel, 5, 10, 5, 5, z);
+        part(steel, 5.4, 0.4, 5.4, 10, z);
+      }
+      part(steel, 4, 0.8, tower * 2, 6.8);
+      part(trim, 4.1, 0.25, tower * 2, 7.3);
+      part(glass, 3.6, 2.2, tower * 2, 8.5);
+      for (let z = -24; z <= 24; z += 4) part(steel, 3.8, 2.2, 0.18, 8.5, z);
+      part(panel, 4.4, 0.35, tower * 2, 9.75);
+      bridge.position.set(cl[i][0], 0, -cl[i][1]);
+      bridge.rotation.y = T.heading[i];
+      scene.add(bridge);
+      for (const [x, y] of ends) addPt(x, y);
+      break;
+    }
+  }
   // photo: blade grass around the camera. Everything laid on top of the ground plane (asphalt, kerbs, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
   if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {

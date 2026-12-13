@@ -1,13 +1,4 @@
-"""Seeded track generator.
-
-Shape: a star-shaped loop of control points around a centre (angles strictly increasing, so it never
-crosses itself), counter-clockwise so the pit lane (right side) is on the outside. The widest gap becomes
-the main straight (collinear points); track types change point count, radius wobble and corner pockets.
-Then the existing Catmull-Rom + resample pipeline, scaled into the type's length band, and checks:
-length, minimum radius, curvature change, clearance between parts of the track, a straight pit/grid
-section around the line, at least two DRS straights, enough corners (some right-handers), and a lap-time
-model in a sane band. A track that fails is regenerated from a derived seed; after 60 tries -> Classic.
-"""
+"""Seeded circuits assembled from independently varied sectors and checked for racing."""
 import datetime
 import math
 import random
@@ -15,17 +6,16 @@ import re
 
 import numpy as np
 
-from track import Track, PIT_OFFSET
+from track import Track, PIT_OFFSET, _resample
 
 TYPES = {
-    #            points   wobble  length km     pockets  min radius  DRS straights
-    "power":     ((9, 12), 0.22, (4.6, 5.6), (1, 2), 40.0, 2),
-    "technical": ((15, 20), 0.36, (3.8, 4.6), (2, 3), 22.0, 1),
-    "flowing":   ((10, 13), 0.28, (4.4, 5.4), (1, 2), 45.0, 2),
-    "street":    ((14, 18), 0.34, (3.8, 4.4), (2, 4), 18.0, 1),
-    "mixed":     ((12, 16), 0.30, (4.2, 5.2), (1, 2), 30.0, 2),
+    # sector pool, smoothing distance (m), length (km), minimum radius (m), DRS zones
+    "power": (("coast", "dogleg", "hook", "esses"), (75, 110), (4.6, 5.6), 40.0, 2),
+    "technical": (("infield", "switchback", "esses", "hook"), (62, 92), (3.8, 4.6), 22.0, 1),
+    "flowing": (("esses", "coast", "switchback", "dogleg"), (95, 135), (4.4, 5.4), 45.0, 2),
+    "street": (("blocks", "infield", "dogleg", "switchback"), (52, 80), (3.8, 4.4), 18.0, 1),
+    "mixed": (("coast", "hook", "infield", "esses", "switchback", "dogleg"), (75, 105), (4.2, 5.2), 30.0, 2),
 }
-STRAIGHT_M = 1180.0      # main straight: the pit lane (420 m before the line, 270 after) + grid fit inside it
 # Venues: invented places, named the way real circuits are (Monza, Suzuka, Interlagos): just the place, no
 # "Speedway" / "Ring" / "Street Circuit". By race slot the names go round the whole list (16 races a day: no repeat
 # within a day, each name back every 4 days).
@@ -51,39 +41,57 @@ def track_name(race_id=None, seed=0):
     return VENUES[seed % len(VENUES)]
 
 
+# Routes from the end of the pit straight to the back straight, in metres.
+# Either side can be driven in reverse and reflected to form the return sector.
+SECTORS = {
+    "esses": [(620, 0), (805, 225), (520, 455), (740, 700), (520, 960)],
+    "hook": [(620, 0), (810, 320), (150, 530), (420, 960)],
+    "dogleg": [(620, 0), (950, 480), (565, 580), (490, 960)],
+    "infield": [(620, 0), (710, 300), (165, 330), (215, 640), (650, 700), (555, 960)],
+    "coast": [(620, 0), (890, 260), (840, 610), (520, 960)],
+    "switchback": [(620, 0), (780, 240), (405, 430), (570, 650), (285, 960)],
+    "blocks": [(620, 0), (620, 320), (270, 320), (270, 620), (645, 620), (645, 960)],
+}
+
+
 def _shape(rng, ttype, target):
-    """Control loop (counter-clockwise, unit radius) with the main straight along the bottom, heading east."""
-    (n0, n1), wob, _, (p0, p1), _, _ = TYPES[ttype]
-    scale = target / (2 * math.pi * 0.95)
-    beta = math.asin(min(0.94, STRAIGHT_M / (2 * scale) * rng.uniform(1.0, 1.12)))   # straight long enough
-    a_lo, a_hi = -math.pi / 2 + beta, 3 * math.pi / 2 - beta   # the rest of the loop, CCW from the straight's end
-    n = rng.randint(n0, n1)
-    step = (a_hi - a_lo) / (n + 1)
-    ang = [a_lo + step * (i + 1) + rng.uniform(-0.3, 0.3) * step for i in range(n)]
-    rad = [1.0 + rng.uniform(-wob, wob) for _ in range(n)]
-    for _ in range(rng.randint(p0, p1)):                      # pockets: inward dips -> hairpins / right-handers
-        k = rng.randrange(1, n - 1)
-        rad[k] *= rng.uniform(0.6, 0.78)
-    y0 = -math.cos(beta)
-    A, B = (-math.sin(beta), y0), (math.sin(beta), y0)
-    straight = [(A[0] + (B[0] - A[0]) * u, y0) for u in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)]
-    pts = straight + [(r * math.cos(a), r * math.sin(a)) for r, a in zip(rad, ang)]
-    start = (A[0] + (B[0] - A[0]) * 0.6, y0)                  # the line: pit entry 420 m before, exit 270 m after
-    return pts, start
+    pool, rounding, *_ = TYPES[ttype]
+    first, last = rng.sample(pool, 2)
+    shear = rng.uniform(-0.32, 0.32)
 
+    def sector(name, side):
+        height = rng.uniform(0.81, 1.19)
+        width = rng.uniform(0.86, 1.16)
+        points = []
+        for x, y in SECTORS[name]:
+            if y not in (0, 960):
+                y += rng.uniform(-55, 55)
+                x += rng.uniform(-65, 65)
+            points.append((side * x * width + shear * y, height * y))
+        return points
 
-def _smooth(pts, keep, iters):
-    """Laplacian smoothing of a closed dense polyline, except points flagged in `keep` (the straight)."""
-    P = np.array(pts, dtype=float)
-    keep = np.asarray(keep)
-    for _ in range(iters):
-        Q = 0.25 * np.roll(P, 1, 0) + 0.5 * P + 0.25 * np.roll(P, -1, 0)
-        P[~keep] = Q[~keep]
-    return [tuple(p) for p in P]
+    east, west = sector(first, 1), sector(last, -1)
+    route = east + west[::-1]
+    if ttype in ("technical", "street") and rng.random() < 0.7:
+        # Break up the back straight with an offset left-right combination.
+        a, b = np.array(east[-1]), np.array(west[-1])
+        route[len(east):len(east)] = [a + (b - a) * u + (0, dy) for u, dy in
+                                      ((0.28, 0), (0.48, -205), (0.72, -205))]
 
-
-def _scale(pts, start, k):
-    return [(x * k, y * k) for x, y in pts], (start[0] * k, start[1] * k)
+    # Round vertices over a fixed distance along the road. A periodic Gaussian
+    # gives progressive turn-in and leaves the middle of long straights flat.
+    samples, _ = _resample(route, 5.0)
+    sigma = rng.uniform(*rounding) / 5
+    radius = math.ceil(4 * sigma)
+    kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    kernel /= kernel.sum()
+    x, y = np.array(samples).T
+    smooth = np.column_stack([np.convolve(np.pad(axis, radius, mode="wrap"), kernel, "valid")
+                              for axis in (x, y)])
+    length = np.linalg.norm(smooth - np.roll(smooth, 1, axis=0), axis=1).sum()
+    scale = target / length
+    line = west[0][0] + 0.57 * (east[0][0] - west[0][0])
+    return (smooth * scale).tolist(), (line * scale, 0.0)
 
 
 def lap_model(t, mu=1.75 * 0.92, kd=0.00265, kdrag=0.00098, power=760e3, mass=800.0):
@@ -107,7 +115,7 @@ def lap_model(t, mu=1.75 * 0.92, kd=0.00265, kdrag=0.00098, power=760e3, mass=80
 
 def check(t, ttype):
     """-> (ok, reason, stats)."""
-    _, _, (lmin, lmax), _, rmin, ndrs = TYPES[ttype]
+    _, _, (lmin, lmax), rmin, ndrs = TYPES[ttype]
     L, n = t.length, t.n
     k = np.array(t.k)
     ds = L / n
@@ -152,7 +160,7 @@ def check(t, ttype):
             cur = 0
     if sum(r >= 400.0 for r in runs) < ndrs:
         return False, "too few DRS straights", {}
-    # corners: peaks of |k| above 1/150, at least two right-handers
+    # Count distinct curvature peaks above 1/260, including a right-hander.
     peaks = [i for i in range(n) if abs(k[i]) > 1 / 260 and abs(k[i]) >= abs(k[i - 1]) and abs(k[i]) > abs(k[(i + 1) % n])]
     if not 5 <= len(peaks) <= 24:
         return False, "%d corners" % len(peaks), {}
@@ -169,26 +177,7 @@ def candidate(seed, ttype):
     rng = random.Random(seed)
     lmin, lmax = TYPES[ttype][2]
     target = rng.uniform(lmin, lmax) * 1000
-    pts, start = _shape(rng, ttype, target)
-    pts, start = _scale(pts, start, target / (2 * math.pi * 0.95))   # roughly the right size first
-    from track import _catmull, _resample
-    coarse, _ = _resample(_catmull(pts, samples=40), 10.0)     # smooth on a 10 m polyline (fast, wide)
-    x0, x1 = pts[0][0], pts[5][0]
-    y0 = start[1]
-    band = 0.08 * (x1 - x0)
-    keep = []
-    for i, p in enumerate(coarse):           # snap the spline's bow back onto the straight, and pin it there
-        near = x0 <= p[0] <= x1 and abs(p[1] - y0) < band
-        if near:
-            coarse[i] = (p[0], y0)
-        keep.append(near and x0 + 0.2 * (x1 - x0) <= p[0] <= x1 - 0.15 * (x1 - x0))   # ends ease into the corners
-    smooth = {"flowing": 450, "power": 400, "mixed": 420, "technical": 480, "street": 380}[ttype]
-    coarse = _smooth(coarse, keep, smooth)                      # ~ +-(sqrt(iters/2)*10 m) of rounding
-    dense, _ = _resample(_catmull(coarse, samples=3), 4.0)
-    for _ in range(2):                                            # exactly the target length
-        t = Track(dense, start, dense=True)
-        f = target / t.length
-        dense, start = [(x * f, y * f) for x, y in dense], (start[0] * f, start[1] * f)
+    dense, start = _shape(rng, ttype, target)
     meta = {"id": "gen-%d" % (seed % 10 ** 12), "type": ttype, "seed": seed % 10 ** 12,
             "name": track_name(seed=seed),
             "scenery_seed": (seed // 7) % 10 ** 9}

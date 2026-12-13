@@ -17,7 +17,8 @@ into one atlas, the grass clumps and soil textures cropped and resized.
 `../textures/gravel_albedo.jpg` and `../textures/gravel_normal.jpg` are generated (Voronoi stones over noise), not
 taken from anywhere.
 
-## Not in the repository
+## Rally car
 
-`rally_car.glb` is not committed: the model it was converted from came without a licence. Without it the viewer
-draws a simple box car (`car_model.js` falls back by itself).
+`rally_car.glb` was converted from a free Hyundai i20 WRC model downloaded from vecarz.com. No licence file came
+with the download. Changes: converted to glTF, split into the nodes the game uses (`body` and four wheels) and
+compressed into one file. If it is missing, `car_model.js` falls back to a simple box car.

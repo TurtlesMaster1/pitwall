@@ -18,6 +18,7 @@ import random
 import threading
 import time
 
+from rally import build as BUILD
 from rally import controls as ctl
 from rally import dustcloud
 from rally import obstacles as obs
@@ -331,6 +332,7 @@ class RallySim:
                 "race_distance": st.length * self.rules["laps"], "surfaces": {k: round(v / tot, 3) for k, v in surf.items()},
                 "jumps": len(st.jumps), "crests": len(st.crests), "half_width_min": min(st.HW),
                 "repairs": self.phase == "service", "setup_keys": list(SETUP_DEFAULT), "tyres": list(TYRES),
+                "build": dict(BUILD.describe(), levels={str(e.id): dict(e.car.build) for e in self.entries.values()}),
                 "damage": {str(e.id): round(e.car.damage, 3) for e in self.entries.values()},
                 "components": {str(e.id): {k: round(v, 3) for k, v in e.car.parts.items()} for e in self.entries.values()}}
 
@@ -538,11 +540,26 @@ class RallySim:
             self.drivers.push(self, world)
         return world
 
+    def apply_build(self, e, lv):
+        """the car build for the next stage (rally/build.py): the page's saved build (<user>.build.json), or the technician's
+        setup()["build"], whichever choose() says; an invalid one runs the neutral car with a note in the bot log"""
+        d = self.drivers
+        t = getattr(d, "by_car", {}).get(e.id)
+        path = getattr(t, "build_path", None)
+        fl, locked, ferr = BUILD.load_file(path) if path else (None, False, None)
+        if ferr:
+            d.note(e.id, "[build] " + ferr)
+        levels, note = BUILD.choose(fl, locked, lv.get("build") if isinstance(lv, dict) else None)
+        e.car.apply_build(levels)
+        if note:
+            d.note(e.id, "[build] " + note)
+
     def apply_setups(self):
         if not self.drivers:
             return
         for e in self.entries.values():
             lv = self.drivers.setup(e.id)
+            self.apply_build(e, lv)
             if not lv:
                 continue
             ok, err = validate_setup(lv)
@@ -1156,7 +1173,7 @@ class RallySim:
             "car_behind": e.car_behind, "gap_behind": e.gap_behind, "race_gap": e.gap_leader, "leader_gap": e.gap_leader,
             "laps_behind_leader": e.laps_behind, "battery": 0.0,
             "ers": {"soc": 0.0, "capacity_mj": 0.0, "deployed_lap_mj": 0.0, "deploy_left_mj": 0.0, "power_kw": 0.0},
-            "setup": dict(c.setup), "mass": RP["mass"], "penalty_s": e.penalty, "penalty_served_s": 0.0,
+            "setup": dict(c.setup), "build": dict(c.build), "mass": RP["mass"], "penalty_s": e.penalty, "penalty_served_s": 0.0,
             "track_limits": 0, "off_track": abs(c.lat) > st.HW[i], "drs_zone": False, "drs_available": False,
             # ---- rally: the third dimension
             "z": c.pz, "vz": c.vz, "pitch": pitch, "roll": roll, "yaw": yaw,
@@ -1245,7 +1262,7 @@ class RallySim:
                 d = {"id": e.id, "name": e.name, "owner": e.owner, "num": e.num, "color": e.color, "status": e.status,
                      "house": e.house, "late": e.late, "order": e.start_order, "pos": e.pos,
                      "time": e.stage_time(now), "pen": e.penalty, "splits": e.splits, "reason": e.reason,
-                     "dmg": round(c.damage, 3), "parts": {k: round(v, 2) for k, v in c.parts.items()}, "totalled": c.totalled, "crush": round(c.crush, 2), "dents": c.dents, "scratches": c.scratches, "tyre": c.tyre, "rec": e.recoveries,
+                     "dmg": round(c.damage, 3), "parts": {k: round(v, 2) for k, v in c.parts.items()}, "totalled": c.totalled, "crush": round(c.crush, 2), "dents": c.dents, "scratches": c.scratches, "tyre": c.tyre, "build": c.build, "rec": e.recoveries,
                      "lap": min(self.rules["laps"], e.laps + 1), "laps": e.laps,
                      "last": e.lap_times[-1] if e.lap_times else None, "best": min(e.lap_times) if e.lap_times else None,
                      "gap": e.gap_leader, "int": e.gap_ahead, "down": e.down if e.status == "finished" else e.laps_behind,

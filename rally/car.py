@@ -15,6 +15,8 @@ import math
 import random
 import zlib
 
+from rally import build as BUILD
+
 G = 9.81
 # component health, each 0 (fine) .. 1 (wrecked). Engine, transmission and steering are the vital three: the car drives
 # on while any of them has something left, and is only towed when all three are completely wrecked, or when the engine is
@@ -70,6 +72,7 @@ TYRES = {
 }
 SUSP_KEYS = ("susp_fl", "susp_fr", "susp_rl", "susp_rr")
 WHEEL_KEYS = ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr")
+SUSP_WHEEL = frozenset(SUSP_KEYS + WHEEL_KEYS)      # the parts the car build's suspension strength protects
 CDOT_LP = 1.0 - math.exp(-(1.0 / 240.0) / 0.02)   # damper-speed low-pass per 240 Hz tick
 KNEE_B, KNEE_R, DIGR = 1.5, 99.0, 0.40            # damper knee speeds (m/s, bump / rebound) and the slope beyond them
 RELAX_INV = 1.0 / 0.15                               # 1 / tyre relaxation length (m)
@@ -138,12 +141,17 @@ class RallyCar:
         self.setup = dict(SETUP_DEFAULT)
         self.tyre = "gravel"
         self.next_tyre = "gravel"
+        self.build = dict(BUILD.NEUTRAL)             # the car build (rally/build.py): hardware bought under a cost cap
+        self.bfx = BUILD.effects(self.build)
         self.apply_setup(self.setup)
         self.reset_state()
 
     def apply_setup(self, lv):
         self.setup = {k: lv.get(k, 5) for k in SETUP_KEYS}
         e = setup_effects(self.setup)
+        bx = self.bfx                                 # the build is the hardware, the tuning setup trims within it
+        e["travel"] += bx["travel"]
+        e["cg_up"] += bx["cg_up"]
         self.fx = e
         m = RP["mass"]
         a = RP["cg_to_front"]
@@ -160,6 +168,12 @@ class RallyCar:
         self.body_pts = [(x, y, z) for x in (L - 0.15, -L + 0.1) for y in (W, -W) for z in (bot, top)] + \
                         [(0.0, W, bot), (0.0, -W, bot), (L, 0.0, bot + 0.18), (-L, 0.0, bot + 0.2)]
         self.max_steer = e["max_steer"]
+
+    def apply_build(self, levels):
+        """a validated car build (rally.build.validate) -> the car's hardware; the tuning setup is re-applied on top"""
+        self.build = dict(levels)
+        self.bfx = BUILD.effects(self.build)
+        self.apply_setup(self.setup)
 
     def reset_state(self):
         self.px = self.py = self.pz = 0.0
@@ -247,7 +261,7 @@ class RallyCar:
         old = p[name]
         if name == "engine" and not self.totalled:
             v *= ENGINE_TOUGH
-        n = old + v
+        n = old + (v * self.bfx["damage"] if name in SUSP_WHEEL else v)     # car build: tougher suspension and wheels
         p[name] = 1.0 if n > 1.0 else n
         if name == "engine" and p[name] >= 1.0 and old < 1.0 and not self.totalled and p["transmission"] < 1.0 and p["steering"] < 1.0:
             self.engine_first = True
@@ -518,7 +532,7 @@ class RallyCar:
         return ((m10 - m01) / S, (m02 + m20) / S, (m12 + m21) / S, 0.25 * S)
 
     def grip_factor(self, surface):
-        return TYRES.get(self.tyre, TYRES["gravel"]).get(surface, 1.0) * (1.0 - 0.12 * self.wear) * getattr(self, "grip_scale", 1.0)
+        return TYRES.get(self.tyre, TYRES["gravel"]).get(surface, 1.0) * (1.0 - 0.12 * self.wear) * getattr(self, "grip_scale", 1.0) * self.bfx["grip"]
 
     # ------------------------------------------------------------ the gearbox
     def _drive(self, dt, v_long, wheel_spin):
@@ -551,7 +565,7 @@ class RallyCar:
             return thr * 6300.0 * emul * tmul
         if self.gear == -1:
             self.gear = 1
-        gears = RP["gears"]
+        gears = RP["gears"] if self.bfx["top"] == 1.0 else RP["gears"][:-1] + [RP["gears"][-1] / self.bfx["top"]]   # build: engine power = a taller top gear
         gmax = max(1, int(round(len(gears) * (1.0 - 0.55 * trn))))
         st_ = RP["shift_time"] * (1.0 + 3.0 * trn)
         if self.gear_cmd is not None:                              # manual
@@ -622,7 +636,7 @@ class RallyCar:
         pull = 0.04 * sth * self.steer_dir + 0.03 * ((P["susp_fl"] + P["wheel_fl"] + P["wheel_rl"]) - (P["susp_fr"] + P["wheel_fr"] + P["wheel_rr"]))
         tgt = _clamp(cmd * self.max_steer * (1.0 - 0.6 * sth) + pull, -self.max_steer, self.max_steer)
         ds = tgt - self.steer
-        mx = RP["steer_rate"] * (1.0 - 0.4 * sth) * dt
+        mx = RP["steer_rate"] * self.bfx["steer_rate"] * (1.0 - 0.4 * sth) * dt
         self.steer += ds if -mx < ds < mx else (mx if ds > 0 else -mx)
         cd, sd = math.cos(self.steer), math.sin(self.steer)
 
@@ -781,7 +795,7 @@ class RallyCar:
             else:
                 b_req = brk * (bf if k < 2 else 1 - bf) * 0.5 + hb_f
                 b_req = min(b_req, 0.90 * Fmax)            # ABS: leaves some grip to steer with
-                opp = b_req + (surf["roll"] * (1.0 + 6.0 * wdm) + getattr(self, "snow_roll", 0.0)) * N    # ...and it drags (deep snow: more)
+                opp = b_req + (surf["roll"] * (1.0 + 6.0 * wdm) + getattr(self, "snow_roll", 0.0) * self.bfx["snow"]) * N    # ...and it drags (deep snow: more)
                 cap_o = m_eff * avl / dt * 0.5
                 if avl < 0.6 and self.throttle < 0.02 and self.speed < 0.8:     # at a crawl with no drive: the car stays put (auto-hold),
                     opp = max(opp, 0.9 * Fmax)             # instead of creeping or buzzing on a slope
@@ -801,7 +815,8 @@ class RallyCar:
                 self.arel[k] = alpha
                 Ft = -Fmax * math.sin(surf["C"] * math.atan(surf["B"] * alpha))
                 if spin:
-                    Fl *= surf["kin"]
+                    kin = min(1.0, surf["kin"] + (self.bfx["kin"] if surf["mu"] > 1.0 else 0.0))   # build: engine power keeps more grip while the wheels spin (on hard ground: on snow and mud the tyres are the limit)
+                    Fl *= kin
                     Ft *= surf["kin"]
                 cap = math.sqrt(max(Fmax * Fmax - Fl * Fl, 0.0))
                 Ft = _clamp(Ft, -cap, cap)
@@ -826,12 +841,12 @@ class RallyCar:
             wk["spin"], wk["locked"], wk["slip_speed"] = spin, locked, slipv
             # wear: hard work and slides
             use = math.sqrt(Fl * Fl + Ft * Ft) / (Fmax + 1.0)
-            self.wear += dt * TYRE_WEAR.get(self.tyre, 1.0) * (2.2e-5 * avl * use * use + 6e-5 * slipv * (1.6 if self.tyre == "tarmac" and sname != "tarmac" else 1.0))
+            self.wear += dt * TYRE_WEAR.get(self.tyre, 1.0) * self.bfx["wear"] * (2.2e-5 * avl * use * use + 6e-5 * slipv * (1.6 if self.tyre == "tarmac" and sname != "tarmac" else 1.0))
         if self.wear > 1.0:
             self.wear = 1.0
-        if hard_land > 4.5 and self.hit_cool <= 0:
-            self.hurt(0.0, 0.0, -0.42, 0.004 * (hard_land - 4.5) ** 1.5, "land")
-            self.add_dent_body(0.0, 0.0, -0.42, 0.004 * (hard_land - 4.5) ** 1.5)
+        if hard_land / self.bfx["land"] > 4.5 and self.hit_cool <= 0:      # (a tougher build feels a landing as a gentler one)
+            self.hurt(0.0, 0.0, -0.42, 0.004 * (hard_land / self.bfx["land"] - 4.5) ** 1.5, "land")
+            self.add_dent_body(0.0, 0.0, -0.42, 0.004 * (hard_land / self.bfx["land"] - 4.5) ** 1.5)
             self.hit_cool = 0.3
         self.landing = hard_land
 
@@ -970,7 +985,7 @@ class RallyCar:
             fx, fy = 1.0, 0.0
         else:
             fx, fy = fx / fn, fy / fn
-        bottom = self.pz - 0.4
+        bottom = self.pz - 0.4 + self.bfx["travel"]      # (a high-riding build clears more of a low rock)
         Iz = RP["inertia"][2]
         m = RP["mass"]
         hit_v = 0.0

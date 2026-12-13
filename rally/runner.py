@@ -141,7 +141,7 @@ class RallySpaces:
                     self.warned.add(tuple(bad))
                     warn.append("the technician can't drive: %s ignored (send calls instead)" % ", ".join(bad))
                 out = {"calls": r.get("calls") or []}
-                for k in ("setup", "tyre"):
+                for k in ("setup", "tyre", "build"):
                     if r.get(k) is not None:
                         out[k] = r[k]
                 res_all[str(cid)] = {"controls": out, "warn": warn, "log": buf.getvalue()[-2000:],

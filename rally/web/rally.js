@@ -483,11 +483,12 @@ function paintCard(c) {
       ${c.parts ? `<div class="cc__xr"><div class="cc__xrh"><span class="label">X-RAY</span><span class="xr__key" title="green = fine, red = done for"></span></div>${xray(c.parts, c.totalled)}<div class="cc__xrv">${vitals(c.parts)}</div></div>` : ""}
       ${c.pen > 0.05 ? `<div class="kv"><span class="kv__k">PENALTY</span><span class="muted">${c.rec ? c.rec + " recover" + (c.rec > 1 ? "ies" : "y") : "added to the time"}</span><span class="kv__v">${C.chip("+" + Math.round(c.pen) + " s", "live")}</span></div>` : ""}
       ${live ? `<div class="cc__su4" aria-label="Suspension travel">${wheels}</div>` : ""}
+      ${c.build ? `<div class="kv" title="Car build: ${BUILD_STATS.map(([k, n]) => `${n} ${c.build[k] ?? 5}`).join(", ")}"><span class="kv__k">BUILD</span><span class="muted cc__build">${BUILD_STATS.map(([k, , s]) => `${s}&nbsp;<b>${c.build[k] ?? 5}</b>`).join(" · ")}</span></div>` : ""}
       ${chips.length ? `<div class="cc__chips">${chips.join("")}</div>` : ""}
       <div class="cc__tel"><div class="cc__telh"><span>Speed · this lap${leadT.length ? " vs the last" : ""}</span><span>${Math.round(top * 3.6)} km/h top</span></div>
         <svg viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="20" x2="300" y2="20" class="grid"/><line x1="0" y1="40" x2="300" y2="40" class="grid"/>
           <path d="${tracePath(leadT, x0, len, vmax)}" class="prev"/><path d="${tracePath(mineT, x0, len, vmax)}" class="cur"/></svg></div>
-      ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="bot">My bot</button><span class="muted">${S.myBot?.status?.bot ? (S.myBot.status.bot.running ? `bot running${Object.keys(S.myBot.status.bot.ms || {}).length ? " · drive() " + Object.values(S.myBot.status.bot.ms)[0] + " ms" : ""}` : '<span class="err">bot not running</span>') : ""}</span></div>` : ""}
+      ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="bot">My bot</button><button class="btn btn--sm btn--ghost" data-act="build">Car build</button><span class="muted">${S.myBot?.status?.bot ? (S.myBot.status.bot.running ? `bot running${Object.keys(S.myBot.status.bot.ms || {}).length ? " · drive() " + Object.values(S.myBot.status.bot.ms)[0] + " ms" : ""}` : '<span class="err">bot not running</span>') : ""}</span></div>` : ""}
     </div>`;
 }
 
@@ -598,6 +599,7 @@ document.addEventListener("pointerdown", (e) => {
     const k = a.dataset.act;
     if (k === "results") return openResults();
     if (k === "bot") return openBot();
+    if (k === "build") return openBuild();
     if (k === "login") return openLogin(false);
   }
   if (e.target.closest("#odds")) { e.preventDefault(); openResults(); }
@@ -615,7 +617,7 @@ function paintAcct() {
   const mine = latest()?.cars.find((c) => c.owner === S.user);
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(mine?.color || "var(--text-2)")}"></i>${esc(S.user)}${C.icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
-      <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/livery.html">Livery designer</a><a role="menuitem" href="/docs">Rally API</a>
+      <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="build">Car build</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/livery.html">Livery designer</a><a role="menuitem" href="/docs">Rally API</a>
       <hr><a role="menuitem" href="${GP}/">Grand Prix</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
@@ -627,6 +629,7 @@ acct.addEventListener("click", async (e) => {
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
     case "bot": return openBot();
+    case "build": return openBuild();
     case "results": return openResults();
     case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.myBot = null; paintAcct(); refreshMe(); return;
   }
@@ -762,7 +765,7 @@ async function openBot() {
     <div class="ed__body"><pre class="ed__gutter" aria-hidden="true"></pre><textarea class="ed__code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Bot script"></textarea></div>
     <pre class="ed__log" aria-label="Your bot's output"></pre>
     <p class="err" hidden></p>
-    <div class="modal__actions"><label class="btn btn--ghost">Upload .py<input type="file" accept=".py" hidden></label><button class="btn btn--ghost" data-tpl>Load the starter script</button>${entered ? '<button class="btn btn--ghost" data-stop>Withdraw</button>' : ""}<button class="btn" data-close>Close</button><button class="btn btn--team" data-deploy>${entered ? "Deploy ⌘S" : "Enter rally"}</button></div></div>`, { wide: true, label: "Rally bot" });
+    <div class="modal__actions"><label class="btn btn--ghost">Upload .py<input type="file" accept=".py" hidden></label><button class="btn btn--ghost" data-tpl>Load the starter script</button><button class="btn btn--ghost" data-build>Car build</button>${entered ? '<button class="btn btn--ghost" data-stop>Withdraw</button>' : ""}<button class="btn" data-close>Close</button><button class="btn btn--team" data-deploy>${entered ? "Deploy ⌘S" : "Enter rally"}</button></div></div>`, { wide: true, label: "Rally bot" });
   const ed = $(".ed__code", m.el), gut = $(".ed__gutter", m.el), status = $(".ed__status", m.el), err = $(".err", m.el), logEl = $(".ed__log", m.el);
   const sync = () => { gut.textContent = Array.from({ length: ed.value.split("\n").length }, (_, i) => i + 1).join("\n"); gut.scrollTop = ed.scrollTop; };
   ed.value = code; sync(); ed.focus(); ed.setSelectionRange(0, 0);
@@ -791,6 +794,7 @@ async function openBot() {
   });
   $("[data-deploy]", m.el).addEventListener("click", () => run());
   $("[data-close]", m.el).addEventListener("click", m.close);
+  $("[data-build]", m.el).addEventListener("click", () => openBuild());
   $("[data-tpl]", m.el).addEventListener("click", async () => { try { ed.value = await api("/rally/api/template?which=" + cur); sync(); } catch (e) { C.toastErr(e); } });
   $("[data-stop]", m.el)?.addEventListener("click", async () => { try { await api("/api/rally/stop", {}); C.toast("Withdrawn from the rally"); m.close(); } catch (e) { C.toastErr(e); } });
   $('input[type="file"]', m.el).addEventListener("change", async (e) => {
@@ -810,6 +814,45 @@ async function openBot() {
   };
   show();
   const iv = setInterval(() => { if (!document.body.contains(m.el)) clearInterval(iv); else show(); }, 1000);
+}
+
+// ---------------------------------------------------------------- car build (modal, the Grand Prix "Car setup" for the rally)
+const BUILD_STATS = [["suspension_strength", "Suspension strength", "STR"], ["suspension_height", "Suspension height", "HGT"], ["engine_power", "Engine power", "PWR"], ["handling", "Handling", "HND"]];
+const BUILD_INFO = {
+  suspension_strength: "Tougher suspension and wheels: less damage from landings, kerbs and rocks, and a harder landing is survived unhurt.",
+  suspension_height: "Long-travel, high-riding suspension: more travel and ground clearance, but a higher centre of mass (rolls and tips easier). Your technician's ride_height setting still trims within it.",
+  engine_power: "More power and a higher top speed.",
+  handling: "Grippier tyres and quicker steering, but the tyres wear faster.",
+};
+async function openBuild() {
+  if (!S.user) return openLogin(false);
+  let my;
+  try { my = await api("/api/rally/my"); S.myBot = my; } catch (e) { return C.toastErr(e); }
+  const b = my.build || {};
+  const CAP = b.cap || 49;
+  const lv = Object.fromEntries(BUILD_STATS.map(([k]) => [k, Number.isInteger(b.levels?.[k]) ? b.levels[k] : 5]));
+  const cost = () => BUILD_STATS.reduce((a, [k]) => a + lv[k] * lv[k] / 4 + lv[k], 0);
+  const color = latest()?.cars.find((c) => c.owner === S.user)?.color || "#eef1f5";
+  const m = C.modal(`<div style="${C.teamStyle(color)};display:contents">
+    <div class="modal__h"><h2>Car build</h2><span class="muted" data-cost></span></div>
+    ${BUILD_STATS.map(([k, n]) => `<label class="slider" style="grid-template-columns:150px minmax(0,1fr) 28px"><span>${n}</span><input type="range" min="0" max="10" step="1" name="${k}" value="${lv[k]}" style="--fill:${lv[k] * 10}%" aria-label="${n}"><b>${lv[k]}</b></label><p class="muted" style="margin:-6px 0 4px;font-size:12px">${BUILD_INFO[k]}</p>`).join("")}
+    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="locked" ${b.locked || !b.saved ? "checked" : ""}> Lock this build (your technician's build is ignored)</label>
+    <p class="muted" style="margin:0;font-size:13px">Level 5 on everything is the standard car (45 of ${CAP} points); each level costs L&sup2;/4 + L, so you cannot afford everything. A saved build takes effect at your next service, before the next stage (a stage already running keeps the old one). This is separate from your technician's free tuning setup, which trims within it.</p>
+    <p class="err" hidden></p>
+    <div class="modal__actions"><button class="btn btn--ghost" data-reset>Standard car</button><button class="btn btn--ghost" data-close>Cancel</button><button class="btn btn--team" data-save>Save build</button></div></div>`, { label: "Car build" });
+  const costEl = $("[data-cost]", m.el), save = $("[data-save]", m.el), err = $(".err", m.el);
+  const upd = () => { const c = cost(); costEl.textContent = `${c.toFixed(2)} / ${CAP} pts`; costEl.classList.toggle("err", c > CAP); save.disabled = c > CAP; err.hidden = c <= CAP; if (c > CAP) err.textContent = `That build costs ${c.toFixed(2)} points and the cap is ${CAP}: lower something to pay for it.`; };
+  const paint = (i) => { i.style.setProperty("--fill", i.value * 10 + "%"); i.nextElementSibling.textContent = i.value; };
+  upd();
+  m.el.querySelectorAll('input[type="range"]').forEach((i) => i.addEventListener("input", () => { lv[i.name] = +i.value; paint(i); upd(); }));
+  $("[data-reset]", m.el).addEventListener("click", () => { m.el.querySelectorAll('input[type="range"]').forEach((i) => { i.value = 5; lv[i.name] = 5; paint(i); }); upd(); });
+  $("[data-close]", m.el).addEventListener("click", m.close);
+  save.addEventListener("click", async () => {
+    try {
+      const r = await api("/api/rally/build", { levels: lv, locked: $('[name="locked"]', m.el).checked });
+      C.toast(`Build saved (${r.cost.toFixed(2)}/${r.cap} pts): ${r.applies}`); m.close();
+    } catch (x) { err.hidden = false; err.textContent = x.message; }
+  });
 }
 
 // ---------------------------------------------------------------- boot

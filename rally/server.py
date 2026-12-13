@@ -7,7 +7,8 @@ processes per team, as in the Grand Prix) and fills the field with house cars.
 
 Public API (CORS open):  GET /api/snapshot /api/stage /api/stage/full /api/standings /api/history /api/params
                          /api/replays /api/replay?name= /api/debris?since= /api/template?which=driver|technician;
-                         with a token: GET /api/my, POST /api/bot {driver, technician}, POST /api/stop;
+                         with a token: GET /api/my, POST /api/bot {driver, technician}, POST /api/stop,
+                         POST /api/build {levels, locked} (the car build, rally/build.py);
                          admins: GET /api/admin, POST /api/admin/weather.
                          /rally/api/<x> is accepted as an alias of /api/<x>.
 
@@ -38,6 +39,7 @@ from rally.sim import CTRL_HZ, HOUSE, RallySim                           # noqa:
 from rally.stage import SURFACES, THEMES                                 # noqa: E402
 from rally import telemetry                                              # noqa: E402
 from rally import livery as RLV                                          # noqa: E402
+from rally import build as RBUILD                                        # noqa: E402
 
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data", "rally")
 MAIN_DATA = os.environ.get("PITWALL_MAIN_DATA") or os.path.dirname(DATA_DIR)
@@ -166,13 +168,13 @@ def scan():
                 for owner, (fd, ft, mt) in users.items():
                     if owner not in SIM.teams:
                         SIM.add_team(owner)
-                        DRIVERS.set_team(SIM, owner, fd, tech=ft)
+                        DRIVERS.set_team(SIM, owner, fd, tech=ft, build=os.path.join(BOTS, owner + ".build.json"))
                         MTIMES[owner] = mt
                         if SIM.phase in ("service", "tyre_zone"):
                             DRIVERS.restart(SIM, owner)
                     elif MTIMES.get(owner) != mt:
                         MTIMES[owner] = mt
-                        DRIVERS.set_team(SIM, owner, fd, tech=ft)
+                        DRIVERS.set_team(SIM, owner, fd, tech=ft, build=os.path.join(BOTS, owner + ".build.json"))
                         DRIVERS.restart(SIM, owner)
                         SIM.log("deploy", "%s deployed new scripts" % owner, owner=owner)
                 before = {o for o, t in SIM.teams.items() if t["house"]}
@@ -262,7 +264,7 @@ def my_status(user):
     with SIM.lock:
         cars = [{"id": e.id, "name": e.name, "status": e.status, "results": e.results, "damage": e.car.damage,
                  "vital": {k: round(e.car.parts[k], 3) for k in ("engine", "transmission", "steering")},
-                 "reason": e.reason, "late": e.late, "setup": e.car.setup, "tyre": e.car.tyre,
+                 "reason": e.reason, "late": e.late, "setup": e.car.setup, "build": dict(getattr(e.car, "build", {})), "tyre": e.car.tyre,
                  "next_tyre": e.car.next_tyre}
                 for e in SIM.entries.values() if e.owner == user]
     return {"bot": DRIVERS.status(user), "cars": cars, "phase": SIM.phase}
@@ -413,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
             path = path[len("/rally"):]
         if path in ("/api/livery", "/api/livery/parts"):
             return self._livery_post(path)
-        if path not in ("/api/bot", "/api/stop", "/api/admin/weather", "/api/internal/weather"):
+        if path not in ("/api/bot", "/api/stop", "/api/build", "/api/admin/weather", "/api/internal/weather"):
             return self._send(404, {"error": "not found"})
         try:
             data = self._body()
@@ -436,6 +438,19 @@ class Handler(BaseHTTPRequestHandler):
         if not me:
             return self._send(401, {"error": "log in first"})
         user = me["user"]
+        if path == "/api/build":   # the car build under a cost cap (rally/build.py); applied at the next service
+            lv, err = RBUILD.validate(data.get("levels") if isinstance(data, dict) else None)
+            if err:
+                return self._send(400, {"error": err})
+            locked = data.get("locked", True)
+            if not isinstance(locked, bool):
+                return self._send(400, {"error": "locked must be true or false"})
+            try:
+                RBUILD.save_file(os.path.join(BOTS, user + ".build.json"), lv, locked)
+            except OSError:
+                return self._send(500, {"error": "could not save the build"})
+            return self._send(200, {"ok": True, "levels": lv, "locked": locked, "cost": RBUILD.cost(lv), "cap": RBUILD.CAP,
+                                    "applies": "at your next service, before the next stage"})
         fps = {"driver": os.path.join(BOTS, user + ".driver.py"), "tech": os.path.join(BOTS, user + ".tech.py")}
         if path == "/api/stop":
             for fp in list(fps.values()) + [os.path.join(BOTS, user + ".py")]:
@@ -500,8 +515,12 @@ class Handler(BaseHTTPRequestHandler):
             if not me:
                 return self._send(401, {"error": "log in first"})
             code = my_scripts(me["user"])
+            bl, bk, be = RBUILD.load_file(os.path.join(BOTS, me["user"] + ".build.json"))
+            build = dict(RBUILD.describe(), levels=bl or dict(RBUILD.NEUTRAL), locked=bk if bl else False, saved=bl is not None, error=be)
+            build["points"] = RBUILD.cost(build["levels"])      # (build["cost"] is the formula text)
             return self._send(200, {"user": me["user"], "driver": code and code["driver"], "technician": code and code["technician"],
-                                    "code": code and code["driver"], "status": my_status(me["user"]) if code is not None else None})
+                                    "code": code and code["driver"], "status": my_status(me["user"]) if code is not None else None,
+                                    "build": build})
         if path == "/api/snapshot":
             return self._send(200, SIM.snapshot())
         if path == "/api/debris":              # ?since=<rev>: the debris pieces changed after that revision (0 = all of them)

@@ -86,8 +86,9 @@ export function makeModelCar(color, parts = null) {
   const body = new THREE.Group();
   body.name = "body";
   const shellRaw = template.body.clone();
-  applyParts(shellRaw, parts);          // the template's own materials: adopt() below clones them with everything else
+  const kit = applyParts(shellRaw, parts);          // the template's own materials: adopt() below clones them with everything else
   const shell = adopt(shellRaw, true);
+  if (kit.special) for (const c of clones.values()) if (c.name === "trim") c.vertexColors = true;    // chrome / lens finishes ride in the kit's vertex colours (kitfx.js)
   shell.position.set(0, 0, 0);
   body.add(shell);
   group.add(body);
@@ -99,8 +100,9 @@ export function makeModelCar(color, parts = null) {
     const spin = adopt(t.spin.clone(), true);
     spin.position.set(0, 0, 0);
     spin.rotation.set(0, 0, 0);
-    applyRims(spin, k % 2 === 0 ? 1 : -1, parts);       // rim style / colour / tyre band (the spin group itself stays children[0])
+    const cal = applyRims(spin, k % 2 === 0 ? 1 : -1, parts);       // rim style / colour / tyre band (the spin group itself stays children[0])
     w.add(spin);            // children[0]: rotation.y spins it about the axle (local Y)
+    if (cal) { w.add(cal); w.userData.cal = cal; }       // the brake caliper does not spin
     group.add(w);
     return w;
   });
@@ -145,5 +147,5 @@ export function makeModelCar(color, parts = null) {
   };
 
   // disposeMats: the car is leaving the scene (its materials are its own clones; the geometry is everyone's)
-  return { group, wheels, spin: 0, brake, fadeAdd, partsKey: kitKey(parts) + "#" + rimKey(parts), disposeMats: () => { for (const c of clones.values()) c.dispose(); } };
+  return { group, wheels, spin: 0, brake, fadeAdd, kitFinish: kit.special, partsKey: kitKey(parts) + "#" + rimKey(parts), disposeMats: () => { for (const c of clones.values()) c.dispose(); } };
 }

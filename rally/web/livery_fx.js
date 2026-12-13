@@ -18,6 +18,7 @@
 // uniforms and ONE texture per car that has one. No extra draw calls, no per-frame work (the uniforms are written once).
 // The chunk is chained after any existing onBeforeCompile (dirt.js), so mud and dust draw over the decals.
 import * as THREE from "three";
+import { patchTrim } from "./kitfx.js";
 
 export const MAX_DECALS = 12;
 export const MAX_ATLAS = 2048;
@@ -149,6 +150,7 @@ class CarLivery {
       for (const mat of ms) if (isPaint(mat) && !done.has(mat)) { done.add(mat); patch(mat, this.U); }
       ensureRest(o.geometry);          // (the GLB's shared geometry already has them from car_model.js; the fallback car's is its own)
     }
+    if (m.kitFinish) m.group.traverse((o) => { if (o.isMesh && o.material && o.material.name === "trim") patchTrim(o.material); });     // chrome / lamp lenses of the parts kit (kitfx.js)
   }
 
   /** doc: {decals: [...]} as stored by the server; tex: the atlas texture (see atlasTexture) */

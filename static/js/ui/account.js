@@ -255,9 +255,9 @@ export async function openLivery() {
   const m = modal(`<div style="${teamStyle(color)};display:contents">
     <div class="modal__h"><h2>Livery</h2><span class="muted" data-st></span></div>
     <div class="liv__view" aria-label="Your car, drag to turn it"><span class="muted liv__load">Loading the car…</span></div>
-    <p class="muted" style="margin:0;font-size:13px">Download the template, paint inside the outlines in any image editor, and upload it. Transparent areas show your team colour. A 1024 × 1024 PNG up to 256 KB; other images are scaled to fit. Your cars repaint straight away, mid-race too.</p>
+    <p class="muted" style="margin:0;font-size:13px"><b>Want to design it on the car?</b> The livery designer puts paint, stripes, text and your own images straight onto a 3-D model, and saves the result here. This window is the advanced way: download the template, paint inside the outlines in any image editor, and upload it. Transparent areas show your team colour. A 1024 × 1024 PNG up to 256 KB; other images are scaled to fit. Your cars repaint straight away, mid-race too.</p>
     <p class="err" hidden></p>
-    <div class="modal__actions"><button class="btn btn--ghost" data-tpl>Download template</button><button class="btn btn--ghost" data-rm hidden>Remove livery</button>
+    <div class="modal__actions"><button class="btn btn--team" data-designer>Open the designer</button><button class="btn btn--ghost" data-tpl>Download template</button><button class="btn btn--ghost" data-rm hidden>Remove livery</button>
       <label class="btn btn--ghost">Choose image<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>
       <button class="btn" data-close>Close</button><button class="btn btn--team" data-up disabled>Upload</button></div></div>`, { wide: true, label: "Livery" });
   const $ = (q) => m.el.querySelector(q);
@@ -269,6 +269,7 @@ export async function openLivery() {
   const status = (cur) => { rm.hidden = !cur; st.textContent = cur ? "Livery on" : "Plain team colour"; };
 
   $("[data-close]").addEventListener("click", m.close);
+  $("[data-designer]").addEventListener("click", async () => { m.close(); (await import("../router.js")).navigate("/livery"); });
   $("[data-tpl]").addEventListener("click", async () => {
     try {
       const c = await (await lib()).buildTemplate();

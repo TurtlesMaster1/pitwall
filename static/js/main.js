@@ -19,6 +19,7 @@ route("/standings", () => import("./ui/pages/standings.js"), { name: "standings"
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
+route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
 route("/rules", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.rules })), { name: "rules" });
 route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
 route("/docs/api/v2", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
@@ -117,7 +118,7 @@ acct.addEventListener("click", async (e) => {
     case "script": close(); return openScript();
     case "practice": close(); return openPractice();
     case "setup": close(); return openSetup();
-    case "livery": close(); return openLivery();
+    case "livery": close(); return navigate("/livery");
     case "verify": close(); return openVerify();
     case "logout": close(); return logout();
     case "pause": close(); return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);

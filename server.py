@@ -2418,6 +2418,7 @@ LIVERY_MAX = 256 * 1024
 LIVERY_SIZES = ((1024, 1024), (512, 512))
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 LIVERY_LAST = {}
+DESIGN_LAST = {}                                           # livery_design.rate_ok: save times per user
 
 
 def livery_path(user):
@@ -2488,6 +2489,7 @@ def clean_png(raw, sizes=LIVERY_SIZES):
 # pole?" (each team's #1 car) opens at the reveal and closes when qualifying ends.
 from markets import engine as MKE, winprob as WP
 import analytics as ANL
+import livery_design as LDS          # the editable design behind a livery PNG
 ANALYTICS = ANL.Analytics(os.path.join(DATA_DIR, "analytics"))   # what people do on the site (static/js/track.js)
 
 BETS_FILE = os.path.join(DATA_DIR, "bets.json")             # the v1 pool: archived on the first markets boot
@@ -2745,6 +2747,7 @@ def set_livery(user, png):
             os.remove(fp)
         except OSError:
             pass
+        LDS.clear(LIVERY_DIR, user)      # the editable design goes with the livery
     else:
         ver = hashlib.sha256(png).hexdigest()[:12]
         os.makedirs(LIVERY_DIR, exist_ok=True)
@@ -2825,7 +2828,7 @@ def kick_player(user):
             SESSIONS.pop(k)
         save_json(SESSIONS_FILE, SESSIONS)
     save_json(SLOTS_FILE, SLOTS)
-    for fp in (bot_path(user), livery_path(user), os.path.join(PRACTICE_BOTS, user + ".py"), queued_path(user),
+    for fp in (bot_path(user), livery_path(user), LDS.path(LIVERY_DIR, user), os.path.join(PRACTICE_BOTS, user + ".py"), queued_path(user),
                os.path.join(SUPPORT_BOTS, user + ".py")):
         try:
             os.remove(fp)
@@ -3882,6 +3885,15 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._send(401, {"error": "log in first"})
             return self._send(200, MARKETS.portfolio(user))
+        if path == "/api/my/livery/design":   # the editable source of your livery (livery_design.py); 404 when you have none
+            user = session_user(self)
+            if not user:
+                return self._send(401, {"error": "log in first"})
+            rec = LDS.load(LIVERY_DIR, user)
+            if rec is None:
+                return self._send(404, {"error": "no saved design"})
+            cur = (ACCOUNTS.get(user) or {}).get("livery")
+            return self._send(200, {"design": {k: v for k, v in rec.items() if k not in ("rev", "liv")}, "rev": rec.get("rev"), "stale": rec.get("liv") != cur})
         if path.startswith("/api/livery/"):   # /api/livery/<user>.png?v=<version>: the version makes it cacheable forever
             m = re.match(r"^/api/livery/([a-z][a-z0-9_]{2,15})\.png$", path)
             fp = livery_path(m.group(1)) if m else None
@@ -4030,6 +4042,32 @@ class Handler(BaseHTTPRequestHandler):
         event("info", "%s has a new livery" % user)
         return self._send(200, {"ok": True, "livery": ver})
 
+    def _livery_design(self):
+        """POST {design} saves the editable design behind your livery PNG; {clear: true} deletes it. Own design only."""
+        user = session_user(self)
+        if not user or user not in ACCOUNTS:
+            return self._send(401, {"error": "log in first"})
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n > LDS.MAX_BODY:
+            self.close_connection = True
+            return self._send(413, {"error": "design too large"})
+        try:
+            body = json.loads(self.rfile.read(n) if n > 0 else b"{}")
+        except ValueError:
+            return self._send(400, {"error": "bad JSON"})
+        if not isinstance(body, dict):
+            return self._send(400, {"error": "send a JSON object"})
+        if body.get("clear") is True:
+            return self._send(200, {"ok": True, "cleared": LDS.clear(LIVERY_DIR, user)})
+        try:
+            design = LDS.validate(body.get("design"))
+        except LDS.DesignError as e:
+            return self._send(400, {"error": str(e)})
+        if not LDS.rate_ok(DESIGN_LAST, user):          # (only saves that would have worked count)
+            return self._send(429, {"error": "slow down: one design save every few seconds"})
+        rev = LDS.save(LIVERY_DIR, user, design, (ACCOUNTS.get(user) or {}).get("livery"))
+        return self._send(200, {"ok": True, "rev": rev})
+
     def do_POST(self):
         path = urlparse(self.path).path
         if PRACTICE or SUPPORT:   # these take no writes: the race server manages their scripts
@@ -4038,6 +4076,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._import()
         if path == "/api/my/livery":
             return self._livery()
+        if path == "/api/my/livery/design":
+            return self._livery_design()
         if path == "/api/t":
             return self._analytics()
         try:

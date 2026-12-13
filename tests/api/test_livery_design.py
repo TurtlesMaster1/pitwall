@@ -34,24 +34,33 @@ def data_url(raw=None, kind="png"):
     return "data:image/%s;base64,%s" % (kind, base64.b64encode(raw).decode())
 
 
+def image(**kw):
+    d = {"k": "shape", "s": "star", "c": "#FFAA00", "name": "Star"}
+    d.update(kw)
+    return d
+
+
 def decal(**kw):
-    d = {"k": "rect", "view": "R", "u": 0.5, "v": 0.5, "w": 0.4, "h": 0.2, "r": 10, "o": 1, "c": "#ff0000", "m": 0, "f": 0}
+    d = {"i": 0, "p": [0.5, 0.6, 0.9], "n": [0, 0, 2], "r": 0.3, "w": 0.4, "h": 0.2, "d": 0.3, "o": 1, "f": 0, "m": 0}
     d.update(kw)
     return d
 
 
 def design(**kw):
-    d = {"v": 1, "base": {"mode": "solid", "c": "#112233"}, "pat": {"k": "stripe", "c": "#ffffff", "c2": "#000000", "a": 0.4}, "decals": [decal()]}
+    d = {"v": 2, "base": {"mode": "solid", "c": "#112233"}, "pat": {"k": "stripe", "c": "#ffffff", "c2": "#000000", "a": 0.4},
+         "images": [image()], "decals": [decal()]}
     d.update(kw)
     return d
 
 
 # ---------------------------------------------------------------- validation
 def test_validate_roundtrip_and_clamp():
-    out = LD.validate(design(decals=[decal(u=99, w=100, r=500, o=7, c="#ABCDEF", junk=1), decal(k="text", s="  PIT\x00WALL ", fo="mono")]))
+    out = LD.validate(design(images=[image(), image(k="text", s="  PIT\x00WALL ", fo="mono", c="#ABCDEF")],
+                             decals=[decal(p=[99, 0, 0], w=100, r=500, o=7, junk=1), decal(i=1)]))
     a, b = out["decals"]
-    assert a["u"] == 4.0 and a["w"] == 6.0 and a["r"] == 180.0 and a["o"] == 1.0 and a["c"] == "#abcdef" and "junk" not in a
-    assert b["s"] == "  PITWALL " and b["fo"] == "mono"
+    assert a["p"][0] == 6.0 and a["w"] == 6.0 and a["r"] == 7.0 and a["o"] == 1.0 and "junk" not in a and a["n"] == [0.0, 0.0, 1.0]
+    assert out["images"][1] == {"k": "text", "s": "  PITWALL ", "fo": "mono", "c": "#abcdef", "name": "Star"} and b["i"] == 1
+    assert out["images"][0]["c"] == "#ffaa00"
     assert LD.validate(out) == out                                       # a clean design is a fixed point
     assert LD.validate({})["base"]["mode"] == "team" and LD.validate({})["decals"] == []
 
@@ -62,20 +71,28 @@ def test_validate_roundtrip_and_clamp():
     design(base={"mode": "solid", "c": "red"}),
     design(pat={"k": "zigzag"}),
     design(decals="x"),
-    design(decals=[decal(k="skull")]),
-    design(decals=[decal(view="Q")]),
-    design(decals=[decal(u="3")]),
-    design(decals=[decal(u=float("nan"))]),
-    design(decals=[decal(u=True)]),
-    design(decals=[decal(k="text", s="   ")]),
-    design(decals=[decal(k="text", s="ok", fo="comic")]),
-    design(decals=[decal(k="img", d="http://x/y.png")]),
-    design(decals=[decal(k="img", d="data:image/svg+xml;base64,AAAA")]),
-    design(decals=[decal(k="img", d=data_url(b"not a png at all"))]),
-    design(decals=[decal(k="img", d="data:image/png;base64,%%%")]),
-    design(decals=[decal(k="img", d=data_url(b"\x89PNG\r\n\x1a\n" + b"\0" * 60000))]),   # too long
+    design(images="x"),
+    design(images=[image(k="video")]),
+    design(images=[image(s="skull")]),
+    design(images=[image(c="red")]),
+    design(images=[image(k="text", s="   ")]),
+    design(images=[image(k="text", s="ok", fo="comic")]),
+    design(images=[image(k="img", d="http://x/y.png")]),
+    design(images=[image(k="img", d="data:image/svg+xml;base64,AAAA")]),
+    design(images=[image(k="img", d=data_url(b"not a png at all"))]),
+    design(images=[image(k="img", d="data:image/png;base64,%%%")]),
+    design(images=[image(k="img", d=data_url(b"\x89PNG\r\n\x1a\n" + b"\0" * 100000))]),   # too long
+    design(decals=[decal(i=3)]),                                         # no such picture
+    design(decals=[decal(i=-1)]),
+    design(decals=[decal(i=True)]),
+    design(decals=[decal(p=[1, 2])]),
+    design(decals=[decal(p=[1, 2, "x"])]),
+    design(decals=[decal(n=[0, 0, 0])]),
+    design(decals=[decal(w=float("nan"))]),
+    design(decals=[decal(o=True)]),
     design(decals=[decal()] * (LD.MAX_DECALS + 1)),
-    design(decals=[decal(k="img", d=data_url())] * (LD.MAX_IMGS + 1)),
+    design(images=[image()] * (LD.MAX_IMAGES + 1)),
+    design(images=[image(k="img", d=data_url(b"\x89PNG\r\n\x1a\n" + b"\0" * 66000))] * 8),   # together too big
 ])
 def test_validate_rejects(bad):
     with pytest.raises(LD.DesignError):
@@ -84,7 +101,8 @@ def test_validate_rejects(bad):
 
 def test_validate_accepts_images():
     for kind, raw in (("png", png_bytes(4, 4)), ("webp", b"RIFF\0\0\0\0WEBPVP8 "), ("jpeg", b"\xff\xd8\xff\xe0JFIF")):
-        assert LD.validate(design(decals=[decal(k="img", d=data_url(raw, kind))]))["decals"][0]["d"].startswith("data:image/" + kind)
+        out = LD.validate(design(images=[image(k="img", d=data_url(raw, kind), name="logo")]))
+        assert out["images"][0]["d"].startswith("data:image/" + kind) and out["images"][0]["name"] == "logo"
 
 
 def test_storage_and_rate(tmp_path):
@@ -157,7 +175,7 @@ def test_design_routes(server):
 
     assert call(base, "GET", D)[0] == 401 and call(base, "POST", D, {"design": design()})[0] == 401   # logged out
     assert call(base, "GET", D, token=tok)[0] == 404                                                   # nothing saved yet
-    assert call(base, "POST", D, {"design": design(decals=[decal(k="nope")])}, tok)[0] == 400
+    assert call(base, "POST", D, {"design": design(decals=[decal(i=9)])}, tok)[0] == 400
     assert call(base, "POST", D, raw=b"{not json", token=tok)[0] == 400
     try:
         assert call(base, "POST", D, raw=b"x" * (LD.MAX_BODY + 1), token=tok)[0] == 413
@@ -171,7 +189,7 @@ def test_design_routes(server):
     assert code == 200 and r["rev"] > 0, r
     assert call(base, "POST", D, {"design": design()}, tok)[0] == 429                                   # one save every few seconds
     code, r = call(base, "GET", D, token=tok)
-    assert code == 200 and r["stale"] is False and r["design"]["decals"][0]["c"] == "#ff0000" and "rev" not in r["design"], r
+    assert code == 200 and r["stale"] is False and r["design"]["images"][0]["c"] == "#ffaa00" and "rev" not in r["design"], r
     assert call(base, "GET", D, token=tok2)[0] == 404                                                   # private to its owner
 
     time.sleep(3.1)                                                                                     # a raw PNG upload makes it stale

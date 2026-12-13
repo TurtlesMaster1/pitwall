@@ -3930,6 +3930,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         if path == "/config.js" and (os.environ.get("PITWALL_SAME_ORIGIN") == "1" or not os.path.exists(os.path.join(STATIC, "config.js"))):
             return self._send(200, 'window.PITWALL_API = "";\n', "application/javascript")
+        if path == "/livery":                                  # the livery designer is its own full-screen page (static/livery.html)
+            path = "/livery.html"
         fp = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
         if os.path.isdir(fp) and os.path.isfile(os.path.join(fp, "index.html")):
             fp = os.path.join(fp, "index.html")              # /design/ -> design/index.html

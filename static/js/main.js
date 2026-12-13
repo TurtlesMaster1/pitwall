@@ -118,7 +118,7 @@ acct.addEventListener("click", async (e) => {
     case "script": close(); return openScript();
     case "practice": close(); return openPractice();
     case "setup": close(); return openSetup();
-    case "livery": close(); return navigate("/livery");
+    case "livery": close(); location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
     case "verify": close(); return openVerify();
     case "logout": close(); return logout();
     case "pause": close(); return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);

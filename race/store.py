@@ -48,13 +48,27 @@ class Store:
                 out.append(r)
         return out
 
+    def reset_standings(self):
+        """Exclude completed races from scoring, retaining results and replays."""
+        ids = self.race_ids(limit=None)
+        _write(os.path.join(self.dir, "history", "standings-reset.json"),
+               ids)
+        seasons = {rid[:7] for rid in ids}
+        seasons.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(self.dir, "seasons", "*.json")))
+        for season in seasons:
+            _write(os.path.join(self.dir, "seasons", season + ".json"),
+                   {"season": season, "races": [], "drivers": [], "constructors": []})
+        _write(os.path.join(self.dir, "history", "alltime.json"),
+               {"races": 0, "drivers": [], "constructors": []})
+
     def rebuild(self, season):
         """Recompute a season's tables and the all-time table from results files."""
-        res = self.results(season)
+        excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
+        allr = [r for r in self.results() if r["race_id"] not in excluded]
+        res = [r for r in allr if r["race_id"].startswith(season)]
         tab = {"season": season, "races": [r["race_id"] for r in res],
                "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
         _write(os.path.join(self.dir, "seasons", season + ".json"), tab)
-        allr = self.results()
         _write(os.path.join(self.dir, "history", "alltime.json"),
                {"races": len(allr), "drivers": ST.drivers(allr), "constructors": ST.constructors(allr)})
         return tab
@@ -95,4 +109,4 @@ class Store:
 
     def race_ids(self, limit=50):
         ids = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(self.dir, "races", "*", "results.json")))
-        return ids[-limit:]
+        return ids if limit is None else ids[-limit:]

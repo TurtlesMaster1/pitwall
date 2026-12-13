@@ -47,3 +47,17 @@ def test_classic_track_unchanged_by_generator_code():
     from track import Track
     g = Track().geometry()
     assert "id" not in g and len(g["centerline"]) == 1183
+
+
+def test_layout_variety_and_type_character():
+    def layouts(kind):
+        return [generate(10000 + i * 97, kind).meta["stats"] for i in range(12)]
+
+    power, flowing = layouts("power"), layouts("flowing")
+    for group in (power, flowing, layouts("mixed")):
+        assert len({stats["corners"] for stats in group}) >= 3
+    for kind in ("technical", "street"):
+        tight = layouts(kind)
+        assert np.median([s["right"] for s in tight]) >= 3
+        assert np.median([s["corners"] for s in tight]) > np.median([s["corners"] for s in power])
+        assert np.median([s["min_radius"] for s in tight]) < np.median([s["min_radius"] for s in flowing])

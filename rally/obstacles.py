@@ -68,7 +68,7 @@ def collide_obstacles(sim, car, e=None):
         fx, fy = 1.0, 0.0
     else:
         fx, fy = fx / fn, fy / fn
-    bottom = car.pz - 0.4
+    bottom = car.pz - 0.4 + car.bfx["travel"]
     Iz = RP["inertia"][2]
     m = RP["mass"]
     worst = None

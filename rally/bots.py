@@ -47,6 +47,7 @@ class Team:
         self.errors = {}
         self.logs = collections.deque(maxlen=60)
         self.setups = {}
+        self.build_path = None       # <user>.build.json: the build saved from the page (rally/build.py)
         self.ms = {}
         self.api = 2
         self.started = None
@@ -335,12 +336,12 @@ class Drivers:
         self.lock = threading.RLock()
 
     # -- the team list (the server calls these)
-    def set_team(self, sim, owner, path, house=False, tech=None):
+    def set_team(self, sim, owner, path, house=False, tech=None, build=None):
         with self.lock:
             t = self.teams.get(owner)
             if t is None:
                 t = self.teams[owner] = Team(owner, path, house, tech)
-            t.path, t.tech_path = path, tech
+            t.path, t.tech_path, t.build_path = path, tech, build
             t.cars = list(sim.teams.get(owner, {}).get("cars", []))
             t.names = {cid: sim.entries[cid].name for cid in t.cars if cid in sim.entries}
             for cid in t.cars:
@@ -468,6 +469,9 @@ class Drivers:
         if isinstance(v, str):
             cur["tyre"] = v[:24]
         v = r.get("setup")
+        b = r.get("build", v.get("build") if isinstance(v, dict) else None)   # the car build, for the next service
+        if isinstance(b, dict):
+            cur["build"] = dict(list(b.items())[:12])
         if isinstance(v, dict):
             for k in SETUP_KEYS:
                 x = v.get(k)

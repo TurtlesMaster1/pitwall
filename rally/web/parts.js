@@ -4,24 +4,25 @@
 // Cost model: every part of a kit goes into ONE paint geometry and ONE trim geometry, cached per kit key, so a car adds at most two
 // draw calls and every car with the same options shares the buffers. The meshes are children of the car's shell and use the car's
 // own cloned "paint" / "trim" materials, so the damage system (damage.js: panels.js sorts each triangle into a panel by position)
-// and the livery projector (the paint geometry carries aRest/aRestN) treat them like the stock body. Options that replace stock
-// geometry (no wing, a different wing, no mirrors) drop those stock triangles into a cached copy of the shell mesh that shares
-// all vertex buffers (only the index differs).
+// and the livery projector (the paint geometry carries aRest/aRestN) treat them like the stock body. Chrome and lamp lenses are in the
+// trim geometry with a finish in the vertex colour (partgeo.js, kitfx.js), so they need no material or draw call of their own.
+// Options that replace stock geometry (no wing, a different wing, other mirrors) drop those stock triangles into a cached copy of the shell
+// mesh that shares all vertex buffers (only the index differs).
 import * as THREE from "three";
 import { ensureRest } from "./livery_fx.js";
 import { classify, PID } from "./panels.js";
-import { soup, box, cyl, prismX, prismY, arc, mirror, toGeometry } from "./partgeo.js";
+import { soup, box, rbox, rrect, cyl, tube, bar, sweep, smooth, foil, revolve, bolt, finish, frame, loft, prismX, prismY, prismZ, arc, mirror, toGeometry, CHROME, LENS } from "./partgeo.js";
 
 /** the options: key -> [label, [[id, label], ...]]. The first id of each is stock. rally/livery.py has the same lists. */
 export const CATALOG = {
   bumper_f: ["Front bumper", [["stock", "Stock"], ["splitter", "Rally splitter"], ["bullbar", "Bull bar"], ["skid", "Skid plate"]]],
   bumper_r: ["Rear bumper", [["stock", "Stock"], ["diffuser", "Diffuser"], ["guard", "Rally guard"]]],
-  wing: ["Rear wing", [["stock", "Stock"], ["none", "None"], ["ducktail", "Ducktail"], ["rally", "Tall rally wing"], ["gt", "Big GT wing"]]],
-  hood: ["Hood", [["stock", "Stock"], ["vented", "Vented"], ["scoop", "Scoop"]]],
+  wing: ["Rear wing", [["stock", "Stock"], ["none", "None"], ["ducktail", "Ducktail"], ["rally", "Tall rally wing"], ["gt", "Big GT wing"], ["biplane", "Biplane"]]],
+  hood: ["Hood", [["stock", "Stock"], ["vented", "Vented"], ["scoop", "Scoop"], ["ram", "Twin ram"]]],
   skirts: ["Side skirts", [["none", "None"], ["sport", "Sport"], ["rally", "Rally guard"]]],
-  flares: ["Fender flares", [["stock", "Stock"], ["wide", "Wide arches"]]],
-  mirrors: ["Mirrors", [["stock", "Stock"], ["aero", "Aero fins"], ["none", "None"]]],
-  roof: ["Roof", [["none", "Plain"], ["scoop", "Air scoop"], ["pod", "Light pod"], ["rack", "Roof rack"]]],
+  flares: ["Fender flares", [["stock", "Stock"], ["wide", "Wide arches"], ["riveted", "Riveted"]]],
+  mirrors: ["Mirrors", [["stock", "Stock"], ["aero", "Aero fins"], ["slim", "Slim racing"], ["none", "None"]]],
+  roof: ["Roof", [["none", "Plain"], ["scoop", "Air scoop"], ["vent", "Vent hatch"], ["pod", "Light pod"], ["rack", "Roof rack"]]],
   mudflaps: ["Mudflaps", [["none", "None"], ["flaps", "Flaps"], ["wide", "Big flaps"]]],
   exhaust: ["Exhaust tip", [["none", "Hidden"], ["single", "Single"], ["dual", "Dual"], ["quad", "Quad"]]],
 };
@@ -40,161 +41,320 @@ export function kitKey(p) {
   return PART_KEYS.map((k) => (p[k] === DEFAULT_PARTS[k] ? "" : p[k])).join("|").replace(/^\|+$/, "");
 }
 
-// ---------------------------------------------------------------- the parts (one builder per option; P = paint soup, T = trim soup)
+// ---------------------------------------------------------------- shared pieces
 const zHood = (x) => (x < 1.2 ? 0.355 : 0.37 - 0.28 * (x - 1.2));          // the hood's top at the middle, from raycasts on the GLB
 const PITCH = Math.atan(0.28);
+const rad = (d) => (d * Math.PI) / 180;
 
+/** a driving lamp / roof lamp looking along +X at c: a bracket, a housing, a chrome bezel and a lit lens */
+function lamp(T, c, r = 0.066, depth = 0.075) {
+  const o = [c[0] - depth, c[1], c[2]];
+  revolve(T, [[0, 0], [0, r * 0.9]], o, [-1, 0, 0], 12);                                     // the back
+  revolve(T, [[depth * 1.0, r * 0.97], [depth * 0.55, r], [0, r * 0.9]], o, [1, 0, 0], 12);       // the housing wall (runs back: faces out)
+  finish(T, CHROME, () => {
+    revolve(T, [[depth, r * 0.80], [depth + 0.004, r * 0.86], [depth + 0.004, r * 1.02]], o, [1, 0, 0], 12);          // the bezel
+    revolve(T, [[depth + 0.004, r * 1.02], [depth, r * 1.0]], o, [1, 0, 0], 12);
+  });
+  finish(T, LENS, () => revolve(T, [[depth + 0.016, 0], [depth + 0.008, r * 0.5], [depth, r * 0.82]], o, [1, 0, 0], 12));    // the lens, a shallow dome
+  cyl(T, [c[0] - depth * 0.5, c[1], c[2] - r * 0.9], [c[0] - depth * 0.5, c[1], c[2] - r * 1.5], 0.012, 0.016, 6);    // the stem
+}
+
+/** an air scoop looking along +X (local frame: origin on the surface, x forward, z up): a rounded body that rises to an opening,
+ *  with a lip round the mouth, a dark inside and two vanes; o: {L (length), W (width), H (height)} */
+function scoop(P, T, o) {
+  const { L, W, H } = o, x1 = L / 2;
+  const ring = (t) => {                                                  // t 0..1 from the blended tail to the mouth: a crowned, tapering oval section
+    const h = H * (0.03 + 0.97 * Math.pow(t, 1.2)), w = W * (0.4 + 0.6 * Math.sqrt(t)), r = Math.min(w, h) * (0.5 - 0.1 * t);
+    return rrect(w, h, r, 3).map(([u, v]) => [-L / 2 + t * L - 0.04 * (1 - t) * 0 + (t > 0.9 ? 0.012 * (1 - (v / h + 0.5)) : 0), u, v + h / 2 - 0.004]);
+  };
+  loft(P, [0, 0.12, 0.3, 0.52, 0.74, 0.9, 1].map(ring));
+  const skirt = (t, k) => rrect(W * (0.62 + 0.5 * Math.sqrt(t)) * k, 0.034, 0.016, 3).map(([u, v]) => [-L / 2 - 0.03 + t * (L + 0.03), u, v + 0.004]);       // a fillet skirt: the base flares out into the panel
+  loft(P, [0, 0.25, 0.6, 1].map((t) => skirt(t, 1.22)));
+  rbox(T, [x1 + 0.006, 0, H * 0.46], [0.012, W * 0.7, H * 0.62], 0.024);                                    // the dark mouth
+  rbox(P, [x1 + 0.012, 0, H * 0.93], [0.03, W * 0.8, 0.016], 0.007);                                         // the upper lip
+  rbox(P, [x1 + 0.012, 0, 0.012], [0.03, W * 0.84, 0.018], 0.007);                                           // the lower lip
+  for (const s of [-1, 0, 1]) rbox(T, [x1 - 0.03, s * W * 0.22, H * 0.46], [0.07, 0.008, H * 0.5], 0.002);   // vanes
+}
+
+/** two bonnet pins (chrome pin, dark clip loop) near the front corners of the hood */
+function hoodPins(T) {
+  for (const sd of [1, -1]) {
+    const x = 1.2, y = sd * 0.5, z = zHood(x) - 0.004;
+    bolt(T, [x, y, z], [0, 0, 1], 0.009, 0.014);
+    cyl(T, [x, y + 0.012, z + 0.012], [x, y - 0.012, z + 0.012], 0.0035, 0.0035, 5);
+  }
+}
+
+/** draw fn() in the same local frame in both soups (paint and trim) */
+const both = (P, T, m, fn) => frame(P, m, () => frame(T, m, fn));
+
+/** a rounded body-coloured fairing, an oval in section along x (mirror housings); w, h in y, z */
+function pod(P, c, len, w, h, taper = 0.55) {
+  const ring = (x, k) => rrect(w * k, h * k, Math.min(w, h) * k * 0.45, 2).map(([u, v]) => [c[0] + x, c[1] + u, c[2] + v]);
+  loft(P, [ring(-len / 2, taper), ring(-len * 0.22, 0.95), ring(len * 0.12, 1), ring(len / 2, 0.45)]);
+}
+
+// ---------------------------------------------------------------- the parts (one builder per option; P = paint soup, T = trim soup)
 const BUILD = {
   bumper_f: {
     splitter(P, T) {
-      prismY(T, [[1.68, -0.445], [2.20, -0.435], [2.235, -0.405], [2.19, -0.39], [1.68, -0.385]], -0.84, 0.84);
-      for (const y of [0.835]) { box(T, [2.08, y, -0.34], [0.30, 0.022, 0.16]); box(T, [1.80, y, -0.40], [0.16, 0.022, 0.10]); }
-      for (const y of [0.30]) box(T, [2.06, y, -0.405], [0.22, 0.012, 0.045]);
-      mirror(T, 0);
+      const s = T.p.length;
+      prismZ(T, [[1.66, -0.80], [1.98, -0.86], [2.16, -0.74], [2.25, -0.46], [2.25, 0.46], [2.16, 0.74], [1.98, 0.86], [1.66, 0.80]], -0.458, -0.428);
+      rbox(T, [2.245, 0, -0.418], [0.05, 0.96, 0.034], 0.012, [0, -0.35, 0]);                                    // the up-turned lip
+      for (const y of [0.17, 0.42]) prismY(T, [[1.86, -0.43], [2.20, -0.43], [2.215, -0.385], [2.12, -0.345], [1.86, -0.37]], y - 0.007, y + 0.007);   // strakes
+      for (const [x, y] of [[1.92, 0.28], [2.12, 0.28], [1.92, 0.6], [2.1, 0.6]]) bolt(T, [x, y, -0.458], [0, 0, -1], 0.012, 0.008);
+      mirror(T, s);
+      const e = P.p.length;
+      prismZ(P, [[1.66, 0.80], [1.98, 0.86], [2.14, 0.77], [2.21, 0.64], [2.225, 0.55], [2.205, 0.55], [2.195, 0.64], [2.13, 0.755], [1.98, 0.846], [1.66, 0.786]].reverse(), -0.458, -0.408);   // endplates ride the splitter's edge
+      mirror(P, e);
+      for (const sd of [1, -1]) cyl(T, [1.9, sd * 0.5, -0.43], [1.84, sd * 0.5, -0.3], 0.012, 0.014, 6);          // stays up to the bumper
     },
     bullbar(P, T) {
       const s = T.p.length;
-      cyl(T, [2.15, -0.52, 0.045], [2.15, 0.52, 0.045], 0.024);               // top bar
-      cyl(T, [2.13, -0.46, -0.30], [2.13, 0.46, -0.30], 0.02);                // bottom bar
-      for (const y of [0.5, 0.18]) cyl(T, [2.14, y, 0.045], [2.12, y, -0.30], 0.02);
-      cyl(T, [2.15, 0.5, 0.045], [1.80, 0.52, -0.06], 0.018);                 // stays back to the nose
-      for (const y of [0.3]) cyl(T, [2.14, y, 0.07], [2.235, y, 0.07], 0.062, 0.062, 10);   // spot lamps
+      tube(T, [[1.99, 0.52, -0.38], [2.14, 0.52, -0.33], [2.2, 0.5, -0.17], [2.2, 0.46, 0.0], [2.2, 0.36, 0.06], [2.2, 0.16, 0.08], [2.2, 0.0, 0.08]], 0.026, 10, 4);   // the hoop
+      tube(T, [[2.0, 0.5, -0.4], [2.15, 0.44, -0.395], [2.2, 0.2, -0.395], [2.2, 0, -0.395]], 0.02, 8, 4);                              // the lower rail
+      tube(T, [[2.2, 0.0, -0.395], [2.225, 0.0, -0.2], [2.2, 0.0, 0.08]], 0.02, 8, 3);                                                 // the centre post
+      tube(T, [[2.2, 0.28, 0.07], [2.2, 0.28, -0.1], [2.2, 0.27, -0.39]], 0.016, 8, 2);
+      rbox(T, [2.045, 0.52, -0.355], [0.018, 0.1, 0.16], 0.008);
+      for (const [y, z] of [[0.48, -0.41], [0.56, -0.41], [0.48, -0.30], [0.56, -0.30]]) bolt(T, [2.055, y, z], [1, 0, 0], 0.011, 0.008);
       mirror(T, s);
+      const s2 = T.p.length;
+      lamp(T, [2.205, 0.26, 0.145], 0.068, 0.08);
+      mirror(T, s2);
     },
     skid(P, T) {
-      prismY(T, [[1.52, -0.50], [2.04, -0.485], [2.13, -0.43], [2.13, -0.375], [1.52, -0.43]], -0.72, 0.72);
-      for (const y of [0.52, 0.0]) for (const x of [1.78, 2.0]) cyl(T, [x, y, -0.485], [x, y, -0.51], 0.025, 0.025, 6);
-      mirror(T, 0);
+      const s = T.p.length;
+      prismZ(T, [[1.52, -0.70], [2.0, -0.72], [2.12, -0.60], [2.14, 0.0], [2.14, 0.0], [2.12, 0.60], [2.0, 0.72], [1.52, 0.70]].filter((q, i) => i !== 4), -0.515, -0.47);
+      rbox(T, [2.115, 0, -0.43], [0.07, 1.22, 0.04], 0.014, [0, -0.7, 0]);                                         // the nose, bent up
+      for (const y of [0.2, 0.4, 0.6]) rbox(T, [1.82, y, -0.52], [0.5, 0.034, 0.016], 0.007);                      // ribs
+      for (const [x, y] of [[1.6, 0.5], [1.9, 0.5], [1.6, 0.2], [1.9, 0.2], [2.04, 0.55], [1.6, 0.66]]) bolt(T, [x, y, -0.515], [0, 0, -1], 0.014, 0.008);
+      mirror(T, s);
+      finish(T, CHROME, () => tube(T, [[2.1, -0.075, -0.44], [2.22, -0.075, -0.44], [2.27, 0, -0.44], [2.22, 0.075, -0.44], [2.1, 0.075, -0.44]], 0.013, 8, 4));     // tow hook
     },
   },
   bumper_r: {
     diffuser(P, T) {
-      const s = T.p.length;
-      prismY(T, [[-1.62, -0.50], [-2.10, -0.445], [-2.12, -0.405], [-1.62, -0.44]], -0.78, 0.78);
-      for (const y of [0.13, 0.40, 0.66]) prismY(T, [[-1.64, -0.50], [-2.10, -0.445], [-2.10, -0.30], [-1.64, -0.43]], y - 0.011, y + 0.011);
-      mirror(T, s);
-      prismY(T, [[-1.62, -0.50], [-2.10, -0.445], [-2.10, -0.30], [-1.64, -0.43]], -0.011, 0.011);
+      prismY(T, [[-1.60, -0.50], [-2.12, -0.43], [-2.145, -0.395], [-2.12, -0.395], [-1.60, -0.462]], -0.74, 0.74);
+      for (const y of [-0.62, -0.42, -0.21, 0, 0.21, 0.42, 0.62]) prismY(T, [[-1.62, -0.498], [-2.12, -0.43], [-2.12, -0.27], [-1.92, -0.33]], y - 0.007, y + 0.007);
+      for (const sd of [1, -1]) prismY(T, [[-1.58, -0.50], [-2.15, -0.43], [-2.15, -0.2], [-1.7, -0.3]], sd * 0.745 - 0.008, sd * 0.745 + 0.008);
+      rbox(T, [-2.15, 0, -0.395], [0.05, 1.46, 0.02], 0.008);                                                      // the trailing lip
+      for (const [x, y] of [[-1.72, 0.3], [-1.72, -0.3], [-1.95, 0.5], [-1.95, -0.5]]) bolt(T, [x, y, -0.5], [0, 0, -1], 0.012, 0.007);
     },
     guard(P, T) {
-      prismY(T, [[-1.56, -0.505], [-2.02, -0.505], [-2.09, -0.43], [-2.09, -0.38], [-1.56, -0.44]], -0.74, 0.74);
       const s = T.p.length;
-      box(T, [-2.075, 0.55, -0.30], [0.05, 0.05, 0.16]); box(T, [-2.11, 0.55, -0.22], [0.12, 0.05, 0.04]);   // tow loops
+      prismZ(T, [[-1.56, -0.70], [-2.0, -0.72], [-2.1, -0.6], [-2.1, 0.6], [-2.0, 0.72], [-1.56, 0.70]], -0.52, -0.48);
+      rbox(T, [-2.095, 0, -0.43], [0.06, 1.2, 0.05], 0.014, [0, 0.7, 0]);
+      for (const y of [0.18, 0.4]) rbox(T, [-1.8, y, -0.527], [0.5, 0.03, 0.014], 0.006);
+      for (const [x, y] of [[-1.7, 0.55], [-1.95, 0.55], [-1.7, 0.2], [-1.95, 0.2]]) bolt(T, [x, y, -0.52], [0, 0, -1], 0.013, 0.008);
       mirror(T, s);
+      for (const sd of [1, -1]) finish(T, CHROME, () => tube(T, [[-2.03, sd * 0.5, -0.4], [-2.16, sd * 0.5, -0.4], [-2.2, sd * 0.5, -0.33], [-2.16, sd * 0.5, -0.27], [-2.03, sd * 0.5, -0.27]], 0.014, 8, 3));
     },
   },
   wing: {
     ducktail(P, T) {
-      prismY(P, [[-1.78, 0.495], [-2.02, 0.54], [-2.06, 0.585], [-2.03, 0.595], [-1.78, 0.57]], -0.68, 0.68);
-      for (const s of [1, -1]) box(P, [-1.92, s * 0.69, 0.575], [0.30, 0.016, 0.085]);
+      prismY(P, [[-1.77, 0.495], [-1.97, 0.54], [-2.06, 0.6], [-2.075, 0.63], [-2.02, 0.625], [-1.77, 0.575]], -0.68, 0.68);
+      for (const s of [1, -1]) prismY(P, [[-1.80, 0.50], [-2.05, 0.56], [-2.075, 0.665], [-1.92, 0.62]], s * 0.68 - (s > 0 ? 0 : 0.014), s * 0.68 + (s > 0 ? 0.014 : 0));
+      rbox(T, [-2.07, 0, 0.628], [0.02, 1.3, 0.016], 0.005);
     },
     rally(P, T) {
-      const s = T.p.length;
-      box(T, [-1.80, 0.34, 0.69], [0.06, 0.045, 0.40], [0, 0.12, 0]);
-      mirror(T, s);
-      prismY(P, [[-1.66, 0.858], [-1.84, 0.905], [-2.03, 0.875], [-2.03, 0.845], [-1.84, 0.85]], -0.70, 0.70);
-      box(T, [-2.045, 0, 0.885], [0.025, 1.40, 0.06]);                              // gurney lip
-      for (const side of [1, -1]) prismY(P, [[-1.60, 0.80], [-2.09, 0.80], [-2.09, 0.975], [-1.72, 0.935]], side * 0.705, side * 0.725);
+      for (const sd of [1, -1]) {
+        prismZ(T, foil(-1.745, sd * 0.34, 0.09, 0.17).map(([x, y]) => [x, y]), 0.5, 0.835);                         // aerofoil uprights
+        rbox(T, [-1.80, sd * 0.34, 0.505], [0.15, 0.07, 0.016], 0.006);
+        for (const [x, y] of [[-1.85, 0.31], [-1.85, 0.37], [-1.75, 0.31], [-1.75, 0.37]]) bolt(T, [x, y, 0.512], [0, 0, 1], 0.009, 0.006);
+      }
+      prismY(P, foil(-1.64, 0.865, 0.40, 0.075, 0.06), -0.70, 0.70);                                               // the main plane
+      prismY(P, foil(-1.82, 0.945, 0.22, 0.05, 0.08), -0.62, 0.62);                                                // the upper flap
+      rbox(T, [-2.035, 0, 0.887], [0.018, 1.4, 0.042], 0.006);
+      for (const sd of [1, -1]) {
+        prismY(P, [[-1.58, 0.80], [-1.96, 0.79], [-2.10, 0.81], [-2.10, 1.0], [-1.92, 1.015], [-1.66, 0.94]], sd * 0.705 - 0.01, sd * 0.705 + 0.01);
+        rbox(T, [-1.85, sd * 0.722, 1.0], [0.4, 0.008, 0.014], 0.004);                                               // the edge strip
+        for (const x of [-1.76, -1.86, -1.96]) rbox(T, [x, sd * 0.717, 0.89], [0.022, 0.008, 0.1], 0.003);          // louvres
+      }
     },
     gt(P, T) {
-      for (const side of [1, -1]) {
-        cyl(T, [-1.74, side * 0.42, 0.50], [-1.80, side * 0.42, 0.76], 0.026, 0.026, 8);
-        cyl(T, [-1.80, side * 0.42, 0.76], [-1.96, side * 0.42, 0.945], 0.026, 0.026, 8);
-        prismY(P, [[-1.66, 0.85], [-2.30, 0.85], [-2.30, 1.095], [-1.76, 1.04]], side * 0.80, side * 0.82);
+      for (const sd of [1, -1]) {
+        sweep(T, smooth([[-1.74, sd * 0.42, 0.50], [-1.77, sd * 0.42, 0.66], [-1.85, sd * 0.42, 0.80], [-1.96, sd * 0.42, 0.915], [-2.0, sd * 0.42, 0.94]], 4), rrect(0.02, 0.07, 0.006, 1), null, [0, 1, 0]);   // swan necks
+        rbox(T, [-1.74, sd * 0.42, 0.505], [0.16, 0.08, 0.016], 0.006);
+        for (const [x, y] of [[-1.80, 0.38], [-1.80, 0.46], [-1.68, 0.38], [-1.68, 0.46]]) bolt(T, [x, sd * y, 0.512], [0, 0, 1], 0.009, 0.006);
+        prismY(P, [[-1.66, 0.85], [-2.04, 0.84], [-2.32, 0.88], [-2.32, 1.10], [-1.9, 1.12], [-1.72, 1.04]], sd * 0.805 - 0.01, sd * 0.805 + 0.01);   // endplates
+        rbox(T, [-2.0, sd * 0.822, 1.1], [0.6, 0.008, 0.014], 0.004);
+        prismY(P, [[-1.66, 0.97], [-1.82, 0.97], [-1.74, 1.03]], sd * 0.84 - 0.006, sd * 0.84 + 0.006);               // dive plane
       }
-      prismY(P, [[-1.74, 0.955], [-1.97, 1.01], [-2.22, 0.99], [-2.22, 0.96], [-1.97, 0.955]], -0.80, 0.80);          // main plane
-      prismY(P, [[-1.90, 1.045], [-2.02, 1.075], [-2.14, 1.06], [-2.14, 1.045]], -0.70, 0.70);                       // upper flap
-      box(T, [-2.235, 0, 0.995], [0.025, 1.58, 0.05]);                                                                // gurney
+      prismY(T, foil(-1.74, 0.962, 0.48, 0.07, 0.05, 8), -0.80, 0.80);                                              // the main plane, carbon
+      prismY(P, foil(-1.74, 0.962, 0.48, 0.07, 0.05, 8), -0.14, 0.14);                                              // a body-colour centre section
+      prismY(P, foil(-1.88, 1.07, 0.28, 0.05, 0.08), -0.72, 0.72);                                                  // the upper flap
+      rbox(T, [-2.215, 0, 0.995], [0.02, 1.6, 0.05], 0.006);
+    },
+    biplane(P, T) {
+      for (const sd of [1, -1]) {
+        for (const y0 of [0.30]) {
+          prismZ(T, foil(-1.72, sd * y0, 0.09, 0.15), 0.5, 0.9);
+          rbox(T, [-1.78, sd * y0, 0.505], [0.15, 0.07, 0.016], 0.006);
+          for (const [x, y] of [[-1.83, -0.03], [-1.83, 0.03], [-1.73, -0.03], [-1.73, 0.03]]) bolt(T, [x, sd * y0 + y, 0.512], [0, 0, 1], 0.009, 0.006);
+        }
+        prismY(P, [[-1.58, 0.80], [-2.04, 0.78], [-2.22, 0.82], [-2.22, 1.16], [-1.9, 1.17], [-1.66, 1.0]], sd * 0.745 - 0.01, sd * 0.745 + 0.01);
+        rbox(T, [-1.9, sd * 0.762, 1.17], [0.6, 0.008, 0.014], 0.004);
+      }
+      prismY(P, foil(-1.64, 0.88, 0.40, 0.07, 0.07), -0.74, 0.74);                                                  // the lower element
+      prismY(P, foil(-1.72, 1.08, 0.30, 0.06, 0.09), -0.74, 0.74);                                                  // the upper element
+      rbox(T, [-2.035, 0, 0.9], [0.018, 1.46, 0.04], 0.006);
+      rbox(T, [-2.01, 0, 1.105], [0.018, 1.46, 0.036], 0.006);
     },
   },
   hood: {
     vented(P, T) {
-      const s = T.p.length;
-      for (const x of [1.30, 1.40, 1.50, 1.60]) box(T, [x, 0.36, zHood(x) + 0.012], [0.05, 0.26, 0.04], [0, PITCH - 0.55, 0]);
-      box(T, [1.47, 0.36, zHood(1.47) - 0.008], [0.36, 0.28, 0.02], [0, PITCH, 0]);
-      for (const [x, y] of [[1.05, 0.5], [1.80, 0.34]]) cyl(T, [x, y, zHood(x) - 0.01], [x, y, zHood(x) + 0.035], 0.013, 0.013, 6);
-      mirror(T, s);
+      for (const sd of [1, -1]) {
+        both(P, T, { p: [1.42, sd * 0.36, zHood(1.42) - 0.012], r: [0, PITCH, 0] }, () => {
+          rbox(T, [0, 0, 0.004], [0.36, 0.25, 0.014], 0.004);                                                      // the dark recess
+          for (let i = 0; i < 7; i++) {                                                                            // louvre slats
+            const x = -0.135 + i * 0.045;
+            prismY(T, [[x + 0.015, 0.006], [x - 0.015, 0.006], [x - 0.022, 0.022], [x + 0.002, 0.036]], -0.105, 0.105);
+          }
+          for (const dy of [-1, 1]) rbox(P, [0, dy * 0.132, 0.013], [0.4, 0.02, 0.026], 0.008);                       // raised frame
+          for (const dx of [-1, 1]) rbox(P, [dx * 0.19, 0, 0.013], [0.02, 0.28, 0.026], 0.008);
+        });
+        frame(T, { p: [1.84, sd * 0.3, zHood(1.84) - 0.012], r: [0, PITCH, 0] }, () => { finish(T, CHROME, () => cyl(T, [0, 0, 0], [0, 0, 0.04], 0.011, 0.011, 8)); rbox(T, [0.0, 0, 0.044], [0.05, 0.012, 0.01], 0.003); });
+        frame(T, { p: [1.06, sd * 0.52, zHood(1.06) - 0.012] }, () => { finish(T, CHROME, () => cyl(T, [0, 0, 0], [0, 0, 0.04], 0.011, 0.011, 8)); rbox(T, [0, 0, 0.044], [0.05, 0.012, 0.01], 0.003); });
+      }
     },
     scoop(P, T) {
-      prismY(P, [[1.08, 0.31], [1.62, 0.195], [1.62, 0.385], [1.30, 0.455], [1.08, 0.36]], -0.22, 0.22);
-      box(T, [1.628, 0, 0.30], [0.016, 0.31, 0.11]);                                // the dark mouth
+      both(P, T, { p: [1.37, 0, zHood(1.37) - 0.015], r: [0, PITCH * 0.55, 0] }, () => scoop(P, T, { L: 0.54, W: 0.42, H: 0.15 }));
+      hoodPins(T);
+    },
+    ram(P, T) {
+      for (const sd of [1, -1]) {
+        both(P, T, { p: [1.40, sd * 0.2, zHood(1.40) - 0.014], r: [0, PITCH * 0.6, 0] }, () => scoop(P, T, { L: 0.46, W: 0.22, H: 0.1 }));
+      }
+      hoodPins(T);
     },
   },
   skirts: {
     sport(P, T) {
-      prismX(P, [[0.84, -0.27], [0.925, -0.28], [0.965, -0.43], [0.915, -0.495], [0.84, -0.46]], -0.82, 0.74);
-      mirror(P, 0);
+      const s = P.p.length, t = T.p.length;
+      skirt(P, 1, false);
+      rbox(T, [0.0, 0.935, -0.497], [1.4, 0.07, 0.014], 0.005);
+      mirror(P, s); mirror(T, t);
     },
     rally(P, T) {
-      prismX(P, [[0.84, -0.26], [0.935, -0.27], [0.975, -0.44], [0.93, -0.505], [0.84, -0.46]], -0.82, 0.74);
-      prismX(T, [[0.93, -0.40], [0.985, -0.43], [0.96, -0.54], [0.895, -0.54]], -0.80, 0.72);
-      mirror(P, 0); mirror(T, 0);
+      const s = P.p.length, t = T.p.length;
+      skirt(P, 1.15, true);
+      rbox(T, [0.0, 0.97, -0.46], [1.5, 0.03, 0.12], 0.01);                                                         // the rock guard
+      for (let i = 0; i < 9; i++) bolt(T, [-0.68 + i * 0.17, 0.99, -0.46], [0, 1, 0], 0.011, 0.007);
+      mirror(P, s); mirror(T, t);
     },
   },
   flares: {
-    wide(P, T) {
-      for (const hx of [1.2, -1.32]) {
-        const s = P.p.length;
-        arc(P, hx, -0.26, 0.45, (12 * Math.PI) / 180, (168 * Math.PI) / 180, 9, [[0, 0.91], [0, 0.985], [0.045, 1.02], [0.12, 1.02], [0.14, 0.985], [0.14, 0.91]]);
-        mirror(P, s);
-      }
-    },
+    wide(P, T) { flares(P, T, false); },
+    riveted(P, T) { flares(P, T, true); },
   },
   mirrors: {
     aero(P, T) {
       const s = P.p.length;
-      box(P, [0.67, 0.99, 0.43], [0.15, 0.10, 0.012], [0, 0, 0.12]);
-      box(P, [0.67, 0.99, 0.27], [0.15, 0.10, 0.012], [0, 0, 0.12]);
-      box(P, [0.655, 1.045, 0.35], [0.17, 0.010, 0.17]);
+      prismY(P, foil(0.76, 0.43, 0.17, 0.07), 0.93, 1.10);                                                           // the winglets
+      prismY(P, foil(0.76, 0.27, 0.17, 0.07), 0.93, 1.10);
+      pod(P, [0.7, 1.06, 0.35], 0.16, 0.17, 0.15, 0.6);                                                             // the rounded housing
       mirror(P, s);
+      for (const sd of [1, -1]) {
+        finish(T, CHROME, () => frame(T, { p: [0.61, sd * 1.06, 0.35] }, () => cyl(T, [0, 0, 0], [-0.004, 0, 0], 0.062, 0.062, 14)));   // the glass
+        bar(T, [[0.72, sd * 0.89, 0.31], [0.71, sd * 0.97, 0.325], [0.7, sd * 1.0, 0.34]], 0.05, 0.02, 0.006, 3);   // the stalk
+      }
     },
-  },
-  roof: {
-    scoop(P, T) {
-      prismY(P, [[-0.04, 0.80], [0.40, 0.80], [0.40, 0.935], [0.14, 0.97], [-0.04, 0.84]], -0.17, 0.17);
-      box(T, [0.405, 0, 0.875], [0.016, 0.24, 0.07]);
-    },
-    pod(P, T) {
-      box(T, [0.12, 0, 0.835], [0.12, 0.98, 0.04]);
-      for (const y of [0.37, 0.125]) { cyl(T, [0.10, y, 0.905], [0.30, y, 0.905], 0.07, 0.07, 10); cyl(T, [0.14, y, 0.82], [0.14, y, 0.88], 0.02, 0.02, 6); }
-      mirror(T, 0);
-    },
-    rack(P, T) {
-      const s = T.p.length;
-      box(T, [-0.30, 0.52, 0.875], [1.35, 0.03, 0.03]);
-      for (const x of [-0.85, -0.3, 0.2]) box(T, [x, 0.52, 0.835], [0.035, 0.035, 0.09]);
-      mirror(T, s);
-      for (const x of [-0.95, -0.02, 0.28]) box(T, [x, 0, 0.885], [0.03, 1.08, 0.022]);
-    },
-  },
-  mudflaps: {
-    flaps(P, T) {
-      for (const x of [0.80, -1.70]) { const s = T.p.length; box(T, [x, 0.81, -0.37], [0.014, 0.25, 0.28]); mirror(T, s); }
-    },
-    wide(P, T) {
-      for (const x of [0.78, -1.72]) {
-        const s = T.p.length;
-        box(T, [x, 0.81, -0.37], [0.016, 0.34, 0.34]); box(T, [x - 0.012, 0.81, -0.525], [0.014, 0.34, 0.05]);
-        mirror(T, s);
+    slim(P, T) {
+      for (const sd of [1, -1]) {
+        pod(P, [0.66, sd * 0.99, 0.36], 0.2, 0.085, 0.1);
+        bar(T, [[0.66, sd * 0.89, 0.32], [0.65, sd * 0.93, 0.33], [0.66, sd * 0.96, 0.345]], 0.07, 0.016, 0.006, 3);
+        finish(T, CHROME, () => frame(T, { p: [0.55, sd * 0.99, 0.36] }, () => cyl(T, [0, 0, 0], [-0.004, 0, 0], 0.045, 0.045, 12)));       // the glass
       }
     },
   },
+  roof: {
+    scoop(P, T) { both(P, T, { p: [0.18, 0, 0.8] }, () => scoop(P, T, { L: 0.5, W: 0.36, H: 0.13 })); },
+    vent(P, T) {
+      rbox(P, [0.1, 0, 0.822], [0.5, 0.38, 0.022], 0.01);
+      rbox(T, [0.1, 0, 0.834], [0.42, 0.3, 0.012], 0.004);
+      for (let i = 0; i < 5; i++) prismY(T, [[0.1 - 0.17 + i * 0.085 + 0.02, 0.83], [0.1 - 0.17 + i * 0.085 - 0.02, 0.83], [0.1 - 0.17 + i * 0.085 - 0.01, 0.848], [0.1 - 0.17 + i * 0.085 + 0.01, 0.848]], -0.13, 0.13);
+      for (const [x, y] of [[-0.12, 0.15], [-0.12, -0.15], [0.32, 0.15], [0.32, -0.15]]) bolt(T, [x, y, 0.833], [0, 0, 1], 0.01, 0.006);
+    },
+    pod(P, T) {
+      const s = T.p.length;
+      rbox(T, [0.12, 0, 0.845], [0.14, 1.0, 0.06], 0.022);
+      bar(T, [[0.12, 0.5, 0.8], [0.12, 0.505, 0.84], [0.12, 0.51, 0.865]], 0.07, 0.02, 0.006, 2);
+      for (const y of [0.4, 0.14]) lamp(T, [0.185, y, 0.9], 0.072, 0.09);
+      bolt(T, [0.12, 0.5, 0.8], [0, 0, -1], 0.012, 0.006);
+      mirror(T, s);
+    },
+    rack(P, T) {
+      const s = T.p.length;
+      tube(T, [[-0.86, 0.52, 0.87], [0.28, 0.52, 0.87]], 0.014, 8, 1);
+      for (const x of [-0.78, -0.3, 0.2]) { cyl(T, [x, 0.52, 0.79], [x, 0.52, 0.87], 0.016, 0.016, 6); rbox(T, [x, 0.52, 0.795], [0.07, 0.07, 0.012], 0.004); bolt(T, [x, 0.52, 0.8], [0, 0, 1], 0.009, 0.006); }
+      mirror(T, s);
+      for (const x of [-0.95, -0.02, 0.28]) tube(T, [[x, -0.52, 0.87], [x, 0.52, 0.87]], 0.012, 8, 1);
+      tube(T, [[-0.86, -0.52, 0.87], [-0.86, 0.52, 0.87]], 0.014, 8, 1);
+      tube(T, [[0.28, -0.52, 0.87], [0.28, 0.52, 0.87]], 0.014, 8, 1);
+    },
+  },
+  mudflaps: {
+    flaps(P, T) { for (const x of [0.80, -1.70]) mudflap(P, T, x, 0.26, 0.3); },
+    wide(P, T) { for (const x of [0.78, -1.72]) mudflap(P, T, x, 0.34, 0.38); },
+  },
   exhaust: {
-    single(P, T) { cyl(T, [-1.88, -0.30, -0.335], [-2.08, -0.30, -0.335], 0.052, 0.058, 10); },
-    dual(P, T) { const s = T.p.length; cyl(T, [-1.88, 0.30, -0.335], [-2.08, 0.30, -0.335], 0.05, 0.056, 10); mirror(T, s); },
-    quad(P, T) { for (const y of [0.17, 0.40]) { const s = T.p.length; cyl(T, [-1.88, y, -0.335], [-2.07, y, -0.335], 0.036, 0.04, 8); mirror(T, s); } },
+    single(P, T) { tip(T, -0.3, 0.05); },
+    dual(P, T) { tip(T, 0.3, 0.05); tip(T, -0.3, 0.05); },
+    quad(P, T) { for (const y of [0.17, 0.4, -0.17, -0.4]) tip(T, y, 0.036); },
   },
 };
 
+/** a side skirt, left side: a tapered, rounded sill extension between the wheel arches */
+function skirt(P, k, deep) {
+  const sec = deep ? [[0.84, -0.26], [0.935, -0.27], [0.98, -0.33], [0.985, -0.45], [0.95, -0.51], [0.84, -0.46]] : [[0.84, -0.27], [0.925, -0.28], [0.965, -0.34], [0.97, -0.44], [0.935, -0.495], [0.84, -0.46]];
+  const rings = [[-0.84, 0.35], [-0.72, 1], [0.60, 1], [0.76, 0.35]].map(([x, t]) => sec.map(([y, z]) => [x, 0.84 + (y - 0.84) * t * k, -0.37 + (z + 0.37) * (0.5 + 0.5 * t)]));
+  loft(P, rings);
+}
+/** fender flares: a swept band round each wheel arch of both sides; the rivets are on the riveted style */
+function flares(P, T, riveted) {
+  const sec = riveted ? [[0, 0.90], [0, 1.0], [0.01, 1.035], [0.15, 1.035], [0.155, 1.0], [0.155, 0.90]]
+    : [[0, 0.90], [0.0, 0.96], [0.02, 1.0], [0.07, 1.022], [0.12, 1.012], [0.148, 0.97], [0.152, 0.90]];
+  for (const hx of [1.2, -1.32]) {
+    const s = P.p.length, t = T.p.length;
+    arc(P, hx, -0.26, 0.45, rad(10), rad(170), 12, sec, (u) => Math.pow(Math.sin(Math.PI * u), 0.5));
+    if (riveted) for (let i = 1; i < 10; i++) { const a = rad(10 + (160 * i) / 10); bolt(T, [hx + 0.53 * Math.cos(a), 1.035, -0.26 + 0.53 * Math.sin(a)], [0, 1, 0], 0.011, 0.008); }
+    mirror(P, s); mirror(T, t);
+  }
+}
+/** a mudflap behind the wheel at x: a bent rubber plate with a bracket, bolts, a weighted lip and a raised logo panel (body colour: decals land on it) */
+function mudflap(P, T, x, w, h) {
+  const s = T.p.length, y = 0.8, dir = x > 0 ? 1 : -1;
+  sweep(T, smooth([[x, y, -0.17], [x - dir * 0.004, y, -0.3], [x - dir * 0.02, y, -0.17 - h * 0.7], [x - dir * 0.044, y, -0.17 - h]], 3), rrect(0.014, w, 0.005, 1), null, [1, 0, 0]);
+  rbox(T, [x + dir * 0.004, y, -0.172], [0.05, w + 0.02, 0.03], 0.008);
+  for (const dy of [-0.09, 0.09]) bolt(T, [x + dir * 0.03, y + dy, -0.172], [dir, 0, 0], 0.009, 0.006);
+  rbox(T, [x - dir * 0.045, y, -0.17 - h - 0.006], [0.026, w, 0.028], 0.008);
+  mirror(T, s);
+  const ps = P.p.length;
+  rbox(P, [x - dir * 0.017, y, -0.17 - h * 0.48], [0.008, w * 0.62, h * 0.36], 0.004);
+  mirror(P, ps);
+}
+/** an exhaust tip pointing back at y: brushed metal with a rolled lip and a dark bore */
+function tip(T, y, r) {
+  const o = [-1.9, y, -0.335], a = [-1, 0, 0], L = 0.17, ri = r * 0.84;
+  finish(T, CHROME, () => {
+    revolve(T, [[L, r * 1.1], [L * 0.8, r], [0, r]], o, a, 12);                       // the outside, flared at the end
+    revolve(T, [[L, ri], [L, r * 1.1]], o, a, 12);                                    // the rolled lip
+    cyl(T, [-1.93, y, -0.335 + r * 0.9], [-1.93, y, -0.335 + r * 2.2], 0.012, 0.012, 6);   // the hanger
+  });
+  revolve(T, [[L - 0.12, ri], [L, ri]], o, a, 12);                                    // the dark bore
+  revolve(T, [[L - 0.12, 0], [L - 0.12, ri]], o, a, 12);
+}
+
 // ---------------------------------------------------------------- kits (cached, shared by every car with the same options)
 const kits = new Map();
-/** -> {paint, trim, drop: {wing, mirrors}} for these parts; geometry is built once per distinct combination */
+/** -> {paint, trim, drop: {wing, mirrors}, special} for these parts; geometry is built once per distinct combination */
 export function kitFor(parts) {
   const p = cleanParts(parts), key = kitKey(p);
   let kit = kits.get(key);
   if (kit) return kit;
   const P = soup(), T = soup();
   for (const k of PART_KEYS) { const f = BUILD[k] && BUILD[k][p[k]]; if (f) f(P, T); }
-  kit = { key, paint: toGeometry(P), trim: toGeometry(T), drop: { wing: p.wing !== "stock", mirrors: p.mirrors === "none" } };
+  kit = { key, paint: toGeometry(P), trim: toGeometry(T, T.colored), drop: { wing: p.wing !== "stock", mirrors: p.mirrors === "none" || p.mirrors === "slim" }, special: T.colored, tris: (P.p.length + T.p.length) / 9 };
   if (kit.paint) ensureRest(kit.paint);                // so the livery decals project onto the new paint surfaces too
   kits.set(key, kit);
   return kit;
@@ -230,12 +390,18 @@ function trimmed(geo, name, drop) {
   m.set(dk, g);
   return g;
 }
+/** a white vertex-colour attribute on the stock trim geometry (shared, made once): a trim material with vertexColors on would draw black without one */
+function whiten(geo) {
+  if (geo.attributes.color) return;
+  geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
+}
 
 /** Fit the kit onto a car's shell (the cloned GLB body, before the car's materials are cloned): replaces stock triangles where an
- *  option removes them and adds the kit meshes with the shell's own paint / trim materials. -> number of meshes added */
+ *  option removes them and adds the kit meshes with the shell's own paint / trim materials. -> {meshes, special} (special: the trim
+ *  has chrome / lens finishes, so after the materials are cloned call finishTrim()) */
 export function applyParts(shell, parts) {
   const kit = kitFor(parts);
-  if (!kit.key) return 0;
+  if (!kit.key) return { meshes: 0, special: false };
   let paintMat = null, trimMat = null;
   const stock = [];
   shell.traverse((o) => { if (o.isMesh && o.material && (o.material.name === "paint" || o.material.name === "trim")) stock.push(o); });
@@ -245,6 +411,7 @@ export function applyParts(shell, parts) {
       const dr = { wing: kit.drop.wing && o.material.name === "trim", mirrors: kit.drop.mirrors };
       if (dr.wing || dr.mirrors) o.geometry = trimmed(o.geometry, o.material.name, dr);
     }
+    if (kit.special && o.material.name === "trim") whiten(o.geometry);
   }
   let n = 0;
   for (const [geo, mat, name] of [[kit.paint, paintMat, "paint"], [kit.trim, trimMat, "trim"]]) {
@@ -253,5 +420,5 @@ export function applyParts(shell, parts) {
     m.name = "kit_" + name; m.castShadow = true; m.receiveShadow = false;
     shell.add(m); n++;
   }
-  return n;
+  return { meshes: n, special: kit.special };
 }

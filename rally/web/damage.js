@@ -871,6 +871,7 @@ class CarDamage {
       w.rotation.z += TOE[k] * sk * cr;
       w.position.z -= 0.04 * cr;
       if (spin) spin.visible = !torn;
+      if (w.userData.cal) w.userData.cal.visible = !torn;
       w.userData.stub.visible = torn;
     }
   }

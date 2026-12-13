@@ -369,7 +369,7 @@ DRIVER_ME = ("id name owner car_number color speed v_long v_lat vz yaw_rate pitc
              "gear_mode rpm redline max_steer steer_angle throttle brake steer handbrake damage components totalled tyre tyre_wear surface grip_now "
              "tyre_grip_factor laps laps_total lap_time last_lap best_lap lap_times position status start_in stage_time "
              "lateral_offset half_width course_error sliding slip_angle_deg accel_long accel_lat collisions recoveries "
-             "in_dust last_hit last_hit_speed stuck_time repair_in landing_g upside_down in_pit setup mass").split()
+             "in_dust last_hit last_hit_speed stuck_time repair_in landing_g upside_down in_pit setup build mass").split()
 
 
 def sight_range(world):

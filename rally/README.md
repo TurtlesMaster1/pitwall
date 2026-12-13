@@ -15,8 +15,8 @@ Admin accounts get a weather test panel on the site (`POST /api/admin/weather`).
 to requests made on the server's own machine without a login: for testing at home only, never on a published server
 (Funnel and proxies connect from 127.0.0.1 too).
 
-The rally car model (`rally/web/models/rally_car.glb`) is not in the repo: its source has no licence. Without it the
-site draws a built-in box car. Tree and grass models are CC BY 4.0, see `rally/web/models/CREDITS.md`.
+Where the rally car model (`rally/web/models/rally_car.glb`) and the CC BY 4.0 tree and grass models come from is
+in `rally/web/models/CREDITS.md`. Without the car model the site draws a built-in box car.
 
 Run both locally:
 

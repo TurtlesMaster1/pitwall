@@ -321,8 +321,10 @@ export function normalise(doc) {
   const d = defaultDesign();
   if (doc && typeof doc === "object") {
     Object.assign(d.base, doc.base || {}); Object.assign(d.pat, doc.pat || {});
-    d.images = (Array.isArray(doc.images) ? doc.images : []).slice(0, MAX_IMAGES);
-    d.decals = (Array.isArray(doc.decals) ? doc.decals : []).slice(0, MAX_DECALS);
+    if (doc.v === 2) {     // a first-version (v1) design kept its decals in another form: only its paint carries over
+      d.images = (Array.isArray(doc.images) ? doc.images : []).slice(0, MAX_IMAGES);
+      d.decals = (Array.isArray(doc.decals) ? doc.decals : []).slice(0, MAX_DECALS);
+    }
   }
   return d;
 }

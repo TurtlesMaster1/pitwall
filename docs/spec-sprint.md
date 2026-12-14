@@ -6,7 +6,7 @@ Players report feeling forced to adopt Bitter. Changing tyre wear alone leaves t
 
 ## What players build
 
-Start from a working Python file. Every half second, choose a lateral offset in metres, a target speed in m/s, ERS and DRS. The common driver follows those targets at the usual control rate. Existing pit, service and release commands stay available. Use neutral v2 setups for both cars. Publish the track and allow a practice window before the start.
+Give players a working starter with just two outputs, line in metres from centre and target speed in m/s. Show speed, position, upcoming bends and nearby cars. The shared driver follows those targets. Run a short dry race with identical cars, no ERS or DRS, and no scheduled stops. Pick a distance that fits one set of tyres. Keep recovery automatic.
 
 Offer three independent example edits, with no model downloads or training.
 
@@ -16,14 +16,11 @@ Offer three independent example edits, with no model downloads or training.
 
 A model can still propose targets. Locking each decision for half a second makes rapidly alternating extreme targets a poor substitute for direct steering and pedals. Shared solutions may emerge again. This trial measures how quickly players find distinct useful approaches.
 
-## Build order for tonight
+## Tonight
 
-1. **Prove the driving is fun first (45 min budget).** Run the existing driver in botapi/autodrive.py on the selected dry track with centreline defaults, then try a faster corner profile and an offset line. Check starts, traffic and recovery. If it repeatedly crashes or the edits make no observable difference, use tonight for a private playtest only.
-2. **Enforce the rules (90 min budget).** Use an explicit event flag, off by default, on a separate instance with its own storage and no production credentials or notifications. Require v2. In runner_core.py return raw plans before autodrive.apply removes the targets. In server.py at control ingestion, allow only event fields. Validate finite numbers, clamp line to the usable road width with car clearance and speed to 0–120 m/s. Hold plans per car on simulation time across redeploys. Recompute steering and pedals from trusted current state each control tick via autodrive.apply. Default to centreline and safe_speed. Preserve pit autopilot and normal timeout handling. Force neutral setup at setup selection. Never trust controls computed inside a player's process.
-3. **Make it playable (45 min budget).** Ship a starter file with the three editable examples, a short rules post and clear warnings for ignored controls. Use existing qualifying for practice and existing timing for results. Reuse normal race distance if shortening it would require schedule changes. Skip new UI, account migration and season resets.
-4. **Release check (45 min budget).** Test direct pedal and steering overrides, malformed targets, two independent cars, redeploy mid-interval, pit entry and exit, and normal v1/v2 behavior with the flag off. Run a group rehearsal with fresh scripts. Verify no writes to championship data. If isolation or enforcement fails, postpone the public event. Stop the event instance afterwards.
+First try two different plans on the same corner with the existing built-in driver. If both can finish and there is a visible trade-off, invite volunteers to a short practice and two heats with reversed starting order. Allow edits between heats. Ask players to explain one move they changed.
 
-These estimates exclude provisioning and player onboarding. If time is short, ship the starter and run the first step with volunteers. Do not change ranked rules mid-race.
+For a casual trial use a shared starter on the honour system. Label it clearly. The current driver accepts direct overrides, so this is unsuitable for ranked results. A competitive version would need the server to enforce the two outputs and the decision interval, and a simple adapter to hide the rest of v2. If a separate race is unavailable, try a practice session only.
 
 ## Decide tomorrow
 

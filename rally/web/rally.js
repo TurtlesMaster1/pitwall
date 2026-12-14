@@ -8,6 +8,7 @@ import { initWeatherAdmin } from "./wxadmin.js";
 import * as C from "/js/ui/components.js";
 import { esc } from "/js/fmt.js";
 import { xray, vitals } from "./xray.js";
+import { authConfig, googleButton } from "./google.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const fmt = (t) => {
@@ -59,13 +60,14 @@ async function api(path, body) {
   const r = await fetch(url(path), { method: body != null ? "POST" : "GET", headers: h, body: body != null ? JSON.stringify(body) : undefined, cache: "no-store" });
   const ct = r.headers.get("Content-Type") || "";
   const j = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((j && j.error) || r.statusText);
+  if (!r.ok) throw Object.assign(new Error((j && j.error) || r.statusText), { status: r.status });
   return j;
 }
 
 // ---------------------------------------------------------------- state
 const S = {
   fails: 0, snaps: [], stage: null, stageId: null, focus: null, follow: true, standings: null, user: null, myBot: null,
+  verified: false, benched: false, googleOn: false,
   tower: "stage", collapsed: false, traces: new Map(), traceStage: null, seen: new Set(), booted: false,
 };
 const world = new World($("#gl"));
@@ -626,7 +628,7 @@ function paintAcct() {
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(mine?.color || "var(--text-2)")}"></i>${esc(S.user)}${C.icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="build">Car build</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/livery.html">Livery designer</a><a role="menuitem" href="/docs">Rally API</a>
-      <hr><a role="menuitem" href="${GP}/">Grand Prix</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+      <hr>${S.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : S.googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}<a role="menuitem" href="${GP}/">Grand Prix</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
@@ -639,7 +641,8 @@ acct.addEventListener("click", async (e) => {
     case "bot": return openBot();
     case "build": return openBuild();
     case "results": return openResults();
-    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.myBot = null; paintAcct(); refreshMe(); return;
+    case "verify": return openVerify();
+    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.myBot = null; S.verified = S.benched = false; paintAcct(); refreshMe(); return;
   }
 });
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) { const l = $(".menu__list", acct); if (l) l.hidden = true; } });
@@ -650,7 +653,7 @@ async function refreshMe() {
     api("/api/rally/admin").then((a) => wxAdmin.setAdmin(!!a.admin), () => wxAdmin.setAdmin(false));   // weather test panel: admins (the rally server decides)
     if (!token()) { S.user = null; return paintAcct(); }
     if (!me.user) setToken(null);
-    S.user = me.user || null;
+    S.user = me.user || null; S.verified = !!me.verified; S.benched = !!me.benched;
   } catch { if (!token()) { S.user = null; return paintAcct(); } }
   paintAcct();
   if (S.user) pollMyBot();
@@ -667,18 +670,27 @@ async function pollMyBot() {
 function openLogin(signup = false) {
   const m = C.modal(`<form class="acct" novalidate>
     <div class="modal__h"><h2></h2></div>
+    <div data-gwrap hidden><div class="gsi" data-g style="display:flex;justify-content:center;min-height:44px"></div>
+      <p class="muted" data-gnote style="margin:6px 0 0;font-size:13px;text-align:center"></p>
+      <p class="muted" data-gor style="margin:10px 0 0;font-size:12px;text-align:center">or with your username and password</p></div>
     <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required></label>
-    <label class="field">Password<input class="input" name="pass" type="password" required></label>
-    <label class="field" data-su>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
-    <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3–16 letters, numbers or _ · password 8+ characters.</p>
+    <label class="field" data-pw>Password<input class="input" name="pass" type="password" required></label>
+    <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
+    <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3–16 letters, numbers or _<span data-pw> · password 8+ characters</span>.</p>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
     <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <a href="#" data-toggle></a></p></form>`, { label: "Log in" });
   const f = $("form", m.el);
+  let gOnly = false, cred = null;   // sign-ups Google-only (the GP server's setting); a Google pick waiting for a username
   const set = (on) => {
     signup = on;
     $("h2", f).textContent = on ? "Create an account" : "Log in";
     f.querySelectorAll("[data-su]").forEach((x) => { x.hidden = !on; });
+    const noPw = on && (gOnly || cred);   // a Google sign-up has no password
+    f.querySelectorAll("[data-pw]").forEach((x) => { x.hidden = noPw || (x.hasAttribute("data-su") && !on); });
+    $("[data-gor]", f).hidden = !!noPw;
+    $("[data-gnote]", f).textContent = cred ? "Google account picked. Choose your username and press Sign up."
+      : on && gOnly ? "Pick a username, then continue with Google. One account per person." : on ? "Signing up with Google verifies your account." : "";
     $('[type="submit"]', f).textContent = on ? "Sign up" : "Log in";
     f.pass.autocomplete = on ? "new-password" : "current-password";
     $("[data-sw]", f).textContent = on ? "Have an account?" : "New here?";
@@ -686,19 +698,63 @@ function openLogin(signup = false) {
   };
   set(signup);
   f.user.focus();
+  const done = (j) => {
+    setToken(j.token); S.user = j.user; S.verified = !!j.verified;
+    m.close(); paintAcct(); refreshMe();          // (also: is this an admin? the weather panel)
+    C.toast(`Logged in as ${j.user}. Open My rally bot to enter.`);
+  };
+  const showErr = (x) => { const err = $(".err", f); err.hidden = false; err.textContent = x.message || String(x); };
+  const googleSignup = async () => {
+    if (!f.user.value.trim()) { set(true); f.user.focus(); return showErr(new Error("Pick a username for your new account, then press Sign up")); }
+    done(await api("/api/signup/google", { user: f.user.value, credential: cred }));
+  };
+  authConfig(api).then(async (c) => {
+    gOnly = !!c.google_signup_only;
+    const on = await googleButton(api, $("[data-g]", f), async (credential) => {
+      $(".err", f).hidden = true;
+      try {
+        if (signup) { cred = credential; set(true); return await googleSignup(); }
+        try { return done(await api("/api/login/google", { credential })); }
+        catch (x) {
+          if (!(x.status === 404 || /no Pitwall account/.test(x.message))) throw x;
+          cred = credential; set(true); f.user.focus();   // a new player: same Google pick, now choose a name
+        }
+      } catch (x) { showErr(x); }
+    }, "continue_with").catch((x) => { showErr(x); return false; });
+    $("[data-gwrap]", f).hidden = !on;
+    set(signup);
+  });
   $("[data-close]", f).addEventListener("click", m.close);
   $("[data-toggle]", f).addEventListener("click", (e) => { e.preventDefault(); set(!signup); });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const err = $(".err", f);
     try {
+      if (signup && cred) return await googleSignup();
+      if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      const j = await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value });
-      setToken(j.token); S.user = j.user;
-      m.close(); paintAcct(); refreshMe();          // (also: is this an admin? the weather panel)
-      C.toast(`Logged in as ${j.user}. Open My rally bot to enter.`);
-    } catch (x) { err.hidden = false; err.textContent = x.message; }
+      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value }));
+    } catch (x) { showErr(x); }
   });
+}
+
+/** Verify a password account by linking a Google account (one account per Google account), as on the GP site. */
+async function openVerify() {
+  if (!S.user) return openLogin(false);
+  const m = C.modal(`<div class="acct">
+    <div class="modal__h"><h2>Verify your account</h2></div>
+    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out, and you can log in with Google afterwards. We keep only an anonymous id, not your email.</p>
+    <div data-g style="display:flex;justify-content:center;min-height:44px;margin:14px 0 4px"></div>
+    <p class="err" hidden></p>
+    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Close</button></div></div>`, { label: "Verify your account" });
+  const err = $(".err", m.el);
+  $("[data-close]", m.el).addEventListener("click", m.close);
+  const on = await googleButton(api, $("[data-g]", m.el), async (credential) => {
+    try {
+      await api("/api/my/verify/google", { credential });
+      S.verified = true; S.benched = false; paintAcct(); m.close(); C.toast("Verified ✓ Your account is linked to Google");
+    } catch (x) { err.hidden = false; err.textContent = x.message; }
+  }).catch((x) => { err.hidden = false; err.textContent = x.message; return true; });
+  if (!on) { err.hidden = false; err.textContent = "Google sign-in isn't switched on yet."; }
 }
 
 // ---------------------------------------------------------------- results (modal)
@@ -867,6 +923,7 @@ async function openBuild() {
 paintTower(null);
 paintAcct();
 refreshMe();
+authConfig(api).then((c) => { S.googleOn = !!c.google_client_id; paintAcct(); });   // the "Verify with Google" menu item
 const onHash = () => { if (location.hash === "#bot") openBot(); else if (location.hash === "#results") openResults(); };
 onHash();
 addEventListener("hashchange", onHash);

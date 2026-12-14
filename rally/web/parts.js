@@ -317,10 +317,18 @@ function skirt(P, k, deep) {
 function flares(P, T, riveted) {
   const sec = riveted ? [[0, 0.90], [0, 1.0], [0.01, 1.035], [0.15, 1.035], [0.155, 1.0], [0.155, 0.90]]
     : [[0, 0.90], [0.0, 0.96], [0.02, 1.0], [0.07, 1.022], [0.12, 1.012], [0.148, 0.97], [0.152, 0.90]];
+  const STEPS = 12, taper = (u) => Math.pow(Math.sin(Math.PI * u), 0.5);
   for (const hx of [1.2, -1.32]) {
     const s = P.p.length, t = T.p.length;
-    arc(P, hx, -0.26, 0.45, rad(10), rad(170), 12, sec, (u) => Math.pow(Math.sin(Math.PI * u), 0.5));
-    if (riveted) for (let i = 1; i < 10; i++) { const a = rad(10 + (160 * i) / 10); bolt(T, [hx + 0.53 * Math.cos(a), 1.035, -0.26 + 0.53 * Math.sin(a)], [0, 1, 0], 0.011, 0.008); }
+    arc(P, hx, -0.26, 0.45, rad(10), rad(170), STEPS, sec, taper);
+    // rivets sit ON the band's outer face, which tapers back into the body towards both ends: same taper as arc()
+    // (linear between its rings, as the mesh is), else the lower ones float up to 6 cm off the flare
+    if (riveted) for (let i = 1; i < 10; i++) {
+      const u = i / 10, a = rad(10 + 160 * u), f = u * STEPS, j = Math.floor(f);
+      const k = taper(j / STEPS) + (taper(Math.min(STEPS, j + 1) / STEPS) - taper(j / STEPS)) * (f - j);
+      const r = 0.45 + 0.08 * (0.55 + 0.45 * k), y = 0.90 + (1.035 - 0.90) * k - 0.001;
+      bolt(T, [hx + r * Math.cos(a), y, -0.26 + r * Math.sin(a)], [0, 1, 0], 0.011, 0.008);
+    }
     mirror(P, s); mirror(T, t);
   }
 }

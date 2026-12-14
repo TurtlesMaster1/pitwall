@@ -460,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             return self._send(200, {"ok": True})
         if me.get("benched"):
-            return self._send(403, {"error": "verify your account with Google on the Grand Prix site first"})
+            return self._send(403, {"error": "verify your account with Google first (account menu: Verify with Google)"})
         if not isinstance(data, dict):
             return self._send(400, {"error": "bad request"})
         if "code" in data and "driver" not in data:

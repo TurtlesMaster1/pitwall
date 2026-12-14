@@ -3415,6 +3415,11 @@ def practice_load_track():
     with SIM.lock:
         set_world(t)
         SIM.timing = Timing(L)
+        # lap times belong to a track: forget every saved one, not just the cars on track now. A player who wasn't
+        # practising at the switch got their old best back from STATS when they next uploaded (a time from another
+        # track, often far quicker than the car can do here)
+        STATS.clear()
+        save_json(STATS_FILE, STATS)
         for c in list(SIM.cars.values()):
             c.put_in_box(first=True, wait=0.0)
             c.laps, c.best_lap, c.last_lap = 0, None, None

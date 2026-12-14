@@ -162,15 +162,15 @@ function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask 
   g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-function wallGeo(pts, h0, h1, uScale) {   // vertical band along a closed polyline, uv u = arc length
-  const pos = [], uv = [], idx = [], n = pts.length;
+function wallGeo(pts, h0, h1, uScale, closed = true) {   // vertical band along a polyline (closed: a loop), uv u = arc length
+  const pos = [], uv = [], idx = [], n = pts.length, last = closed ? n : n - 1;
   let s = 0;
-  for (let i = 0; i <= n; i++) {
+  for (let i = 0; i <= last; i++) {
     const p = pts[i % n];
-    if (i) s += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[(i - 1) % n][1]);
+    if (i) s += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]);
     pos.push(p[0], h0, -p[1], p[0], h1, -p[1]);
     uv.push(s * uScale, 0, s * uScale, 1);
-    if (i < n) { const a = 2 * i; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    if (i < last) { const a = 2 * i; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -179,6 +179,36 @@ function wallGeo(pts, h0, h1, uScale) {   // vertical band along a closed polyli
   return g;
 }
 const std = (o) => new THREE.MeshStandardMaterial(o);
+// The pit lane leaves and rejoins the track by crossing the barrier line (walls at +-WALL, the lane at -36 m), so the
+// barrier needs a gap wherever the lane runs through it. pitNear(T) -> (p) => true for a point on or right beside the lane.
+function pitNear(T, clear = 9) {
+  const pp = T.pit && T.pit.path;
+  if (!pp || pp.length < 2) return () => false;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pp) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return (p) => {
+    if (p[0] < x0 - clear || p[0] > x1 + clear || p[1] < y0 - clear || p[1] > y1 + clear) return false;
+    for (let i = 0; i < pp.length - 1; i++) {   // distance to each lane segment
+      const a = pp[i], b = pp[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+      if (Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy) < clear) return true;
+    }
+    return false;
+  };
+}
+// a closed wall polyline split into the open runs that don't cross the pit lane ([[pts, closed]])
+function wallRuns(w, near) {
+  const n = w.length, cut = w.map(near);
+  if (!cut.some(Boolean)) return [[w, true]];
+  const runs = [], s0 = cut.indexOf(true);   // start walking at a gap so no run wraps past the seam
+  let cur = [];
+  for (let k = 1; k <= n; k++) {
+    const i = (s0 + k) % n;
+    if (cut[i]) { if (cur.length > 1) runs.push([cur, false]); cur = []; } else cur.push(w[i]);
+  }
+  if (cur.length > 1) runs.push([cur, false]);
+  return runs;
+}
 // value noise / fbm for breaking up tiling on big surfaces (all on the GPU)
 const GLSL_NOISE = `
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -426,11 +456,11 @@ function build() {
       }), transparent: false, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.6,
     });
     fence.map.repeat.set(1, 1);
-    const posts = [];
-    for (const w of [T.wall_left, T.wall_right]) {
-      const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
-      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1), cap));
-      const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35), fence);
+    const posts = [], nearPit = pitNear(T);
+    for (const [w, closed] of [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit))) {
+      const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
+      const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
       scene.add(f);
       let acc = 0;
@@ -677,9 +707,10 @@ function build() {
       }
     }, false);
     const stack = new THREE.CylinderGeometry(0.34, 0.34, 1.0, 10, 1, false); stack.translate(0, 0.5, 0);
-    const pts = [];
+    const pts = [], nearPit = pitNear(T);
     for (const [w, sd] of [[T.wall_left, 1], [T.wall_right, -1]]) {
       for (let i = 0; i < n; i++) {
+        if (nearPit(w[i]) || nearPit(w[(i + 1) % n])) continue;   // no tyres across the pit entry/exit
         let outside = false;
         for (let k = -4; k <= 8 && !outside; k++) if (T.curvature[(i + k + n) % n] * sd < -0.0085) outside = true;
         if (!outside) continue;

@@ -25,7 +25,15 @@ const clock = (t) => { t = Math.max(0, Math.ceil(t || 0)); return `${Math.floor(
 const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
 const pct = (v) => Math.round(Math.max(0, Math.min(1, v || 0)) * 100);
 const km = (m) => (m / 1000).toFixed(2);
-const gapTxt = (g) => g == null ? "" : "+" + (g < 60 ? g.toFixed(1) : fmt(g));
+// Tower gap. The column is 44-52 px, so it never gets wider than "+12:34": "+42.3" under a minute,
+// "+1:23" / "+12:34" above it, "+1h02" past an hour ("+" + fmt(g) / toFixed(1) ran into the tyre at 3 digits)
+const gapTxt = (g) => {
+  if (g == null || !isFinite(g)) return "";
+  g = Math.max(0, g);
+  if (g < 59.95) return "+" + g.toFixed(1);
+  const t = Math.round(g), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+  return h ? `+${h}h${String(m).padStart(2, "0")}` : `+${m}:${String(sec).padStart(2, "0")}`;
+};
 const lapsDown = (n) => `+${n} LAP${n > 1 ? "S" : ""}`;
 const lapLen = () => S.stage?.lap_length || S.stage?.length || 1;
 const wrap = (p) => { const L = lapLen(); return ((p % L) + L) % L; };
@@ -217,7 +225,7 @@ function rowHTML(r) {
   return `<div class="trow${cls}" data-id="${r.id}" style="${C.teamStyle(r.color)}" role="button" tabindex="-1"><span class="trow__p">${r.pos ?? "–"}</span><i class="tick"></i>${name}<span class="trow__g">${r.gap}</span>${tyre}${bar}<span class="drsdot${r.dot ? " drsdot--" + r.dot : ""}"></span></div>`;
 }
 function stageGap(c, best, laps, interval) {
-  if (c.status === "finished") return c.down ? lapsDown(c.down) : best != null && c.time > best + 0.05 ? "+" + (c.time - best).toFixed(1) : `<span class="run">🏁 ${fmt(c.time)}</span>`;
+  if (c.status === "finished") return c.down ? lapsDown(c.down) : best != null && c.time > best + 0.05 ? gapTxt(c.time - best) : `<span class="run">🏁 ${fmt(c.time)}</span>`;
   if (c.status === "running") {
     if (c.down) return lapsDown(c.down);
     if (c.pos === 1 || c.gap == null) return `<span class="run">LAP ${c.lap}/${laps}</span>`;
@@ -261,7 +269,7 @@ function paintTower(s) {
     rows = ov.map((r) => {
       const c = byId.get(r.id) || {};
       return { id: r.id, pos: r.pos, color: r.color, parts: nameParts(r), pen: 0, tyre: c.tyre,
-        gap: r.pos === 1 ? fmt(r.time) : "+" + (r.time - lead).toFixed(1), cls: [r.id === S.focus ? "sel" : "", r.owner === S.user ? "own" : ""].join(" ") };
+        gap: r.pos === 1 ? fmt(r.time) : gapTxt(r.time - lead), cls: [r.id === S.focus ? "sel" : "", r.owner === S.user ? "own" : ""].join(" ") };
     });
     if (!rows.length) rows = s.cars.map((c) => ({ id: c.id, pos: c.order || "–", color: c.color, parts: nameParts(c), gap: `<span class="wait">no time</span>`, tyre: c.tyre, cls: c.id === S.focus ? "sel" : "" }));
   } else {

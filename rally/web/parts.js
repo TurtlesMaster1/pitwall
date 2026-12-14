@@ -47,6 +47,24 @@ export function kitKey(p) {
 // ---------------------------------------------------------------- shared pieces
 const zHood = (x) => (x < 1.2 ? 0.355 : 0.37 - 0.28 * (x - 1.2));          // the hood's top at the middle, from raycasts on the GLB
 const PITCH = Math.atan(0.28);
+// the roof's top (paint), from raycasts on the GLB: rows x = -1.3 .. 0.2 m (0.1 apart, rear to the windscreen), columns |y| = ROOF_Y.
+// The thin ridge along the middle is left out, so parts sit on the roof proper. It crowns (lower at the sides) and falls away at
+// both ends; the roof parts used to float on a flat z and run out over the windscreen.
+const ROOF_Y = [0, 0.2, 0.4, 0.5, 0.6];
+const ROOF = [[.744, .740, .726, .712, .677], [.758, .754, .741, .727, .694], [.770, .766, .755, .741, .709], [.783, .779, .766, .751, .720],
+  [.794, .790, .775, .760, .730], [.800, .797, .782, .770, .737], [.807, .803, .790, .777, .745], [.813, .810, .796, .784, .753],
+  [.816, .812, .799, .788, .758], [.817, .813, .800, .790, .761], [.817, .813, .801, .792, .763], [.818, .814, .799, .789, .765],
+  [.813, .809, .795, .784, .761], [.805, .801, .785, .773, .754], [.789, .785, .768, .756, .742], [.766, .762, .743, .730, .716]];
+function zRoof(x, y = 0) {
+  const fx = Math.max(0, Math.min(ROOF.length - 1.001, (x + 1.3) / 0.1)), i = Math.floor(fx), u = fx - i;
+  const ay = Math.min(ROOF_Y[ROOF_Y.length - 1], Math.abs(y));
+  let j = 0;
+  while (j < ROOF_Y.length - 2 && ROOF_Y[j + 1] < ay) j++;
+  const v = (ay - ROOF_Y[j]) / (ROOF_Y[j + 1] - ROOF_Y[j]), at = (r) => ROOF[r][j] + (ROOF[r][j + 1] - ROOF[r][j]) * v;
+  return at(i) + (at(i + 1) - at(i)) * u;
+}
+/** the roof's slope at x along the car, as a frame pitch (positive = nose down, like PITCH) */
+const roofPitch = (x, half = 0.2) => Math.atan((zRoof(x - half) - zRoof(x + half)) / (2 * half));
 const rad = (d) => (d * Math.PI) / 180;
 
 /** a driving lamp / roof lamp looking along +X at c: a bracket, a housing, a chrome bezel and a lit lens */
@@ -271,29 +289,36 @@ const BUILD = {
     },
   },
   roof: {
-    scoop(P, T) { both(P, T, { p: [0.18, 0, 0.8] }, () => scoop(P, T, { L: 0.5, W: 0.36, H: 0.13 })); },
+    // all on the roof proper (x -1.3 .. 0.2; the stock aerials stand at x -0.8), each following its slope and crown (zRoof)
+    scoop(P, T) { const x = -0.1; both(P, T, { p: [x, 0, zRoof(x) - 0.01], r: [0, roofPitch(x, 0.25), 0] }, () => scoop(P, T, { L: 0.5, W: 0.36, H: 0.13 })); },
     vent(P, T) {
-      rbox(P, [0.1, 0, 0.822], [0.5, 0.38, 0.022], 0.01);
-      rbox(T, [0.1, 0, 0.834], [0.42, 0.3, 0.012], 0.004);
-      for (let i = 0; i < 5; i++) prismY(T, [[0.1 - 0.17 + i * 0.085 + 0.02, 0.83], [0.1 - 0.17 + i * 0.085 - 0.02, 0.83], [0.1 - 0.17 + i * 0.085 - 0.01, 0.848], [0.1 - 0.17 + i * 0.085 + 0.01, 0.848]], -0.13, 0.13);
-      for (const [x, y] of [[-0.12, 0.15], [-0.12, -0.15], [0.32, 0.15], [0.32, -0.15]]) bolt(T, [x, y, 0.833], [0, 0, 1], 0.01, 0.006);
+      const x = -0.42;
+      both(P, T, { p: [x, 0, zRoof(x)], r: [0, roofPitch(x, 0.25), 0] }, () => {
+        rbox(P, [0, 0, 0.004], [0.5, 0.38, 0.022], 0.01);
+        rbox(T, [0, 0, 0.016], [0.42, 0.3, 0.012], 0.004);
+        for (let i = 0; i < 5; i++) { const lx = -0.17 + i * 0.085; prismY(T, [[lx + 0.02, 0.012], [lx - 0.02, 0.012], [lx - 0.01, 0.03], [lx + 0.01, 0.03]], -0.13, 0.13); }
+        for (const [lx, y] of [[-0.22, 0.15], [-0.22, -0.15], [0.22, 0.15], [0.22, -0.15]]) bolt(T, [lx, y, 0.015], [0, 0, 1], 0.01, 0.006);
+      });
     },
     pod(P, T) {
-      const s = T.p.length;
-      rbox(T, [0.12, 0, 0.845], [0.14, 1.0, 0.06], 0.022);
-      bar(T, [[0.12, 0.5, 0.8], [0.12, 0.505, 0.84], [0.12, 0.51, 0.865]], 0.07, 0.02, 0.006, 2);
-      for (const y of [0.4, 0.14]) lamp(T, [0.185, y, 0.9], 0.072, 0.09);
-      bolt(T, [0.12, 0.5, 0.8], [0, 0, -1], 0.012, 0.006);
+      const s = T.p.length, x = -0.02, zb = zRoof(x) + 0.045, zf = zRoof(x, 0.5) - 0.005;     // the bar clears the roof; the feet stand on it
+      rbox(T, [x, 0, zb], [0.14, 1.0, 0.06], 0.022);
+      bar(T, [[x, 0.5, zf], [x, 0.505, (zf + zb) / 2], [x, 0.51, zb + 0.02]], 0.07, 0.02, 0.006, 2);
+      for (const y of [0.4, 0.14]) lamp(T, [x + 0.065, y, zb + 0.055], 0.072, 0.09);
+      bolt(T, [x, 0.5, zf], [0, 0, -1], 0.012, 0.006);
       mirror(T, s);
     },
     rack(P, T) {
-      const s = T.p.length;
-      tube(T, [[-0.86, 0.52, 0.87], [0.28, 0.52, 0.87]], 0.014, 8, 1);
-      for (const x of [-0.78, -0.3, 0.2]) { cyl(T, [x, 0.52, 0.79], [x, 0.52, 0.87], 0.016, 0.016, 6); rbox(T, [x, 0.52, 0.795], [0.07, 0.07, 0.012], 0.004); bolt(T, [x, 0.52, 0.8], [0, 0, 1], 0.009, 0.006); }
+      const s = T.p.length, Y = 0.52, rail = (x) => zRoof(x, Y) + 0.085;     // two rails over the roof's edges, following it
+      tube(T, [-1.12, -0.8, -0.45, -0.1, 0.06].map((x) => [x, Y, rail(x)]), 0.014, 8, 2);
+      for (const x of [-1.0, -0.45, -0.02]) {
+        const z0 = zRoof(x, Y);
+        cyl(T, [x, Y, z0 - 0.005], [x, Y, rail(x)], 0.016, 0.016, 6);
+        rbox(T, [x, Y, z0 + 0.002], [0.07, 0.07, 0.012], 0.004);
+        bolt(T, [x, Y, z0 + 0.008], [0, 0, 1], 0.009, 0.006);
+      }
       mirror(T, s);
-      for (const x of [-0.95, -0.02, 0.28]) tube(T, [[x, -0.52, 0.87], [x, 0.52, 0.87]], 0.012, 8, 1);
-      tube(T, [[-0.86, -0.52, 0.87], [-0.86, 0.52, 0.87]], 0.014, 8, 1);
-      tube(T, [[0.28, -0.52, 0.87], [0.28, 0.52, 0.87]], 0.014, 8, 1);
+      for (const x of [-1.08, -0.6, -0.22, 0.03]) tube(T, [[x, -Y, rail(x)], [x, Y, rail(x)]], x === -1.08 || x === 0.03 ? 0.014 : 0.012, 8, 1);   // cross bars clear of the aerials
     },
   },
   mudflaps: {

@@ -375,3 +375,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tower__head { padding-left: var(--s-2); }
 .tower__head .seg button { padding: 2px 6px; letter-spacing: .03em; }
 .trow__g .good, .trow__g .bad { font-size: 11px; margin-left: 2px; }
+
+/* standings: the current-grid strip, one wrapped row of team links */
+.gridstrip { display: flex; align-items: baseline; gap: var(--s-4); padding: var(--s-3) var(--s-5); margin-bottom: var(--s-4); }
+.gridstrip > div { display: flex; flex-wrap: wrap; gap: 2px var(--s-4); }
+.gridstrip a { color: var(--text-2); text-decoration: none; font-size: var(--fs-14); }
+.gridstrip a:hover { color: var(--text); text-decoration: underline; }
+@media (max-width: 760px) { .gridstrip { flex-direction: column; gap: var(--s-2); } }

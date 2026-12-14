@@ -31,10 +31,12 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const RALLY_SITE = String(window.RALLY_SITE || "https://pitwalls-rally.vercel.app/");   // the rally: its own app and site (rally/)
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
+const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
-  <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></nav>
+  <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
+    <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
+      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"></div>
   <div class="topbar__race glass" id="racebar" hidden></div>
   <div class="topbar__acct" id="acct"></div>
@@ -47,8 +49,13 @@ function markNav() {
     const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race")) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
+  const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
+  closeMore();
   document.body.classList.remove("menu-open"); bar.querySelector("#menubtn").setAttribute("aria-expanded", "false");
 }
+function closeMore() { const l = bar.querySelector(".navmore .menu__list"); l.hidden = true; bar.querySelector(".navmore__btn").setAttribute("aria-expanded", "false"); }
+bar.querySelector(".navmore__btn").addEventListener("click", (e) => { const l = bar.querySelector(".navmore .menu__list"); l.hidden = !l.hidden; e.currentTarget.setAttribute("aria-expanded", String(!l.hidden)); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".navmore")) closeMore(); });
 window.addEventListener("pw:route", markNav);
 bar.querySelector("#menubtn").addEventListener("click", (e) => {
   const open = document.body.classList.toggle("menu-open");

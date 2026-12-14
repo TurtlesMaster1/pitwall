@@ -1,0 +1,21 @@
+{
+ "cars": {
+  "pit_once#1": {
+   "best": 80.48333333335547,
+   "collisions": 0,
+   "final": [
+    "-257.12380175131466",
+    "0.030034302139523367",
+    "91.66139380878907"
+   ],
+   "laps": 2,
+   "last": 86.92499999997663,
+   "stops": 1
+  }
+ },
+ "geom_sha256": "915e28b7c3c8dcea06c28e2601578ccb39340bed073b2685fabd88895fe015e8",
+ "samples": 260,
+ "scenario": "pit_once",
+ "sim_t": "260.0083333332612",
+ "trajectory_sha256": "a4fde9970cb228dbbe178d18b5011c70a0af551287817a1d7b13b82d64f1b692"
+}

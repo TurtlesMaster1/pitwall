@@ -12,7 +12,9 @@ import "./track.js";   // site analytics (what people click and watch), see anal
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
 route("/practice", () => import("./ui/broadcast.js"), { name: "live" });   // same full-screen layout as the race
 if (/^\/practice\/?$/.test(location.pathname)) S.feed = "/practice";   // this page shows the practice track's feed
-route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // Race B: the teams outside the top 11
+route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
+if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
+route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
@@ -21,7 +23,8 @@ route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
 route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
 route("/rules", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.rules })), { name: "rules" });
-route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
+route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
+route("/docs/api/v3", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
 route("/docs/api/v2", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
 route("/docs/api/v1", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV1 })), { name: "docs" });
 route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFound })), { name: "404", notFound: true });
@@ -29,7 +32,7 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
 const RALLY_SITE = String(window.RALLY_SITE || "https://pitwalls-rally.vercel.app/");   // the rally: its own app and site (rally/)
-const NAV = [["/", "Live"], ["/race-b", "Race B"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v2", "API"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></nav>
   <div class="topbar__sp"></div>
@@ -65,7 +68,8 @@ function paintRaceBar() {
     if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }
     return;
   }
-  if (S.feed === "/race-b") parts.push(`<div><span class="big">Race B</span></div>`);
+  if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
+  if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
   if (ph === "race") parts.push(`<div><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
   else {
     const far = !r.next || r.next.quali_at - now > 2 * 3600;   // "Overnight" only when racing is hours away
@@ -78,7 +82,7 @@ function paintRaceBar() {
     parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && (s.race_b.phase === "grid" || s.race_b.phase === "race"))
-    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">Race B</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : "Grid"}</a></div>`);
+    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : "Grid"}</a></div>`);
   if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
   if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);

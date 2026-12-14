@@ -597,7 +597,7 @@ addEventListener("beforeunload", (e) => { if (isDirty() && !blank()) { e.prevent
 
 // ---------------------------------------------------------------- top bar: site nav + account (as on the rally page)
 const RALLY_SITE = String(window.RALLY_SITE || "https://pitwalls-rally.vercel.app/");   // the rally: its own app and site, as in js/main.js
-const NAV = [["/", "Live"], ["/race-b", "Race B"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/livery.html", "Livery"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v2", "API"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/livery.html", "Livery"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
 $("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/livery.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
 function note(show) {

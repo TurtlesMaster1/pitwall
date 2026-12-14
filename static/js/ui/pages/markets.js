@@ -113,7 +113,7 @@ export async function mount(el) {
   }
 
   function card(m) {
-    const kind = m.kind === "race_b" ? `Race B · ${m.info.laps || 50} laps · teams outside the top 11` : m.kind === "race" ? `Race · ${m.info.laps || 50} laps${m.info.type ? " · " + esc(m.info.type) : ""}` : "Qualifying · each team's #1 car";
+    const kind = m.kind === "race_b" ? `F2 · ${m.info.laps || 50} laps · second division` : m.kind === "race" ? `Race · ${m.info.laps || 50} laps${m.info.type ? " · " + esc(m.info.type) : ""}` : "Qualifying · each team's #1 car";
     const note = m.status === "closed" ? (m.kind !== "pole" ? "Trading's closed. Waiting for the result." : "Trading's closed. The grid decides it.")
       : "";
     return `<section class="card mk-card" data-m="${esc(m.id)}">

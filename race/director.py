@@ -1,7 +1,7 @@
 """Race director: runs the day.
 
     OVERNIGHT -> BREAK (track revealed, setups, uploads open) -> QUALI (15 min, each team's #1 car)
-    -> GRID (the top RACE_TEAMS teams, in team blocks in quali order; the rest sit out) -> RACE (laps_total laps, chequered flag)
+    -> GRID (teams in qualifying order within each division) -> RACE (laps_total laps, chequered flag)
     -> RESULTS (classification, points, standings) -> BREAK ... -> OVERNIGHT after the last race.
 
 Everything is timed on SIM.clock() (wall time in production, a fake clock in tests), so a whole race day
@@ -22,7 +22,7 @@ TRACK_LIMIT = 8.9            # |lateral offset| beyond this during a quali lap d
 BOT_WAKE_S = 90.0            # parked bot processes restart this long before qualifying (setup(ctx) runs then)
 QUALI_NOW_S = 60             # race control starting qualifying early: the bots get this long to come back
 BOOT_PARK_S = 20.0           # after a (re)start in a break: park the bots the boot loaded, once they've all come up
-RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # the top this many teams in qualifying race; the rest sit out
+RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # capacity of each of the first two divisions
 
 
 class Director:
@@ -121,7 +121,7 @@ class Director:
             self.announce(nxt)              # published on time, even while the race before it is running
         if self.phase in ("quali", "grid", "race"):   # a v2 car with no battery: its bot loaded late (after a restart,
             for c in list(sim.cars.values()):          # or a quick quali start): give it its setup and a full battery
-                if c.ers_cap <= 0.0 and c.api == 2:
+                if c.ers_cap <= 0.0 and c.api >= 2:
                     self.apply_setup(c)
         if self.phase in ("overnight", "break"):
             if getattr(self, "quali_now", False):   # race control (POST /api/admin/quali): this slot's quali, now
@@ -394,17 +394,17 @@ class Director:
                 c.put_in_box(first=True, wait=0.0)
                 c.damage = 0.0
                 c.soc = c.ers_cap
-            v1 = sorted((c for c in sim.cars.values() if c.api != 2), key=lambda c: c.slot)
+            v1 = sorted((c for c in sim.cars.values() if c.api < 2), key=lambda c: c.slot)
             self.release_at = {c.id: self.t_phase + 5.0 + 3.0 * i for i, c in enumerate(v1)}
             self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
-        S.event("quali", "QUALIFYING %s: 15 minutes, each team's #1 car sets its team's grid slot; the top %d teams race" % (
+        S.event("quali", "QUALIFYING %s: 15 minutes, each team's #1 car sets its team's grid slot; up to %d teams race in F1" % (
             self.slot["race_id"], RACE_TEAMS))
         self.save()
 
     def apply_setup(self, c):
         """API v2 cars: the locked manual setup, else what the bot's setup() returned, else neutral."""
         from race import setup as SETUP
-        if c.api != 2:
+        if c.api < 2:
             return
         manual = self.S.load_json(os.path.join(self.store.dir, "setups", "%s.json" % c.owner), {})
         want = manual.get("levels") if manual.get("locked") else None
@@ -428,12 +428,23 @@ class Director:
                 lead = min(teams[owner], key=lambda c: c.num)
                 return (self.quali.get(lead.name, 1e9), lead.slot)
             ranked = sorted(teams, key=key)
-            out = ranked[RACE_TEAMS:]          # didn't qualify: their cars sit the race out in the garage
+            if getattr(self, "divisions", False):
+                from race.divisions import allocate
+                path = os.path.join(self.store.dir, "divisions.json")
+                previous = self.S.load_json(path, {})
+                state = allocate(self.store.dir, self.slot["race_id"], ranked, RACE_TEAMS, previous)
+                self.levels = state["teams"]
+                for owner, level in state["changes"].items():
+                    self.S.event("info", "%s moves to F%d" % (owner, level))
+                top = [name for name in ranked if self.levels[name] == 1]
+                out = [name for name in ranked if self.levels[name] != 1]
+            else:
+                top, out = ranked[:RACE_TEAMS], ranked[RACE_TEAMS:]
             for owner in out:
                 for c in teams[owner]:
                     self.garage[c.name] = sim.cars.pop(c.name)
             order = []
-            for owner in ranked[:RACE_TEAMS]:
+            for owner in top:
                 order += sorted(teams[owner], key=lambda c: c.num)
             sim.form_grid(order, order=order, times=self.quali)
             sim.start_at = sim.clock() + self.grid_s + LIGHTS_S + sim.rng.uniform(0.2, 3.0)
@@ -451,9 +462,12 @@ class Director:
             self.store.save_race(self.slot["race_id"], "quali", {
                 "race_id": self.slot["race_id"], "times": self.quali,
                 "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)],
-                "dnq": out})
+                "dnq": out, "divisions": getattr(self, "levels", {})})
         if out:
-            self.S.event("quali", "Only the top %d teams race: %s did not qualify" % (RACE_TEAMS, ", ".join(out)))
+            if getattr(self, "divisions", False):
+                self.S.event("quali", "F1, F2 and F3 grids set by qualifying within each division")
+            else:
+                self.S.event("quali", "Only the top %d teams race: %s did not qualify" % (RACE_TEAMS, ", ".join(out)))
             hook = getattr(self, "on_dnq", None)
             if hook is not None:           # Race B: they race each other instead (race/support.py)
                 try:
@@ -478,6 +492,8 @@ class Director:
         res = {"race_id": rid, "type": self.slot["type"], "laps": self.laps_total, "rows": rows,
                "name": meta.get("name"), "length_km": meta.get("length_km"), "turns": meta.get("turns"),
                "fastest": {"car": self.fastest[0], "time": self.fastest[1] if self.fastest[0] else None}}
+        if getattr(self, "division", None):
+            res["division"] = self.division
         self.store.save_race(rid, "results", res)
         self.store.rebuild(SCHED.season_id(rid))
         self.last_results = res
@@ -535,6 +551,8 @@ class Director:
                       order=[{"car": c.name, "owner": c.owner, "laps": c.laps, "progress": sim.timing.progress(c) / self.S.L,
                               "penalty": c.penalty, "best": c.best_lap, "stops": c.pit_stops, "api": c.api, "status": c.status}
                              for c in sim.cars.values()])
+            if sim.conditions:
+                st["surface"] = sim.conditions.cells
             if sim.weather is not None:
                 st["weather"] = {"cells": sim.weather.cells, "t": sim.weather.t, "w": sim.weather.w, "seed": sim.weather.seed}
         return st
@@ -585,6 +603,8 @@ class Director:
             res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "name": meta.get("name"),
                    "length_km": meta.get("length_km"), "turns": meta.get("turns"),
                    "fastest": {"car": fst[0], "time": fst[1] if fst[0] else None}, "after_restart": True}
+            if getattr(self, "division", None):
+                res["division"] = self.division
             self.store.save_race(rid, "results", res)
             self.store.rebuild(SCHED.season_id(rid))
             self.last_results = res
@@ -614,6 +634,11 @@ class Director:
                 from race.weather import Weather
                 sim.weather = Weather(wx["seed"], cells=[tuple(c) for c in wx["cells"]])
                 sim.weather.t, sim.weather.w = wx["t"], wx["w"]
+                if sim.adaptive and st.get("surface"):
+                    sim.conditions = self.S.DYN.Conditions(self.S.L, wx["seed"])
+                    sim.condition_key = self.S.track, wx["seed"]
+                    if len(st["surface"]) == len(sim.conditions.cells):
+                        sim.conditions.cells = st["surface"]
             self.S.event("info", "Race control: server restarted, the race continues")
             return
         if st.get("phase") in ("quali", "grid", "break") and slot and down < 600 and hasattr(self.schedule, "shifted"):
@@ -638,6 +663,8 @@ class Director:
                 res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "abandoned": True}
             else:
                 res = {"race_id": rid, "type": slot["type"], "rows": [], "void": True}
+            if getattr(self, "division", None):
+                res["division"] = self.division
             self.store.save_race(rid, "results", res)
             self.store.rebuild(SCHED.season_id(rid))
             self.S.event("info", "Race control: %s abandoned after a server restart" % rid)

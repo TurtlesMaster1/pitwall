@@ -79,7 +79,7 @@ export function preRaceSnap(entries, snap, L) {
   const grid = [...entries].sort(cmp);
   const cars = grid.map((e, i) => ({
     name: e.name, owner: e.owner, laps: 0, s: -(14.0 + 9.0 * i), st: "track", tyre: "medium", wear: 0, dmg: 0,
-    age: 0, stops: 0, pen: 0, bat: e.api === 2 ? 1.0 : null, last: null, best: null,
+    age: 0, stops: 0, pen: 0, bat: e.api >= 2 ? 1.0 : null, last: null, best: null,
   }));
   return { ...snap, cars };
 }
@@ -233,7 +233,7 @@ export function marketProbs(models, kind, phase, snap, entries, ratings, L) {
     return predict(models, "race", preRaceSnap(entries, { ...snap, quali: q || {} }, L), L);
   }
   if (phase === "quali") return predict(models, "pole", snap, L);
-  const cars = entries.map((e) => ({ name: e.name, owner: e.owner, num: 1, st: "boxed", best: null, bat: e.api === 2 ? 1.0 : null }));
+  const cars = entries.map((e) => ({ name: e.name, owner: e.owner, num: 1, st: "boxed", best: null, bat: e.api >= 2 ? 1.0 : null }));
   return predict(models, "pole", { ...snap, cars, quali: {}, race: { ...(snap.race || {}), quali_ends_at: null } }, L);
 }
 

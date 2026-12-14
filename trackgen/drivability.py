@@ -43,7 +43,7 @@ def drive(t, bot="examples/template.py", laps=2, max_t=None):
         path = os.path.join(ROOT, bot)
         car = S.Car(1, "drv", 1, path, 0, "#fff")
         car.worker = W(path, car.id)
-        if car.api == 2:
+        if car.api >= 2:
             from race import setup as SETUP
             car.apply_setup(SETUP.NEUTRAL)
         car.box_timer = 0.5

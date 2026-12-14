@@ -64,7 +64,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop glass" id="mtop"></div>
     <a class="bc__odds glass" id="odds" href="/markets" aria-label="Win chances: open the markets"></a>
@@ -79,6 +79,7 @@ export async function mount(el) {
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
     if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
     if (e.target.closest("[data-q]")) return cycleQuality();
+    if (e.target.closest("[data-hud]")) return toggleHud();
     const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam, true);
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames; it doesn't change how the 3D picture is drawn
@@ -530,10 +531,12 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
+  let hudOff = false; try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
   topReady = true;
   mtop.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) { toggleLock(); paintMobileTop(); }
     if (e.target.closest("[data-q]")) cycleQuality();
+    if (e.target.closest("[data-hud]")) return toggleHud();
     if (e.target.closest("[data-view]") && !loading3d) setCamMode(cam === "map" ? last3d : "map", true);
     const sb = e.target.closest("[data-snd]"); if (sb) { closeGfxPanel(); toggleSoundPanel(sb, el); }
     const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el); }
@@ -546,9 +549,10 @@ export async function mount(el) {
     const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
     const gfx = `<button class="bc__msnd" data-gfx aria-haspopup="dialog"></button>`;
     const q = `<button class="bc__mq" data-q></button>`;
+    const hud = `<button class="bc__mq" data-hud aria-pressed="${hudOff}">${hudOff ? "Show" : "Hide"}</button>`;
     // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
     const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${q}${snd}${gfx}`;
+    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${hud}${q}${snd}${gfx}`;
     if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
     paintQuality(mtop.querySelector("[data-q]"));
@@ -593,10 +597,20 @@ export async function mount(el) {
   subs.push(on("select", () => { t1 = 0; tick(); }));
   subs.push(on("conn", () => { t1 = 0; tick(); }));
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
+  // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
+  const hudBtn = camBar.querySelector("[data-hud]");
+  function paintHud() {
+    document.body.classList.toggle("hud-off", hudOff);
+    hudBtn.textContent = hudOff ? "Show HUD" : "Hide HUD"; hudBtn.setAttribute("aria-pressed", String(hudOff)); hudBtn.title = "Hide or show the panels over the track (H)";
+    mtop._h = null; paintMobileTop();
+  }
+  function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
+  paintHud();
   const onKey = (e) => {
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
+    if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
     if (e.key === "t") { collapsed = !collapsed; paint(); }
     if (e.key === "l") toggleLock();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
@@ -611,6 +625,7 @@ export async function mount(el) {
     setView("none");   // no cars on screen: the feed drops to the standings
     release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(mkIv); clearInterval(slowIv); banners.clear();
     window.removeEventListener("keydown", onKey);
+    document.body.classList.remove("hud-off");
     detachSound(); closeSoundPanel(); closeGfxPanel();
     if (v3) v3.set3d(false);
     setMap(false);

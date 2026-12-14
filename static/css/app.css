@@ -489,3 +489,8 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   font-size: var(--fs-14); max-width: min(720px, calc(100vw - 24px)); }
 .verify-strip[hidden] { display: none; }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
+
+/* Hide HUD (H): clear everything off the track view. The camera bar, top nav and account stay so it can be turned back on. */
+body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card, body.hud-off .bc__odds,
+body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }
+body.hud-off .bc__mtop > :not(button) { display: none; }

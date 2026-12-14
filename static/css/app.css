@@ -15,6 +15,16 @@ body[data-route="live"] .topbar > * { pointer-events: auto; }
 body[data-route="live"] .topbar__nav .pills { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-radius: var(--r-3); box-shadow: var(--shadow-glass); height: 36px; }
 .topbar__nav .pills > * { font-size: var(--fs-14); padding: 6px 10px; }
 .topbar__sp { flex: 1; }
+.navmore { display: flex; }
+.navmore__btn { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: inherit; font: inherit; font-size: var(--fs-14); padding: 6px 10px; border-radius: var(--r-2); cursor: pointer; }
+.navmore__btn:hover, .navmore__btn[data-on] { color: var(--text); }
+.navmore__btn[data-on] { background: var(--on); }
+.navmore .menu__list { left: 0; right: auto; min-width: 120px; }
+.navmore .menu__list > [aria-current="page"] { background: var(--on); }
+/* Live page: fewer floating cards. The odds teaser lives on Markets; the car credit stays out of the way. */
+body[data-route="live"] .bc__odds { display: none; }
+.bc__credit { opacity: 0; transition: opacity .2s; }
+.bc:hover .bc__credit { opacity: 1; }
 .topbar__race { display: flex; align-items: stretch; height: 36px; }
 .topbar__race > div { display: flex; align-items: center; gap: var(--s-2); padding: 0 14px; font-size: var(--fs-14); font-weight: var(--fw-semi); border-left: 1px solid var(--on); white-space: nowrap; }
 .topbar__race > div:first-child { border-left: 0; }
@@ -236,6 +246,10 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   .topbar__nav { display: none; position: absolute; left: 0; right: 0; top: 100%; }
   body.menu-open .topbar__nav { display: block; background: var(--ink-1); border-bottom: 1px solid var(--ink-3); padding: var(--s-2) var(--gutter-r) var(--s-3) var(--gutter); }
   body.menu-open .topbar__nav .pills { flex-direction: column; align-items: stretch; background: none; box-shadow: none; height: auto; }
+  .navmore { display: contents; }
+  .navmore__btn { display: none; }
+  .navmore .menu__list > a { color: var(--text-2); font-size: var(--fs-14); padding: 6px 10px; }
+  .navmore .menu__list { display: flex !important; position: static; background: none; border: 0; box-shadow: none; padding: 0; min-width: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .topbar__menu { display: inline-grid; place-items: center; width: 36px; height: 36px; }
   .topbar__race { display: none; }
   .topbar__acct .btn--ghost { display: none; }

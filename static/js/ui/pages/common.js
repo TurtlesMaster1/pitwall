@@ -17,7 +17,7 @@ export function setKnownColors(map) { known = Object.assign({}, map, known); }
 export const teamApi = (owner) => { const c = S.latest && S.latest.cars.find((x) => x.owner === owner); return c ? `API v${c.api || 1}` : ""; };
 
 export function page(el, inner) {
-  el.innerHTML = `<div class="page"><main class="wrap">${inner}</main><footer class="foot"><div class="wrap">PITWALL · write a bot, race it · <a href="/rules">Rules</a> · <a href="/docs/api/v2">API v2 docs</a> · <a href="/design/">Design system</a></div></footer></div>`;
+  el.innerHTML = `<div class="page"><main class="wrap">${inner}</main><footer class="foot"><div class="wrap">PITWALL · write a bot, race it · <a href="/rules">Rules</a> · <a href="/docs/api/v3">API v3 docs</a> · <a href="/design/">Design system</a></div></footer></div>`;
   return el.querySelector("main");
 }
 export const sampleNote = (on) => (on ? `<span class="sample" title="The race server doesn't serve this yet, so this page shows the fixture data from /fixtures/">Sample data</span>` : "");

@@ -1,4 +1,4 @@
-"""Race B: the teams that miss the top RACE_TEAMS in qualifying race each other instead of sitting out.
+"""F2 and F3 each run a separate grid with their own results. F2 keeps the Race B paths.
 
 It runs in its own process (server.py in support mode, started and watched by the race server, like practice),
 on the same track, with the same weather, at the same time as the Grand Prix: lights out on the same second.
@@ -16,8 +16,8 @@ import os
 
 from race.director import Director, LIGHTS_S
 
-NAME = "Race B"
-MIN_TEAMS = int(os.environ.get("PITWALL_SUPPORT_MIN", "2"))   # fewer non-qualifiers than this: no Support race
+NAME = os.environ.get("PITWALL_TIER", "F2")
+SERIES = "f3" if NAME == "F3" else "race_b"
 JOB = "job.json"
 
 
@@ -36,6 +36,7 @@ class NoSchedule:
 class SupportDirector(Director):
     def __init__(self, S, data_dir, main_dir, **kw):
         super().__init__(S, data_dir, schedule=NoSchedule(), **kw)
+        self.division = NAME
         self.main_dir = main_dir           # the race server's data: pregenerated tracks, manual setups
         self.phase = "break"
         self.job = None                    # the race we are running (or ran last)
@@ -52,7 +53,7 @@ class SupportDirector(Director):
     def apply_setup(self, c):
         """The setup the car qualified with in the Grand Prix session (setups are locked from qualifying on)."""
         from race import setup as SETUP
-        if c.api != 2:
+        if c.api < 2:
             return
         want = ((self.job or {}).get("setups") or {}).get(c.name)
         lv, err = SETUP.validate(want) if want is not None else (None, "none")
@@ -148,7 +149,7 @@ class SupportDirector(Director):
         now = sim.clock()
         if self.phase in ("grid", "race"):
             for c in list(sim.cars.values()):
-                if c.ers_cap <= 0.0 and c.api == 2:
+                if c.ers_cap <= 0.0 and c.api >= 2:
                     self.apply_setup(c)
         if self.phase == "grid":
             if sim.phase == "race":
@@ -175,7 +176,7 @@ class SupportDirector(Director):
     def results(self):
         super().results()
         if self.last_results is not None:
-            self.last_results["series"] = "race_b"
+            self.last_results["series"] = SERIES
             self.store.save_race(self.last_results["race_id"], "results", self.last_results)
 
     def to_break(self):
@@ -234,7 +235,7 @@ class SupportDirector(Director):
 
     def snapshot(self):
         out = super().snapshot()
-        out["series"] = "race_b"
+        out["series"] = SERIES
         out["name"] = NAME
         out["next"] = None
         out["track"] = (self.meta or {}).get("name") if getattr(self, "meta", None) else None

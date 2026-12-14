@@ -151,7 +151,7 @@ export async function openPractice() {
   const stopBtn = `<button class="btn btn--ghost" data-stop ${running ? "" : "hidden"}>Stop</button>`;
   const ed = scriptEditor({
     title: `practice/${S.auth.user}.py`, code, label: "Practice script", deployLabel: (running ? "Restart" : "Run in practice") + " ⌘S",
-    note: `Practice runs on ${me.track || "the next race's track"}, the next Grand Prix's track, all day, apart from the races: nothing here counts, and your race script isn't touched. API v2 cars get their setup (your locked Car setup, else setup(ctx)) and a full battery, as in a race. Saving restarts your car with the new code. ${me.cars}/${me.max} cars on track; a car stops 24 h after its last save, and when practice is full the car saved longest ago makes room.`,
+    note: `Practice runs on ${me.track || "the next race's track"}, the next Grand Prix's track, all day, apart from the races: nothing here counts, and your race script isn't touched. API v2 and v3 cars get their setup (your locked Car setup, else setup(ctx)) and a full battery, as in a race. Saving restarts your car with the new code. ${me.cars}/${me.max} cars on track; a car stops 24 h after its last save, and when practice is full the car saved longest ago makes room.`,
     extra: stopBtn,
     deploy: async (src) => {
       await api("/api/practice/bot", { code: src });
@@ -183,6 +183,10 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   const m = modal(`<div class="ed" style="${teamStyle(color)}">
     <div class="modal__h"><h2>${esc(title)}</h2><span class="muted ed__status"></span></div>
     ${note ? `<p class="muted ed__note">${esc(note)}</p>` : ""}
+    <div class="row"><select class="input" data-versions aria-label="Load saved script" style="width:auto;max-width:100%">
+      <option value="">Load a script…</option><option value="starter">API v3 starter</option>
+      <option value="original">Revert to opening version</option></select>
+      <span class="muted">No sharing scripts or trained models, including in DMs.</span></div>
     <div class="ed__body"><pre class="ed__gutter" aria-hidden="true"></pre><textarea class="ed__code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Bot script"></textarea></div>
     <pre class="ed__log" aria-label="Your bot's output"></pre>
     <p class="err" hidden></p>
@@ -193,6 +197,25 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   ed.value = code; sync(); ed.focus(); ed.setSelectionRange(0, 0);
   ed.addEventListener("input", sync);
   ed.addEventListener("scroll", () => { gut.scrollTop = ed.scrollTop; });
+  const versions = m.el.querySelector("[data-versions]");
+  api("/api/my/versions").then(({ versions: files }) => {
+    for (const file of files) {
+      const stamp = file.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/, "$1-$2-$3 $4:$5:$6 UTC · ");
+      versions.add(new Option(stamp.slice(0, -3), file));
+    }
+  }).catch(() => { status.textContent = "Script history unavailable"; });
+  versions.onchange = async () => {
+    const id = versions.value;
+    versions.value = "";
+    if (!id) return;
+    try {
+      const src = id === "original" ? code : (await api(id === "starter" ? "/api/template" : "/api/my/versions?id=" + encodeURIComponent(id))).code;
+      if (ed.value !== code && !confirm("Replace the editor contents? Unsaved edits will be lost.")) return;
+      ed.value = src;
+      sync();
+      status.textContent = "Loaded for review · not deployed";
+    } catch (e) { toastErr(e); }
+  };
   const run = async (src = ed.value, name = "your script") => {
     status.textContent = "saving…";
     try { const what = await deploy(src); status.textContent = what + " " + new Date().toLocaleTimeString(); err.hidden = true; toast(what === "queued" ? `Queued ${name}: your team joins at the next qualifying` : what === "swapped" ? `Swapped ${name} into your cars, live` : `${what === "deployed" ? "Deployed" : "Running"} ${name}`); }

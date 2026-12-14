@@ -1,0 +1,21 @@
+{
+ "cars": {
+  "blaze#1": {
+   "best": 66.71666666666754,
+   "collisions": 0,
+   "final": [
+    "-417.8755295749997",
+    "568.7520793325381",
+    "65.04176523427947"
+   ],
+   "laps": 2,
+   "last": 66.71666666666754,
+   "stops": 0
+  }
+ },
+ "geom_sha256": "915e28b7c3c8dcea06c28e2601578ccb39340bed073b2685fabd88895fe015e8",
+ "samples": 200,
+ "scenario": "solo_blaze",
+ "sim_t": "200.00833333331576",
+ "trajectory_sha256": "f3b1d7c9e1075a24df34a1771ea1b13b667405d3e3ec0431961e97fa94cd268b"
+}

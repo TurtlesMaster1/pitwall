@@ -101,7 +101,7 @@ def pre_race_snap(entries, snap, L):
     for i, e in enumerate(grid):
         cars.append({"name": e["name"], "owner": e["owner"], "laps": 0, "s": -(14.0 + 9.0 * i), "st": "track",
                      "tyre": "medium", "wear": 0.0, "dmg": 0.0, "age": 0, "stops": 0, "pen": 0.0,
-                     "bat": 1.0 if e.get("api") == 2 else None, "last": None, "best": None})
+                     "bat": 1.0 if e.get("api") in (2, 3) else None, "last": None, "best": None})
     return dict(snap, cars=cars)
 
 
@@ -280,7 +280,7 @@ def market_probs(models, kind, phase, snap, entries, ratings, L):
     if phase == "quali":
         return predict(models, "pole", snap, L)
     cars = [{"name": e["name"], "owner": e["owner"], "num": 1, "st": "boxed", "best": None,
-             "bat": 1.0 if e.get("api") == 2 else None} for e in entries]
+             "bat": 1.0 if e.get("api") in (2, 3) else None} for e in entries]
     race = dict(snap.get("race") or {}, quali_ends_at=None)
     return predict(models, "pole", dict(snap, cars=cars, quali={}, race=race), L)
 

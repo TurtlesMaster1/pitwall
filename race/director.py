@@ -191,7 +191,7 @@ class Director:
         S, sim = self.S, self.S.SIM
         lt = c.last_lap
         if self.phase == "quali":
-            started = sim.t - (lt or 0)
+            started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
             ok = lt is not None and c.flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
             if ok and lt < self.quali.get(c.name, 1e9):
                 self.quali[c.name] = lt

@@ -167,6 +167,20 @@ def test_quali_does_not_wait_for_a_lap_that_cannot_improve():
     assert S.SIM.t - 120.0 < QUALI_RUNOFF_S - 30.0, S.SIM.t
 
 
+def test_quali_lap_started_just_before_the_flag_counts():
+    """A lap that began a moment before the chequered flag sets a grid time, like the runoff waits for it to."""
+    d, seen, _ = run_day([("template", "a")], until=("quali",))
+    c, dt_ = S.SIM.cars["a#1"], 1.0 / S.PHYS_HZ
+    d.quali_end = S.SIM.t
+    c.lap_start, c.flying, d.lap_bad[c.id] = S.SIM.t - 0.5 * dt_, True, False   # crossed the line in the last step
+    S.SIM.t += 80.0                                     # ... and comes round again, after the flag
+    now = S.SIM.t                                       # what Car.after_move does on the line, then the step ends
+    c.laps, c.last_lap, c.lap_start = c.laps + 1, now - c.lap_start, now
+    S.SIM.t += dt_
+    d.on_step()
+    assert d.quali.get("a#1") == pytest.approx(80.0 + 0.5 * dt_)
+
+
 def test_restart_after_the_flag_still_classifies():
     """Server restarts after the chequered flag, before every car is home: results come from the checkpoint."""
     d, seen, tmp = run_day([("template", "a"), ("v2_template", "b")], laps=3, quali_s=120.0, until=("race",))

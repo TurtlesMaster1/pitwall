@@ -189,9 +189,12 @@ export async function mount(el) {
     return `<div class="tower__foot"><span>Other divisions · ${dnq.map((o) => esc(String(o).toUpperCase())).join(", ")} · <a href="/race-b" data-external>F2</a> · <a href="/f3" data-external>F3</a></span></div>`;
   }
 
+  // qualifying: the time that sets the grid (race/director.py lap_done), not the car's raw best lap, which also has
+  // laps started after the flag or deleted for track limits. Practice: the best lap.
+  const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
   function gapHTML(c, i, rows, inQ) {
     if (c.retired) return C.chip("OUT", "alert");
-    if (inQ) return c.best != null ? lap(c.best) : "";
+    if (inQ) return qBest(c) != null ? lap(qBest(c)) : "";
     if (c.inPit || (c.st && c.st !== "track")) return C.chip("pit");
     if (i === 0) return towerMode === "tyres" ? `${c.age ?? "–"} L` : "Leader";
     if (towerMode === "tyres") return `${c.age ?? "–"} L`;
@@ -218,10 +221,10 @@ export async function mount(el) {
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
     const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-    if (inQ) rows.sort((a, b) => (a.best ?? 1e9) - (b.best ?? 1e9));
+    if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));
     const pair = battlePair(rows);
     const mine = new Set(myCars().map((c) => c.id));
-    const fastest = Math.min(...rows.map((c) => c.best ?? 1e9));
+    const fastest = Math.min(...rows.map((c) => qBest(c) ?? 1e9));
     towerEl.hidden = false;
     towerEl.classList.toggle("tower--collapsed", collapsed);
     towerEl.classList.add("tower");
@@ -240,7 +243,7 @@ export async function mount(el) {
       seen.add(c.id);
       const [o, n] = carParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
-      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", c.best === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
+      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);

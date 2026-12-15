@@ -535,10 +535,12 @@ export async function mount(el) {
       const mine = new Set(myCars().map((c) => c.id)), g = gridRows(s), racing = phase(s) === "race" || phase(s) === "results";
       html = g.map((r) => gridRowHTML(r, g[0] && g[0].time, racing, mine)).join("") + gridFoot();
     } else if (sheetTab === "standings") {
-      const mine = new Set(myCars().map((c) => c.id));
-      html = s.cars.filter((c) => c.pos != null).sort((a, b) => PR ? (a.best ?? 1e9) - (b.best ?? 1e9) : a.pos - b.pos).map((c, i, rows) => {
+      const mine = new Set(myCars().map((c) => c.id)), inQ = phase(s) === "quali" || PR;
+      const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
+      if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
+      html = rows.map((c, i) => {
         const [o, n] = carParts(c);
-        return C.towerRow({ id: c.id, pos: c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, phase() === "quali" || PR), pen: phase() === "quali" || PR ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
+        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
       paintCard(true);

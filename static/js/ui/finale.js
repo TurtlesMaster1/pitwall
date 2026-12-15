@@ -1,23 +1,39 @@
 import { S, victoryCar } from "../store.js";
-import { carLabel, esc } from "../fmt.js";
+import { carLabel, esc, youtubeEmbed } from "../fmt.js";
 import { teamStyle } from "./components.js";
-import { getProfile } from "./pages/profile.js";
+import { getProfile, youtubeFrame } from "./pages/profile.js";
 import { soundState, prefs, onSound, graph } from "../sound/index.js";
 
 // The live score plays automatically. A team-hosted track only connects on request.
 export function finale(root) {
   const panel = root.querySelector(".bc__finish");
-  let current, audio;
+  let current, audio, frame;
   function mix() {
-    if (!audio) return;
     const audible = soundState().playing && prefs.master > 0 && prefs.music > 0 && !document.hidden;
+    if (frame) {
+      const a = graph();
+      if (!audible) stopFrame();
+      else if (a) a.score.out.gain.setTargetAtTime(0, a.ctx.currentTime, 0.2);
+      return;
+    }
+    if (!audio) return;
     audio.volume = audible ? prefs.master * prefs.music : 0;
     if (!audible) audio.pause();
     const a = graph();
     if (a) a.score.out.gain.setTargetAtTime(audio.paused || audio.readyState < 3 ? 1 : 0, a.ctx.currentTime, 0.2);
   }
+  // A YouTube player can't be volume-mixed, so the score ducks while it is open and it closes when music is off.
+  function stopFrame() {
+    if (!frame) return;
+    frame.remove();
+    frame = null;
+    const a = graph(), button = panel.querySelector("button");
+    if (a) a.score.out.gain.setTargetAtTime(1, a.ctx.currentTime, 0.2);
+    if (button) button.textContent = "Play anthem";
+  }
   function clear() {
     current = null;
+    stopFrame();
     if (audio) {
       audio.pause();
       mix();
@@ -33,10 +49,19 @@ export function finale(root) {
     const { anthem } = await getProfile(name);
     if (!anthem || current !== key || !anthem.startsWith("https://")) return;
     button.hidden = false;
+    const embed = youtubeEmbed(anthem, true);
     button.onclick = async () => {
       if (audio && !audio.paused) { audio.pause(); return; }
+      if (frame) { stopFrame(); return; }
       if (!soundState().on || !prefs.master || !prefs.music) {
         button.textContent = "Enable music in Sound";
+        return;
+      }
+      if (embed) {
+        frame = youtubeFrame(embed, "Team anthem");
+        panel.append(frame);
+        button.textContent = "Stop anthem";
+        mix();
         return;
       }
       if (!audio) {

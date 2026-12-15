@@ -1,9 +1,20 @@
 import { S, on } from "../../store.js";
 import { api } from "../../net.js";
-import { esc } from "../../fmt.js";
+import { esc, youtubeEmbed } from "../../fmt.js";
 import { openScript } from "../account.js";
 
 export const getProfile = (name) => api("/api/team/" + encodeURIComponent(name));
+
+// YouTube's embed terms need the player to stay visible while it plays.
+export function youtubeFrame(embed, label) {
+  const frame = document.createElement("iframe");
+  frame.src = embed;
+  frame.title = label;
+  frame.allow = "autoplay; encrypted-media; picture-in-picture";
+  frame.allowFullscreen = true;
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  return frame;
+}
 
 // Only contact the team's media host after a visitor explicitly requests playback.
 export function addPlayer(container, src, label, video = false, loop = false) {
@@ -19,7 +30,9 @@ export function addPlayer(container, src, label, video = false, loop = false) {
   button.title = url.host;
   slot.append(button);
   container.append(slot);
+  const embed = youtubeEmbed(url.href, loop);
   button.onclick = () => {
+    if (embed) return slot.replaceChildren(youtubeFrame(embed, label));
     const player = document.createElement(video ? "video" : "audio");
     player.controls = true;
     player.playsInline = true;
@@ -63,9 +76,9 @@ export function mountProfile(el, name) {
     el.innerHTML = `<form class="card card--pad stack team-intro">
       <label class="field">Team headline<input class="input" name="headline" maxlength="80"></label>
       <label class="field">Introduction<textarea class="input" name="about" rows="5" maxlength="1200"></textarea></label>
-      <label class="field">Team anthem<input class="input" name="anthem" type="url" maxlength="1024" placeholder="https://example.com/anthem.mp3"></label>
+      <label class="field">Team anthem<input class="input" name="anthem" type="url" maxlength="1024" placeholder="https://example.com/anthem.mp3 or a YouTube link"></label>
       <label class="field">Launch video<input class="input" name="video" type="url" maxlength="1024" placeholder="https://example.com/launch.mp4"></label>
-      <small class="muted">Everything here is public. Use direct HTTPS media links you have permission to share. Clear a field to remove it. Your anthem also appears on winning race results.</small>
+      <small class="muted">Everything here is public. Use direct HTTPS media links you have permission to share, or YouTube links. Clear a field to remove it. Your anthem also appears on winning race results.</small>
       <div class="row"><button class="btn btn--team">Save team page</button><button type="button" class="btn">Cancel</button></div>
       <span role="alert"></span>
     </form>`;

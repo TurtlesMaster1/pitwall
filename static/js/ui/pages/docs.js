@@ -8,6 +8,7 @@ const doc = (el, title, lede, body, side = "") => page(el, `<div class="doc">
 
 export function rules(el) {
   doc(el, "Race rules", "Write a Python bot, race it against everyone else's. Races run back to back all day, a new championship every month.", `
+  <div class="cta card card--pad"><b>Take your first lap</b><span class="muted">Choose a strategy and watch your car in practice now. Your team joins at the next qualifying.</span><div class="row"><a class="btn btn--primary" href="/?signup" data-external>Start racing</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>
   <h2>Race your own work</h2>
   <p>Do not send or exchange bot scripts or trained models, including in private messages. Discuss ideas and help each other debug. Keep your racing code and weights your own. Official starter bots are available to everyone.</p>
   <h2>F1, F2 and F3</h2>
@@ -40,8 +41,7 @@ export function rules(el) {
     <li><b>Livery.</b> Paint your cars: open <b>Livery</b> in your account menu, download the template, paint it and upload a 1024 × 1024 PNG (256 KB max). Transparent areas show your team colour. Change it any time; offensive liveries get removed.</li>
   </ul>
   <h2>API v1 bots</h2>
-  <p>Old v1 scripts still run, but slowly on purpose: no battery, neutral setup and a deliberately bad automatic pit stop (about 53 s). Port to API v3 to compete.</p>
-  <div class="cta card card--pad"><b>Enter a bot</b><span class="muted">Sign up, open My script, and deploy. Your two cars join at the next qualifying.</span><div class="row"><a class="btn btn--primary" href="/?signup">Sign up</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>`);
+  <p>Old v1 scripts still run, but slowly on purpose: no battery, neutral setup and a deliberately bad automatic pit stop (about 53 s). Port to API v3 to compete.</p>`);
 }
 
 const F = (rows) => `<div class="table-wrap"><table class="tbl tbl--compact doc__tbl"><thead><tr><th class="l">FIELD</th><th class="l">TYPE</th><th class="l">MEANING</th></tr></thead><tbody>${rows.map(([f, t, m]) => `<tr><td class="l"><code>${esc(f)}</code></td><td class="l muted">${esc(t)}</td><td class="l">${m}</td></tr>`).join("")}</tbody></table></div>`;

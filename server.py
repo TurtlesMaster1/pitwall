@@ -2992,6 +2992,7 @@ def deploy_script(user, code):
 
 
 SWAP_TRIAL_S = 8.0     # a mid-session deploy gets this long to load and drive one tick of the live race
+SCRIPT_SAVES = {}    # authenticated player -> lock for script writes across browser tabs
 SWAP_BUSY = set()      # players whose new script is being tried right now (one at a time each)
 SWAP_LOCK = threading.Lock()
 
@@ -4401,6 +4402,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, profile)
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
+        if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot"):
+            # Serialize saves for this account only. The first-lap form may still
+            # be open when the player deploys a custom script in another tab.
+            with SCRIPT_SAVES.setdefault(user, threading.Lock()):
+                return self._save_script(path, user, data)
+        return self._player_action(path, user, data)
+
+    def _save_script(self, path, user, data):
+        if data.get("create_only") is True:
+            if path == "/api/practice/bot" and os.path.exists(os.path.join(PRACTICE_BOTS, user + ".py")):
+                return self._send(409, {"error": "You already have a practice script. Open Practice to edit it."})
+            if path == "/api/my/bot" and (os.path.exists(bot_path(user)) or os.path.exists(queued_path(user))):
+                return self._send(409, {"error": "You already have a race script. Open My script to edit it."})
         if path == "/api/practice/bot":   # {code} (or nothing: run my race script): put my car on the practice track
             code = data.get("code")
             if code is None:
@@ -4474,6 +4488,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "queued": True})
             deploy_script(user, code)
             return self._send(200, {"ok": True})
+
+    def _player_action(self, path, user, data):
         if path == "/api/markets/trade":   # {market, car, side: buy|sell, coins | shares, limit}
             if benched(user):
                 return self._send(403, {"error": "verify your account with Google (menu, top right) to trade"})

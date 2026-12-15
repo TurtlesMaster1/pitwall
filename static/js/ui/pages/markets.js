@@ -54,6 +54,9 @@ export async function mount(el) {
   /** Each car's price, as traders last left it (cars that are out of the race: 0). */
   const probs = (m) => Object.fromEntries(m.outcomes.map((o) => [o.car, o.out ? 0 : o.p]));
 
+  /** The cars a market lists: the ones still in the race (a car that is out can't win, so it can't be bet on). */
+  const listed = (m) => m.outcomes.filter((o) => !o.out || m.winner === o.car);
+
   // ---------------------------------------------------------------- render (whole page; live() repaints the moving parts)
   function render() {
     if (!d) return;
@@ -149,7 +152,7 @@ export async function mount(el) {
       for (const o of w.open) {
         const m = d.markets.find((x) => x.id === o.market);
         const p = m && m._p ? m._p[o.car] ?? o.p : o.p;
-        o._value = m && m.status === "open" ? sellValue(m, p, o.shares) : o.value;
+        o._value = m && outc(m, o.car).out ? 0 : m && m.status === "open" ? sellValue(m, p, o.shares) : o.value;
         o._p = p;
         val += o._value;
       }
@@ -163,7 +166,7 @@ export async function mount(el) {
   }
 
   function paintRows(el, m, p) {
-    const rows = [...m.outcomes].sort((a, b) => (p[b.car] || 0) - (p[a.car] || 0));
+    const rows = listed(m).sort((a, b) => (p[b.car] || 0) - (p[a.car] || 0));
     const all = showAll.has(m.id) || rows.length <= ROWS + 2;
     const h = hist.get(m.id);
     const open = m.status === "open";
@@ -172,13 +175,12 @@ export async function mount(el) {
       const delta = o.p0 != null ? Math.round((pp - o.p0) * 100) : 0;
       const won = m.winner === o.car;
       const series = h && h.p[o.car] ? h.p[o.car].filter((v) => v != null).slice(-80) : [];
-      const out = open && o.out;
-      return `<div class="mk-row${won ? " mk-row--won" : ""}${out ? " mk-row--out" : ""}" style="${C.teamStyle(o.color)}">
+      return `<div class="mk-row${won ? " mk-row--won" : ""}" style="${C.teamStyle(o.color)}">
         <i class="tick"></i>
-        <div class="mk-row__n"><b>${label(o.car)}</b>${mine ? `<small>You: ${mine.sh.toFixed(1)} shares</small>` : out ? `<small>Out of the race</small>` : ""}</div>
+        <div class="mk-row__n"><b>${label(o.car)}</b>${mine ? `<small>You: ${mine.sh.toFixed(1)} shares</small>` : ""}</div>
         <div class="mk-row__spark">${C.sparkline(series, { w: 72, h: 22, min: 0, area: false })}</div>
         <div class="mk-row__p"><b>${won ? "Won" : m.status === "settled" ? "—" : chance(pp) + "%"}</b>${delta && m.status !== "settled" ? `<small class="${delta > 0 ? "good" : "bad"}">${delta > 0 ? "▲" : "▼"}${Math.abs(delta)}</small>` : ""}</div>
-        ${open ? `<button class="btn btn--sm mk-buy" data-buy="${esc(o.car)}" data-mid="${esc(m.id)}" ${out ? "disabled" : ""}>Buy ${cents(pp)}¢</button>`
+        ${open ? `<button class="btn btn--sm mk-buy" data-buy="${esc(o.car)}" data-mid="${esc(m.id)}">Buy ${cents(pp)}¢</button>`
           : `<span class="mk-row__end">${won ? `<span class="chip chip--good">WINNER</span>` : ""}</span>`}
       </div>`;
     }).join("") + (rows.length > ROWS + 2 ? `<button class="mk-more" data-more="${esc(m.id)}">${all ? "Show fewer" : `Show all ${rows.length} cars`}</button>` : "");
@@ -190,7 +192,7 @@ export async function mount(el) {
     if (!h || h.t.length < 2) { if (el._h !== "") { el.innerHTML = ""; el._h = ""; } return; }
     const W = 640, H = MOBILE.matches ? 150 : 190, padL = 4, padR = 44, padT = 10, padB = 18;
     const t0 = h.t[0], t1 = h.t[h.t.length - 1], span = t1 - t0 || 1;
-    const top = [...m.outcomes].sort((a, b) => (p[b.car] || 0) - (p[a.car] || 0)).slice(0, CHART_CARS);
+    const top = listed(m).sort((a, b) => (p[b.car] || 0) - (p[a.car] || 0)).slice(0, CHART_CARS);
     const hi = Math.max(0.1, ...top.map((o) => Math.max(...(h.p[o.car] || [0]).filter((v) => v != null)))) * 1.08;
     const ymax = Math.min(1, Math.ceil(hi * 10) / 10);
     const X = (t) => padL + ((t - t0) / span) * (W - padL - padR), Y = (v) => padT + (1 - v / ymax) * (H - padT - padB);
@@ -219,7 +221,8 @@ export async function mount(el) {
       return `<div class="mk-pos" style="${C.teamStyle(o.color)}"><i class="tick"></i>
         <div class="mk-pos__n"><b>${label(o.car)}</b><small>${esc(o.title)}</small><small>${o.shares.toFixed(1)} shares · pays ${fmtC(o.if_wins)} if it ${o.kind === "pole" ? "takes pole" : "wins"}</small></div>
         <div class="mk-pos__v"><b>${fmtC(val)}</b><small class="${pl >= 0 ? "good" : "bad"}">${pl >= 0 ? "+" : "−"}${fmtC(Math.abs(pl))}</small></div>
-        ${m && m.status === "open" ? `<button class="btn btn--sm" data-sell="${esc(o.car)}" data-mid="${esc(o.market)}">Sell</button>` : `<span class="muted mk-pos__wait">waiting</span>`}</div>`;
+        ${m && outc(m, o.car).out ? `<span class="muted mk-pos__wait">out of the race</span>`
+          : m && m.status === "open" ? `<button class="btn btn--sm" data-sell="${esc(o.car)}" data-mid="${esc(o.market)}">Sell</button>` : `<span class="muted mk-pos__wait">waiting</span>`}</div>`;
     }).join("");
     const done = w.settled.slice(0, 6).map((o) => `<div class="mk-pos mk-pos--done" style="${C.teamStyle(o.color)}"><i class="tick"></i>
       <div class="mk-pos__n"><b>${label(o.car)}</b><small>${esc(o.title)}</small></div>
@@ -283,6 +286,7 @@ export async function mount(el) {
     const m = d && slip && d.markets.find((x) => x.id === slip.mid);
     if (!m) return closeSlip();
     const o = m.outcomes.find((x) => x.car === slip.car);
+    if (o.out) { C.toast(`${plain(slip.car)} is out of the race`); return closeSlip(); }   // it retired while the slip was open
     const p = (m._p || {})[slip.car] ?? o.p;
     const held = m.mine && m.mine[slip.car] ? m.mine[slip.car].sh : 0, cost = m.mine && m.mine[slip.car] ? m.mine[slip.car].cost : 0;
     const cash = d.wallet.cash, a = Number(slip.amount) || 0;

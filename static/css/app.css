@@ -336,7 +336,6 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 .mk-row__p small { font-size: var(--fs-12); font-weight: var(--fw-semi); }
 .mk-buy { background: color-mix(in srgb, var(--good) 16%, var(--ink-2)); border-color: color-mix(in srgb, var(--good) 45%, transparent); color: var(--good); font-weight: var(--fw-bold); justify-content: center; font-variant-numeric: tabular-nums; }
 .mk-buy:hover { background: color-mix(in srgb, var(--good) 26%, var(--ink-2)); }
-.mk-row--out { opacity: .45; }
 .mk-row--won { background: color-mix(in srgb, var(--good) 8%, transparent); }
 .mk-row__end { display: flex; justify-content: flex-end; }
 .mk-more { display: block; width: 100%; padding: var(--s-3); background: none; border: 0; border-top: 1px solid var(--ink-3); color: var(--text-2); font: inherit; font-size: var(--fs-13); cursor: pointer; }

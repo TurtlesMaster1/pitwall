@@ -3917,7 +3917,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._send(404, {"error": "not found"})
         if path == "/api/races" and d is not None:
-            return self._send(200, {"races": d.store.race_ids()})
+            # newest 50 by default; ?limit=N for the newest N, ?limit=all for every race ever finished (results are kept forever)
+            lim = (q.get("limit") or [""])[0].lower()
+            n = None if lim == "all" else (min(max(int(lim), 1), 100000) if lim.isdigit() else 50)
+            ids = d.store.race_ids(limit=n)
+            return self._send(200, {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)})
         if path == "/api/results" and d is not None:
             rid = (q.get("race") or [""])[0]
             if not re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}$", rid):

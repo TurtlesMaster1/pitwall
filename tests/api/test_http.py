@@ -354,3 +354,20 @@ def test_removed_names_cant_sign_up_again(server):
         json.dump(["oldalt"], f)
     code, r = post(base, "/api/signup", {"user": "oldalt", "password": "correct horse 42"})
     assert code == 403 and "isn't available" in r["error"]
+
+
+def test_races_list_keeps_all_history(server):
+    """/api/races shows the newest 50 by default, but every finished race is kept and reachable with limit=all."""
+    base, tmp = server
+    for i in range(60):
+        rid = "2026-01-%02d-%04d" % (i // 24 + 1, (i % 24) * 100)
+        d = os.path.join(tmp, "races", rid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "results.json"), "w") as f:
+            json.dump({"race_id": rid, "rows": [{"car": "a#1"}]}, f)
+    default = get(base, "/api/races")
+    assert len(default["races"]) == 50 and default["total"] >= 60
+    assert len(get(base, "/api/races?limit=5")["races"]) == 5
+    everything = get(base, "/api/races?limit=all")["races"]
+    assert len(everything) >= 60 and everything == sorted(everything) and default["races"] == everything[-50:]
+    assert len(get(base, "/api/races?limit=junk")["races"]) == 50

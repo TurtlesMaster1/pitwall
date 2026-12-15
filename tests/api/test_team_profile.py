@@ -21,5 +21,7 @@ def test_team_profile(server):
                 {"anthem": "javascript:alert(1)"}, {"video": "https://a@b/c"}, {"headline": []}):
         assert post(base, path, bad, token)[0] == 400
     assert get(base, public) == profile
+    youtube = {"anthem": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"}
+    assert post(base, path, youtube, token) == (200, youtube)
     assert post(base, path, {"about": "  "}, token) == (200, {})
     assert get(base, public) == {}

@@ -503,6 +503,7 @@ body.hud-off .bc__mtop > :not(button) { display: none; }
 .team-media { margin-top: var(--s-3); overflow-wrap: anywhere; }
 .team-media audio, .team-media video { display: block; width: 100%; max-width: 720px; }
 .team-media video { max-height: 60vh; background: #000; }
+.team-media iframe, .bc__finish iframe { display: block; width: 100%; max-width: 720px; aspect-ratio: 16 / 9; border: 0; background: #000; }
 
 /* Leave the middle of the frame clear for the winner. */
 .bc__finish { display: none; }

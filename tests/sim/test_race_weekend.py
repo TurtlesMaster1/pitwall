@@ -158,6 +158,15 @@ def test_garage_cars_are_not_recreated_during_quali():
     assert added == [] and sorted(c.num for c in S.SIM.cars.values()) == [1]
 
 
+def test_quali_does_not_wait_for_a_lap_that_cannot_improve():
+    """After the flag, a car crawling round on a lap already slower than its best doesn't hold up the grid
+    for the whole runoff: it can't change its grid slot."""
+    from race.director import QUALI_RUNOFF_S
+    d, seen, _ = run_day([("crawler", "a"), ("template", "b")], laps=2, quali_s=120.0, until=("grid",), max_sim=2000)
+    assert seen[-1] == "grid" and "a#1" in d.quali
+    assert S.SIM.t - 120.0 < QUALI_RUNOFF_S - 30.0, S.SIM.t
+
+
 def test_restart_after_the_flag_still_classifies():
     """Server restarts after the chequered flag, before every car is home: results come from the checkpoint."""
     d, seen, tmp = run_day([("template", "a"), ("v2_template", "b")], laps=3, quali_s=120.0, until=("race",))

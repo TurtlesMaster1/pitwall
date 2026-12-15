@@ -148,9 +148,10 @@ class Director:
             if self.quali_end is None and now >= self.t_phase + self.quali_s:
                 self.quali_end = sim.t
                 S.event("quali", "CHEQUERED FLAG: qualifying is over (laps already started still count)")
-            if self.quali_end is not None:
+            if self.quali_end is not None:   # wait only for laps that can still count and still improve a time
                 running = [c for c in sim.cars.values() if c.status == "track" and c.lap_start is not None
-                           and c.lap_start < self.quali_end and c.flying]
+                           and c.lap_start < self.quali_end and c.flying and not self.lap_bad.get(c.id)
+                           and sim.t - c.lap_start < self.quali.get(c.name, QUALI_RUNOFF_S)]
                 if not running or sim.t - self.quali_end > QUALI_RUNOFF_S:
                     self.form_grid()
         elif self.phase == "grid":

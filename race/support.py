@@ -39,6 +39,7 @@ class SupportDirector(Director):
         self.division = NAME
         self.main_dir = main_dir           # the race server's data: pregenerated tracks, manual setups
         self.phase = "break"
+        self.rejoin_until = 0.0
         self.job = None                    # the race we are running (or ran last)
         self.lineup = []                   # teams in qualifying order
 
@@ -67,6 +68,7 @@ class SupportDirector(Director):
         """The race server formed its grid: race the teams that didn't make it, now, on the same track."""
         S, sim = self.S, self.S.SIM
         now = sim.clock()
+        self.rejoin_until = 0.0
         self.job = job
         self.lineup = list(job["lineup"])
         slot = dict(job["slot"])
@@ -158,6 +160,11 @@ class SupportDirector(Director):
                 self.t_phase = now
                 self.save()
         elif self.phase == "race":
+            # The simulator starts before the script scanner. Do not replace a valid checkpoint
+            # or classify an empty field while the restored teams are still joining.
+            if now < self.rejoin_until and self.rejoin - {c.owner for c in sim.cars.values()}:
+                return
+            self.rejoin_until = 0.0
             from race.director import MAX_RACE_S, RACE_RUNOFF_S
             if self.flag_t is None and self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S + RACE_RUNOFF_S:
                 self.flag_t = sim.t - RACE_RUNOFF_S - 1
@@ -228,6 +235,8 @@ class SupportDirector(Director):
             self.start_job(job)             # the grid again, lights out with the Grand Prix if it still can
             return
         super().restore(st)
+        if self.phase == "race":
+            self.rejoin_until = self.S.SIM.clock() + 60.0
         if self.phase != "race":            # abandoned or classified: nothing more to run for this job
             self.lineup = []
             self.phase = "break"

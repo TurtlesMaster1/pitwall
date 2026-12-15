@@ -1,5 +1,5 @@
-"""When 2+ cars of the same team pit at the same time (pit_in / boxed), all other cars behind them
-in the pit lane cannot get past and must queue single-file until the double-stack clears."""
+"""Double-stacked cars leave the fast lane open."""
+import pytest
 import server as S
 from tests.sim.test_quali_cut_team_box import fresh, team_cars
 
@@ -37,37 +37,35 @@ def test_single_boxed_car_does_not_block_lane():
     assert S.SIM.lane_ahead(b1) is None
 
 
-def test_double_stack_blocks_cars_behind_v1():
-    bu, a1, a2, b1, c1 = _setup_double_stack(1)
-    cars = (a1, a2, b1, c1)
-    gap = S.V2["pit_queue_gap"]
-    dt = 1.0 / S.PHYS_HZ
-    for _ in range(int(3.5 / dt)):
-        for c in cars:
-            c.step_pit(dt)
-        assert a1.status == "boxed"
-        assert c1.pit_u <= bu - gap + 0.5, (c1.pit_u, bu)
-        assert a2.pit_u <= c1.pit_u - gap + 0.5, (a2.pit_u, c1.pit_u)
-        assert b1.pit_u <= a2.pit_u - gap + 0.5, (b1.pit_u, a2.pit_u)
+@pytest.mark.parametrize("api", [1, 2, 3])
+def test_double_stack_leaves_fast_lane_open(api):
+    bu, first, second, following, passing = _setup_double_stack(api)
+    assert S.SIM.lane_ahead(following) == second.pit_u
+    second.pit_u = bu - S.BOX_QUEUE_M
+    second.pit_v = 0.0
+    passing.pit_u = bu - 35
+    assert S.SIM.lane_ahead(following) == passing.pit_u
+    assert S.SIM.lane_ahead(passing) is None
+    assert S.track.pit_offset(second.pit_u, bu) == S.track.pit_offset(bu, bu)
+    assert S.track.pit_offset(second.pit_u, bu) != S.track.pit_offset(second.pit_u)
+    for _ in range(3 * S.PHYS_HZ):
+        for car in (first, second, passing):
+            car.throttle, car.brake = 0.6, 0.0
+            car.step_pit(1.0 / S.PHYS_HZ)
+    assert first.status == "boxed"
+    assert second.pit_u == bu - S.BOX_QUEUE_M
+    assert passing.pit_u > bu
 
-    for _ in range(int(70.0 / dt)):
-        for c in cars:
-            if c.status != "track":
-                c.step_pit(dt)
-    assert all(c.status == "track" for c in cars), [(c.name, c.status, c.pit_u) for c in cars]
 
-
-def test_double_stack_blocks_cars_behind_v2():
-    bu, a1, a2, b1, c1 = _setup_double_stack(2)
-    cars = (a1, a2, b1, c1)
-    gap = S.V2["pit_queue_gap"]
-    dt = 1.0 / S.PHYS_HZ
-    for _ in range(int(3.5 / dt)):
-        for c in (a2, b1, c1):
-            c.throttle, c.brake = 0.6, 0.0
-        for c in cars:
-            c.step_pit(dt)
-        assert a1.status == "boxed"
-        assert c1.pit_u <= bu - gap + 0.5, (c1.pit_u, bu)
-        assert a2.pit_u <= c1.pit_u - gap + 0.5, (a2.pit_u, c1.pit_u)
-        assert b1.pit_u <= a2.pit_u - gap + 0.5, (b1.pit_u, a2.pit_u)
+@pytest.mark.parametrize("api", [1, 2, 3])
+def test_following_car_passes_once_teammate_pulls_in(api):
+    bu, first, second, following, passing = _setup_double_stack(api)
+    passing.status = "track"
+    first.box_timer = first.service_left = 12.0
+    for _ in range(7 * S.PHYS_HZ):
+        for car in (first, second, following):
+            car.throttle, car.brake = 0.6, 0.0
+            car.step_pit(1.0 / S.PHYS_HZ)
+    assert first.status == "boxed"
+    assert second.pit_u == pytest.approx(bu - S.BOX_QUEUE_M)
+    assert following.pit_u > bu

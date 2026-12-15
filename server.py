@@ -35,7 +35,7 @@ for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):   # th
 
 import numpy as np
 
-from track import Track, HALF_WIDTH, KERB, WALL, PIT_SPEED
+from track import Track, BOX_QUEUE_M, HALF_WIDTH, KERB, WALL, PIT_SPEED
 from race.timing import Timing
 from race import setup as SETUP
 from race import weather as WX
@@ -178,7 +178,6 @@ V2 = {
     "track_limits_penalty_s": 5.0,   # all four wheels past the white line in a race (every car, v1 too)
     "legacy_pit_speed": 12.0, "legacy_stop_s": 9.0, "legacy_repair_per_damage_s": 8.0, "legacy_clear_s": 4.0,
 }
-BOX_QUEUE_M = 12.0   # one pit box per team: a car whose teammate is in the box waits this far short of it
 INERTIA = 1400.0
 LIDAR_RAYS = 36
 LIDAR_RANGE = 150.0
@@ -999,8 +998,8 @@ class Car:
             else:
                 self.pit_v = min(target, self.pit_v + 10.0 * dt)
             if taken or blocked:
-                if dist <= 0.05:
-                    self.pit_v = 0.0
+                # Braking alone can overshoot when a queue forms mid-approach.
+                self.pit_v = min(self.pit_v, max(0.0, dist / dt))
             elif dist <= 0.05:
                 self.pit_u = bu
                 self.pit_v = 0.0
@@ -1043,6 +1042,8 @@ class Car:
                 self.pit_v = max(target, self.pit_v - 30.0 * dt)
             else:
                 self.pit_v = min(target, self.pit_v + 9.0 * dt)
+            if ahead is not None:
+                self.pit_v = min(self.pit_v, room / dt)
             if self.pit_u >= track.pit_len - 0.5:
                 # release onto the track
                 self.status = "track"
@@ -1108,7 +1109,7 @@ class Car:
 
     def lane_speed(self, dt, box):
         """Speed along the pit lane: your throttle/brake (no limiter: your speed, your problem), single file
-        behind the car ahead. Sitting still for lane_stall_s with nothing in the way gets you pushed by the
+        in the fast lane. Sitting still for lane_stall_s with nothing in the way gets you pushed by the
         marshals (to your box on the way in, to the exit on the way out), so one car can never block the lane."""
         a = V2["pit_throttle_accel"] * max(0.0, self.throttle) - V2["pit_brake_accel"] * self.brake
         v = min(max(0.0, self.pit_v + a * dt), V2["pit_max_speed"])
@@ -1898,25 +1899,21 @@ class Sim:
             return self.director.held(car) or self.clock() < self.start_at
         return self.clock() < self.start_at
 
+    def in_service_lane(self, car):
+        return (car.status == "pit_in"
+                and track.box_u(car.slot) - BOX_QUEUE_M <= car.pit_u <= track.box_u(car.slot))
+
     def lane_ahead(self, car):
-        """pit_u of the nearest car ahead of `car` in the pit lane (still moving in it), or None.
-        When 2+ cars of the same team are pitting (pit_in/boxed) at the same time during live racing,
-        their boxed car also blocks the lane so other cars behind them cannot get past."""
-        double_teams = set()
-        if self.clock() >= self.start_at and self.phase != "quali":
-            counts = {}
-            for o in self.cars.values():
-                if o.status in ("pit_in", "boxed") and not self.car_held(o):
-                    counts[o.owner] = counts.get(o.owner, 0) + 1
-            double_teams = {owner for owner, n in counts.items() if n >= 2}
+        """Nearest obstruction in the fast lane or at the car's own service position."""
+        servicing = self.in_service_lane(car)
         best = None
         for o in self.cars.values():
-            if o is car:
+            if o.status not in ("pit_in", "pit_out") or o.pit_u <= car.pit_u:
                 continue
-            if o.status not in ("pit_in", "pit_out"):
-                if not (o.status == "boxed" and o.owner in double_teams and not self.car_held(o)):
-                    continue
-            if o.pit_u > car.pit_u and (best is None or o.pit_u < best):
+            # A car pulled into its box approach only queues cars using that box.
+            if (servicing or self.in_service_lane(o)) and o.slot != car.slot:
+                continue
+            if best is None or o.pit_u < best:
                 best = o.pit_u
         return best
 
@@ -1937,6 +1934,8 @@ class Sim:
         bu = track.box_u(car.slot)
         for o in self.cars.values():
             if o is car or o.status not in ("pit_in", "pit_out"):
+                continue
+            if self.in_service_lane(o):
                 continue
             if o.status == "pit_in" and o.owner == car.owner and o.slot == car.slot and o.pit_u < bu:
                 continue        # the teammate queued for this box: it waits for us, it can't be hit

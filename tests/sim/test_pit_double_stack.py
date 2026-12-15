@@ -71,3 +71,14 @@ def test_double_stack_blocks_cars_behind_v2():
         assert c1.pit_u <= bu - gap + 0.5, (c1.pit_u, bu)
         assert a2.pit_u <= c1.pit_u - gap + 0.5, (a2.pit_u, c1.pit_u)
         assert b1.pit_u <= a2.pit_u - gap + 0.5, (b1.pit_u, a2.pit_u)
+
+
+def test_v1_car_at_speed_cannot_cross_a_new_double_stack():
+    for status in ("pit_in", "pit_out"):
+        bu, _, _, _, car = _setup_double_stack(1)
+        stop = bu - S.V2["pit_queue_gap"]
+        car.status, car.pit_u, car.pit_v = status, stop - 0.1, 22.0
+        for _ in range(S.PHYS_HZ):
+            car.step_pit(1.0 / S.PHYS_HZ)
+            assert car.pit_u <= stop + 1e-6
+        assert car.pit_v == 0.0

@@ -999,8 +999,8 @@ class Car:
             else:
                 self.pit_v = min(target, self.pit_v + 10.0 * dt)
             if taken or blocked:
-                if dist <= 0.05:
-                    self.pit_v = 0.0
+                # Braking alone can overshoot when a queue forms mid-approach.
+                self.pit_v = min(self.pit_v, max(0.0, dist / dt))
             elif dist <= 0.05:
                 self.pit_u = bu
                 self.pit_v = 0.0
@@ -1043,6 +1043,8 @@ class Car:
                 self.pit_v = max(target, self.pit_v - 30.0 * dt)
             else:
                 self.pit_v = min(target, self.pit_v + 9.0 * dt)
+            if ahead is not None:
+                self.pit_v = min(self.pit_v, room / dt)
             if self.pit_u >= track.pit_len - 0.5:
                 # release onto the track
                 self.status = "track"

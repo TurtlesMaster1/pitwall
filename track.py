@@ -8,6 +8,7 @@ HALF_WIDTH = 7.5        # asphalt half width (15 m wide track)
 KERB = 1.4              # kerb width outside the white line
 WALL = 22.0             # wall distance from centerline
 PIT_OFFSET = -36.0      # pit fast-lane offset from centerline (negative = right side)
+BOX_QUEUE_M = 6.0       # space for a waiting teammate in the inner lane
 BOX_OFFSET = -42.0      # pit box offset
 PIT_SPEED = 22.2        # pit limiter, m/s (80 km/h)
 SPACING = 4.0
@@ -215,7 +216,9 @@ class Track:
         o = PIT_OFFSET * _smoothstep(u / r) * _smoothstep((self.pit_len - u) / r)
         if box_u is not None:
             # pull into the box lane around the box location
-            w = _smoothstep(1 - abs(u - box_u) / 22.0) if abs(u - box_u) < 22 else 0.0
+            # Finish pulling in before the waiting mark, then stay alongside the garages.
+            distance = max(box_u - BOX_QUEUE_M - u, u - box_u, 0.0)
+            w = _smoothstep(1 - distance / 22.0) if distance < 22 else 0.0
             o += (BOX_OFFSET - PIT_OFFSET) * w
         return o
 

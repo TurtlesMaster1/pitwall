@@ -178,6 +178,7 @@ V2 = {
     "track_limits_penalty_s": 5.0,   # all four wheels past the white line in a race (every car, v1 too)
     "legacy_pit_speed": 12.0, "legacy_stop_s": 9.0, "legacy_repair_per_damage_s": 8.0, "legacy_clear_s": 4.0,
 }
+PIT_EXIT_GHOST_S = 2.0   # cars rejoining from the pit lane can't be hit (or hit anyone) for this long
 INERTIA = 1400.0
 LIDAR_RAYS = 36
 LIDAR_RANGE = 150.0
@@ -672,6 +673,7 @@ class Car:
         self.pit_blend = 0.0
         self.box_timer = 0.0
         self.ghost = True
+        self.exit_ghost = 0.0   # seconds a car just out of the pits stays a ghost, whatever is around it
         self.stuck = 0.0
         self._rail_key = None   # (pit_u, blend, slot, track) the pit-lane pose was last computed for
         self.lane_still = 0.0   # seconds stopped in the pit lane with nothing in the way
@@ -1052,6 +1054,7 @@ class Car:
                 self.vx, self.vy = math.cos(hd) * self.pit_v, math.sin(hd) * self.pit_v
                 self.idx, self.s, self.lat = track.project(x, y, track.idx_at(track.pit_s(track.pit_len)), 4)
                 self.ghost = True
+                self.exit_ghost = PIT_EXIT_GHOST_S
                 return
         self._move_on_rails(dt)
 
@@ -1103,6 +1106,7 @@ class Car:
                 self.vx, self.vy = math.cos(hd) * self.pit_v, math.sin(hd) * self.pit_v
                 self.idx, self.s, self.lat = track.project(x, y, track.idx_at(track.pit_s(track.pit_len)), 4)
                 self.ghost = True
+                self.exit_ghost = PIT_EXIT_GHOST_S
                 return
         self.check_pit_speed()
         self._move_on_rails(dt)
@@ -2095,7 +2099,9 @@ class Sim:
                             event("crash", "Contact: %s × %s (%.0f km/h)" % (a.name, b.name, dv * 3.6), a=a.id, b=b.id)
             # ghosts become solid once clear of everyone
             for c in solid:
-                if c.ghost:
+                if c.exit_ghost > 0:
+                    c.exit_ghost -= dt
+                elif c.ghost:
                     clear = all(((o is c) or (o.x - c.x) ** 2 + (o.y - c.y) ** 2 > 64 or sat(c, o) is None)
                                 for o in solid)
                     if clear:

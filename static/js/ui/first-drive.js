@@ -3,41 +3,65 @@ import { S } from "../store.js";
 import { api } from "../net.js";
 import { act } from "../track.js";
 import { modal, toast } from "./components.js";
+import { garage } from "./garage.js";
 import { starterCode } from "./starter.js";
 
 export function openFirstDrive(openScript) {
   const user = S.auth.user;
   if (!user) return;
   act("first_drive_open");
+  let cleanup;
   const m = modal(`<form class="first-drive">
-    <div class="modal__h"><h2>Set up your first lap</h2>
-      <button type="button" class="btn btn--ghost btn--sm" data-close aria-label="Close">✕</button></div>
-    <p class="muted">Pick a strategy and we’ll build your Python bot. You can edit it later in <b>My script</b>.</p>
-    <fieldset><legend>Car setup</legend>
-      <div class="first-drive__choices">
-        <label><input type="radio" name="setup" value="grip"><span>Grip</span></label>
-        <label><input type="radio" name="setup" value="balanced" checked><span>Balanced</span></label>
-        <label><input type="radio" name="setup" value="speed"><span>Speed</span></label>
+    <button type="button" class="drive-close" data-close aria-label="Close">✕</button>
+    <section data-demo class="drive-demo">
+      <video muted playsinline poster="/assets/first-lap.webp" aria-label="Two Python drivers racing wheel to wheel in Pitwall"></video>
+      <div class="drive-demo__copy">
+        <div class="drive-kicker">Pitwall &nbsp; / &nbsp; Race replay</div>
+        <h2>Every car runs on code.</h2>
+        <p>Pick your tactics and we’ll write your first driver.</p>
+        <button type="button" class="btn btn--primary" data-skip>Skip to setup &nbsp; →</button>
       </div>
-      <p class="muted" data-setup aria-live="polite"></p>
-    </fieldset>
-    <fieldset><legend>When to pull out for a pass</legend>
-      <div class="first-drive__choices">
-        <label><input type="radio" name="pass" value="early"><span>Early</span></label>
-        <label><input type="radio" name="pass" value="normal" checked><span>Standard</span></label>
-        <label><input type="radio" name="pass" value="late"><span>Late</span></label>
+      <a href="https://sketchfab.com/3d-models/f1-2022-freedownload-e3b0f2bfb00d42c98945385a5506141b" target="_blank" rel="noopener">Car adapted from F1 – 2022 by timo74</a>
+      <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>
+    </section>
+    <section data-garage hidden>
+      <div class="wind">
+        <canvas tabindex="0" role="img" aria-label="NOVA race car. Drag or use arrow keys to orbit. Home resets the view."></canvas>
+        <div class="wind__label"><span class="drive-kicker">NOVA &nbsp; / &nbsp; 01</span><strong data-team></strong></div>
+        <div class="wind__controls"><span data-status aria-live="polite">Loading car…</span>
+          <button type="button" data-air aria-pressed="true" aria-label="Illustrative airflow">Airflow</button>
+          <button type="button" data-reset aria-label="Reset camera">↺</button>
+        </div>
       </div>
-      <p class="muted" data-pass aria-live="polite"></p>
-    </fieldset>
-    <div class="first-drive__plan">
-      <strong>Now</strong><span>Watch one car in live practice.</span>
-      <strong>Next</strong><span>Your team joins qualifying.</span>
-    </div>
-    <p role="alert" class="err" hidden></p>
-    <button class="btn btn--primary" type="submit">Start my team &amp; watch</button>
-    <button class="btn btn--ghost" type="button" data-code>Write my own script</button>
-  </form>`, { label: "Set up your first lap" });
+      <div class="drive-settings">
+        <div class="drive-kicker">First practice</div>
+        <h2>Set your strategy</h2>
+        <fieldset><legend>Car setup</legend>
+          <div class="first-drive__choices">
+            <label><input type="radio" name="setup" value="grip"><span>Grip</span></label>
+            <label><input type="radio" name="setup" value="balanced" checked><span>Balanced</span></label>
+            <label><input type="radio" name="setup" value="speed"><span>Speed</span></label>
+          </div>
+          <p class="muted" data-setup aria-live="polite"></p>
+        </fieldset>
+        <fieldset><legend>Overtaking</legend>
+          <div class="first-drive__choices">
+            <label><input type="radio" name="pass" value="early"><span>Early</span></label>
+            <label><input type="radio" name="pass" value="normal" checked><span>Standard</span></label>
+            <label><input type="radio" name="pass" value="late"><span>Late</span></label>
+          </div>
+          <p class="muted" data-pass aria-live="polite"></p>
+        </fieldset>
+        <p role="alert" class="err" hidden></p>
+        <button class="btn btn--primary" type="submit">Send it</button>
+        <p class="muted drive-note">Watch your car in practice now. Your team enters qualifying automatically.</p>
+        <button class="btn btn--ghost" type="button" data-code>Write my own script</button>
+      </div>
+    </section>
+  </form>`, { label: "Your first lap", onClose: () => cleanup?.() });
+  m.el.classList.add("drive-modal");
   const f = m.el.querySelector("form");
+  f.querySelector("[data-team]").textContent = user;
   const showChoices = () => {
     f.querySelector("[data-setup]").textContent = {
       grip: "More downforce to carry speed through corners.",
@@ -51,7 +75,7 @@ export function openFirstDrive(openScript) {
     }[f.pass.value];
   };
   showChoices();
-  f.querySelector("input:checked").focus();
+  cleanup = garage(f);
   f.addEventListener("change", showChoices);
   f.querySelector("[data-close]").onclick = m.close;
   f.querySelector("[data-code]").onclick = () => { m.close(); openScript(); };
@@ -59,7 +83,7 @@ export function openFirstDrive(openScript) {
   const error = f.querySelector(".err");
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (button.disabled || user !== S.auth.user) return;
+    if (f.querySelector("[data-garage]").hidden || button.disabled || user !== S.auth.user) return;
     const setup = f.setup.value, pass = f.pass.value;
     const code = starterCode(setup, pass);
     act("first_drive_start", { setup, pass });

@@ -546,6 +546,50 @@ body.hud-off .bc.is-finish .bc__finish { display: none; }
 .first-drive__choices span { display: block; line-height: 40px; text-align: center; border-radius: var(--r-2); color: var(--text-2); font-weight: var(--fw-semi); }
 .first-drive__choices input:checked + span { color: var(--text); background: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line-3); }
 .first-drive__choices input:focus-visible + span { outline: 2px solid var(--text); }
-.first-drive__plan { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; padding-block: var(--s-3); border-block: 1px solid var(--line-2); }
-.first-drive__plan strong:first-child { color: var(--good); }
+.drive-modal { padding: 0; width: min(970px, 100%); overscroll-behavior: contain; }
+.drive-modal .first-drive { display: block; position: relative; }
+.drive-close, .wind button { color: var(--text); border: 1px solid #ffffff36; background: #060b12a8; cursor: pointer; padding: 0 12px; height: 34px; border-radius: 24px; }
+.drive-close { position: absolute; top: 12px; right: 12px; z-index: 2; width: 34px; padding: 0; }
+.drive-kicker { color: #8be3ff; text-transform: uppercase; font-size: 12px; font-weight: 700; letter-spacing: .17em; }
+.drive-demo { background: #030609; text-align: center; padding-bottom: 6px; color: var(--text-2); font-size: 11px; }
+.drive-demo a { color: inherit; }
+.drive-demo video { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; }
+.drive-demo__copy { position: absolute; inset: auto 0 20px; display: grid; justify-items: start; gap: 8px; text-align: left; padding: 64px 5% 20px; font-size: 16px; background: linear-gradient(transparent, #030609ed 78%); color: var(--text); }
+.drive-demo__copy h2, .drive-settings h2 { margin: 0; font-size: clamp(26px, 4vw, 44px); line-height: 1.05; font-weight: 900; font-style: italic; }
+.drive-demo__copy .btn { margin-top: 8px; padding-inline: 22px; }
+.first-drive [data-garage]:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(345px, 40%); }
+.drive-settings { display: grid; gap: 16px; padding: 30px 26px 18px; min-width: 0; }
+.drive-settings h2 { font-size: 30px; margin: -7px 0 5px; }
+.drive-settings .btn--primary { background: #a2eaff; color: #06111a; font-size: 18px; height: 48px; font-weight: 700; }
+.drive-settings .btn--primary:hover { background: #d5f6ff; }
+.drive-settings .drive-note, .drive-settings [data-code] { text-align: center; font-size: 13px; margin-top: -7px; }
+.drive-settings .first-drive__choices input:checked + span { color: #aeedff; background: #163445; box-shadow: inset 0 0 0 1px #66cbef80; }
+.wind { isolation: isolate; position: relative; min-width: 0; background: radial-gradient(ellipse at 51% 34%, #405874 0, #192839 42%, #080e17 85%); overflow: hidden; }
+.wind:not(.ready) { background: linear-gradient(#040910d9, #04091044 50%, #040910ed), url(/assets/first-lap.webp) center / cover; }
+.wind:not(.ready) :is(canvas,button) { visibility: hidden; }
+.wind canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.wind canvas:active { cursor: grabbing; }
+.wind canvas:focus-visible { outline-offset: -3px; }
+.wind__label { position: absolute; top: 26px; left: 28px; display: grid; pointer-events: none; }
+.wind__label strong { font-size: 27px; font-weight: 900; font-style: italic; }
+.wind__controls { position: absolute; bottom: 18px; left: 24px; right: 24px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.wind__controls span { flex: 1; color: #d0dce9; pointer-events: none; }
+.wind__controls [aria-pressed=true] { color: #a2eaff; border-color: #71ddff99; }
+.wind__controls [data-reset] { padding: 0; width: 34px; font-size: 19px; }
+@media (max-width: 740px) {
+  .drive-modal { width: min(460px, 100%); }
+  .first-drive [data-garage]:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .drive-demo__copy { position: relative; inset: auto; padding: 16px; font-size: 14px; }
+  .drive-demo__copy .btn { width: 100%; }
+  .drive-settings { gap: 10px; padding: 15px 15px 8px; }
+  .drive-settings .drive-kicker { display: none; }
+  .drive-settings h2 { font-size: 24px; margin: 0; }
+  .drive-settings .first-drive__choices { margin: 3px 0; }
+  .drive-settings .muted { font-size: 13px; }
+  .drive-settings .drive-note { margin-top: 0; }
+  .wind { height: clamp(190px, 32dvh, 270px); }
+  .wind__label { top: 10px; left: 15px; }
+  .wind__label strong { font-size: 18px; }
+  .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
+}
 .first-drive .btn--primary, .auth-form .btn--primary { min-height: 44px; }

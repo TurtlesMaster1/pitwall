@@ -605,6 +605,29 @@ export async function mount(el) {
     if (oddsEl._h !== html) { oddsEl.innerHTML = html; oddsEl._h = html; }
   }
 
+  // Practice can deliver the first car before or after the session check.
+  if (PR && new URLSearchParams(location.search).has("first")) {
+    history.replaceState(null, "", location.pathname);
+    const follow = () => {
+      const mine = myCars()[0];
+      if (!mine || S.sample) return;
+      stop();
+      pick(mine.id);
+      if (v3) setCamMode("chase");
+      act("first_car_seen");
+      C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
+    };
+    const offState = on("state", follow), offAuth = on("auth", follow);
+    const stop = () => { offState(); offAuth(); clearTimeout(timer); };
+    const timer = setTimeout(() => {
+      stop();
+      act("first_drive_error", { stage: "feed" });
+      C.toast("Still waiting for your car. Check Practice in your account menu.", true, 7000);
+    }, 30000);
+    subs.push(stop);
+    follow();
+  }
+
   // ---------------------------------------------------------------- tick
   let t1 = 0;
   const tick = () => {

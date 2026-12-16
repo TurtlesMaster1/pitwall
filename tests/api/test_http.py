@@ -84,9 +84,12 @@ def test_signup_upload_and_setup(server):
     assert code == 200, r
     tok = r["token"]
     src = open(os.path.join(ROOT, "examples", "v2_template.py")).read()
-    code, r = post(base, "/api/my/bot", {"code": src}, tok)
+    code, r = post(base, "/api/my/bot", {"code": src, "create_only": True}, tok)
     phase = get(base, "/api/schedule")["phase"]
     assert code == 200 and bool(r.get("queued")) == (phase not in ("overnight", "break")), (code, r, phase)   # queued in a session
+    assert post(base, "/api/my/bot", {"code": "pass", "create_only": True}, tok)[0] == 409
+    req = urllib.request.Request(base + "/api/my/bot", headers={"Authorization": "Bearer " + tok})
+    assert json.loads(urllib.request.urlopen(req, timeout=5).read())["code"] == src
     code, r = post(base, "/api/my/setup", {"levels": {"downforce": 10, "drag": 10}}, tok)
     assert code in (400, 409)
     if phase in ("overnight", "break"):
@@ -160,8 +163,9 @@ def test_practice_track(server):
     assert post(base, "/api/practice/bot", {"code": "def drive(:"}, tok)[0] == 400
     with open(os.path.join(ROOT, "examples", "template.py")) as f:
         code = f.read()
-    st, j = post(base, "/api/practice/bot", {"code": code}, tok)
+    st, j = post(base, "/api/practice/bot", {"code": code, "create_only": True}, tok)
     assert st == 200, j
+    assert post(base, "/api/practice/bot", {"code": "pass", "create_only": True}, tok)[0] == 409
     car = None
     for _ in range(100):
         try:

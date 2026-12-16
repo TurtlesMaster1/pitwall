@@ -106,7 +106,7 @@ const acct = bar.querySelector("#acct");
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
@@ -148,7 +148,8 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 paintAcct();
 lockPageZoom();
 startRouter(document.getElementById("view"));
-start().then(refreshMe).then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
+const ready = start().then(refreshMe);
+ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
 let verifyBy = null;
@@ -176,6 +177,11 @@ vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-x]")) { local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3)); paintVerify(); }
 });
 on("auth", paintVerify);
-if (new URLSearchParams(location.search).has("signup")) { history.replaceState(null, "", location.pathname); openLogin(true); }
+if (new URLSearchParams(location.search).has("signup")) {
+  const url = new URL(location.href);
+  url.searchParams.delete("signup");
+  history.replaceState(null, "", url);
+  ready.then(() => S.auth.user ? openScript() : openLogin(true));
+}
 if (location.pathname === "/rules/" ) navigate("/rules", { replace: true });
 if (location.pathname === "/bets") navigate("/markets", { replace: true });

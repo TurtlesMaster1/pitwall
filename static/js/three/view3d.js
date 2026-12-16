@@ -1839,10 +1839,13 @@ onGraphics(applyQuality);
 // (a ?photo= in the URL overrides the preset, so it never reloads then)
 onGraphics(() => { if (!PQ.has("photo") && (gfx.preset === "photo") !== PHOTO) location.reload(); });
 applyQuality();
+// Avoid running the full broadcast behind the film or a second WebGL renderer.
+const signingIn = document.getElementsByClassName("auth-form");
+const settingUp = document.getElementsByClassName("first-drive");
 function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastT) / 1000, dt = Math.min(0.1, rawDt); lastT = now;
-  if (!v3.on) return;
+  if (!v3.on || signingIn.length || settingUp.length) return;
   if (S.latest?.track_id && S.latest.track_id !== S.trackId) return;
   if (v3.built) govern(rawDt, now);
   if (!v3.built) { if (T) build(); else return; }

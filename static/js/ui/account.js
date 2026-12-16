@@ -1,7 +1,7 @@
 // Accounts and your bot: log in / sign up, the script editor, uploads, car setup.
 import { S, emit, local, myCars } from "../store.js";
 import { api } from "../net.js";
-import { modal, toast, toastErr, teamStyle } from "./components.js";
+import { modal, modalOpen, toast, toastErr, teamStyle } from "./components.js";
 import { esc } from "../fmt.js";
 import { authConfig, googleButton } from "./google.js";
 import { openFirstDrive } from "./first-drive.js";
@@ -70,6 +70,12 @@ export function openLogin(signup = false) {
       return openFirstDrive(() => openScript({ editor: true }));
     }
     toast(`Welcome back, ${j.user}`);
+    // Resume after an interrupted signup. Existing drivers keep their usual landing page.
+    api("/api/my/bot").then((mine) => {
+      if (S.auth.token === j.token && mine.code === null && !modalOpen()) {
+        openFirstDrive(() => openScript({ editor: true }));
+      }
+    }).catch(() => {});
   };
   const showErr = (x) => { const err = f.querySelector(".err"); err.hidden = false; err.textContent = x.message || String(x); };
   const googleSignup = async () => {

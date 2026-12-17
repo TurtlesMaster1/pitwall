@@ -3,6 +3,7 @@ import { S } from "../store.js";
 import { api } from "../net.js";
 import { act } from "../track.js";
 import { modal, toast } from "./components.js";
+import { hushSound } from "../sound/index.js";
 import { garage } from "./garage.js";
 import { starterCode } from "./starter.js";
 
@@ -10,6 +11,7 @@ export function openFirstDrive(openScript) {
   const user = S.auth.user;
   if (!user) return;
   act("first_drive_open");
+  hushSound(true);
   let cleanup;
   const m = modal(`<form class="first-drive">
     <button type="button" class="drive-close" data-close aria-label="Close">✕</button>
@@ -58,7 +60,7 @@ export function openFirstDrive(openScript) {
         <button class="btn btn--ghost" type="button" data-code>Write my own script</button>
       </div>
     </section>
-  </form>`, { label: "Your first lap", onClose: () => cleanup?.() });
+  </form>`, { label: "Your first lap", onClose: () => { cleanup?.(); hushSound(false); } });
   m.el.classList.add("drive-modal");
   const f = m.el.querySelector("form");
   f.querySelector("[data-team]").textContent = user;

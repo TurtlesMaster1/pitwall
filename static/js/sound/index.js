@@ -24,13 +24,14 @@ const notify = () => watchers.forEach((f) => { try { f(); } catch (e) { console.
 
 let A = null;      // the audio graph
 let live = null;   // the attached live page
+let hushed = false;   // the first-drive film is open over the page
 /** For debugging in the console: the audio graph (null until the first tap). */
 export const graph = () => A;
 
 /** on: the user wants sound; playing: it's actually coming out; waiting: on, but no tap/key press yet. */
 export function soundState() {
-  const playing = !!(A && live && prefs.on && A.ctx.state === "running");
-  return { on: prefs.on, playing, waiting: prefs.on && !!live && !playing };
+  const playing = !!(A && live && prefs.on && !hushed && A.ctx.state === "running");
+  return { on: prefs.on, playing, waiting: prefs.on && !!live && !hushed && !playing };
 }
 export function setPref(k, v) {
   prefs[k] = v;
@@ -39,18 +40,25 @@ export function setPref(k, v) {
   mix(); notify();
 }
 export const toggleSound = () => setPref("on", !prefs.on);
+/** Silence everything (score, engines, a team anthem) while the first-drive film and setup are open. */
+export function hushSound(on) {
+  hushed = on;
+  if (!on) resume();
+  mix(); notify();
+}
 
 function mix() {
   if (!A) return;
   const t = A.ctx.currentTime, b = A.buses;
-  A.master.gain.setTargetAtTime(prefs.on && live ? prefs.master : 0, t, 0.08);
+  const audible = prefs.on && live && !hushed;
+  A.master.gain.setTargetAtTime(audible ? prefs.master : 0, t, 0.08);
   b.engines.gain.setTargetAtTime(prefs.engines * (A.fleet ? 0.55 : 0.42), t, 0.05);   // onboard at full throttle ~0.3 RMS
   b.fx.gain.setTargetAtTime(prefs.fx * 0.9, t, 0.05);
   b.music.gain.setTargetAtTime(prefs.music * 1.25, t, 0.05);        // ~0.06 RMS racing: under the engines, still heard
-  if (!prefs.on || !live) setTimeout(() => { if (A && (!prefs.on || !live) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
+  if (!audible) setTimeout(() => { if (A && (!prefs.on || !live || hushed) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
 }
 function resume() {
-  if (A && live && prefs.on && !document.hidden && A.ctx.state !== "running") A.ctx.resume().then(notify).catch(() => {});
+  if (A && live && prefs.on && !hushed && !document.hidden && A.ctx.state !== "running") A.ctx.resume().then(notify).catch(() => {});
 }
 
 function build() {

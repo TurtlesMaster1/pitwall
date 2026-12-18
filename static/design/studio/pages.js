@@ -1,3 +1,5 @@
+import { timetable, trace } from './schedule.js';
+import { prices } from './prices.js';
 import { icon } from './artwork.js';
 
 // All edits in this design preview stay in the browser.
@@ -19,7 +21,14 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
   const team = (name) => `<strong class="team" style="--team:${colors[name.split('#')[0]]}">${name}</strong>`;
   let period = 'Season',
     group = 'Teams',
-    filter = 'All races';
+    market = 'Current race';
+  const calendar = timetable(schedule, fixture, team);
+  page.addEventListener('click', (e) => {
+    if (e.target.closest('[data-next]')) calendar.upcoming();
+  });
+  const graph = prices(teams, colors);
+  const nextMarket = () => market === 'Next race';
+  const odds = (t) => (nextMarket() ? +(2.6 + teams.indexOf(t) * 0.8).toFixed(1) : graph.quote(t));
   const saved = read('wallet', {});
   const wallet = {
     coins: Number.isInteger(saved.coins) ? saved.coins : 1000,
@@ -41,37 +50,17 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     sheet(
       name,
       `<div class="facts"><label>Position<b>P${r.pos}</b></label><label>Wins<b>${r.wins}</b></label><label>Points<b>${r.points}</b></label></div>
-      <h3>Race history</h3>${r.history.map((item) => `<button class="option" data-results="${item.race_id}">${clock(item.race_id)} UTC <b>+${item.points} pts</b>${icon('arrow')}</button>`).join('')}`,
+      <h3>Race history</h3>${r.history.map((item) => `<button class="option" data-results="${item.race_id}">${clock(item.race_id)} PST <b>+${item.points} pts</b>${icon('arrow')}</button>`).join('')}`,
     );
   }
   function clock(id) {
     return id.slice(-4, -2) + ':' + id.slice(-2);
   }
-  function calendar() {
-    page.innerHTML =
-      heading('Schedule', tabs(['All races', 'Upcoming', 'Results'], filter, 'filter')) +
-      '<h3>Tuesday, December 1 · UTC</h3>' +
-      schedule.races
-        .map((r, i) => {
-          const live = r.race_id === schedule.revealed,
-            past = r.race_id < schedule.revealed;
-          if ((filter === 'Results' && !past) || (filter === 'Upcoming' && (past || live))) return '';
-          return `<div class="session ${live ? 'current' : ''}"><b>${clock(r.race_id)}</b><span>Round ${i + 1}</span>
-          <strong>${r.type} Circuit</strong>${
-            live
-              ? '<a class="primary" href="#race">Watch ' + icon('arrow') + '</a>'
-              : past
-                ? `<button data-results="${r.race_id}">Results ${icon('arrow')}</button>`
-                : `<button data-session="${i}">Details ${icon('arrow')}</button>`
-          }</div>`;
-        })
-        .join('');
-  }
   async function results(id) {
-    const { results } = await fixture('results/' + id);
+    const { results } = await calendar.get(id);
     sheet(
-      clock(id) + ' · Results',
-      `<p>${results.laps} laps · ${results.type} circuit</p>` +
+      clock(id) + ' PST · Results',
+      `${trace(id)}<p>${results.laps} laps · ${results.type} circuit</p>` +
         results.rows
           .map(
             (r) =>
@@ -81,23 +70,45 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     );
   }
   function markets() {
+    if (!nextMarket()) graph.sample();
     page.innerHTML =
       heading('Markets', `<div class="balance">${wallet.coins} demo coins</div>`) +
-      '<h2>Race winner</h2><p>Mixed Circuit · Round 6 · Local predictions only</p>' +
-      `<div class="odds">${teams.map((t, i) => `<button data-pick="${t}">${team(t)}<b>${(2.6 + i * 0.8).toFixed(1)}×</b><span>Predict ${icon('arrow')}</span></button>`).join('')}</div>
+      `<div class="marketBar">${tabs(['Current race', 'Next race'], market, 'market')}<span>${nextMarket() ? 'Skarholm · Round 6' : 'Classic · Round 5'}</span></div>
+      <div class="marketBody">
+        ${
+          nextMarket()
+            ? `<div><div class="chartTop"><h2>Skarholm</h2><small>Next race</small></div>
+         <a class="trackArt" href="#schedule" data-next="true" aria-label="Preview Skarholm">${trace(schedule.races[5].race_id, true)}</a>
+         <p>Mixed circuit · Qualifying at 15:30 PST</p></div>`
+            : '<div class="chart"></div>'
+        }
+        <div><div class="chartTop"><h2>Race winner</h2><small>Demo odds</small></div>
+        <div class="odds">${teams
+          .map(
+            (t) => `<button data-pick="${t}">${team(t)}
+        ${nextMarket() ? '' : `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path stroke="${colors[t]}"/></svg><small></small>`}
+        <b>${odds(t)}×</b><span>Predict ${icon('arrow')}</span></button>`,
+          )
+          .join('')}</div></div>
+      </div>
       <h3>My predictions</h3>${
         wallet.bets.length
-          ? wallet.bets.map((b) => `<div class="option">${team(b.team)}${b.coins} coins</div>`).join('') +
-            '<button class="quiet" data-action="reset">Reset demo balance</button>'
+          ? wallet.bets
+              .map(
+                (b) =>
+                  `<div class="option">${team(b.team)} <small>Round ${b.round === 5 ? 5 : 6} · ${Number(b.price) || (2.6 + teams.indexOf(b.team) * 0.8).toFixed(1)}×</small> ${b.coins} coins</div>`,
+              )
+              .join('') + '<button class="quiet" data-action="reset">Reset demo balance</button>'
           : '<p>Choose a team to place a prediction.</p>'
       }`;
+    if (!nextMarket()) graph.render(page.querySelector('.chart'));
   }
   function bet(t) {
-    const odds = 2.6 + teams.indexOf(t) * 0.8;
+    const price = odds(t);
     if (!wallet.coins) return notify('Reset your demo balance to try another prediction.');
     sheet(
       t + ' to win',
-      `<p>${odds.toFixed(1)}× · ${wallet.coins} demo coins available</p>
+      `<p>${price.toFixed(2)}× · ${wallet.coins} demo coins available</p>
       <form><label>Coins<input type="number" min="1" max="${wallet.coins}" value="${Math.min(wallet.coins, 50)}" required></label>
       <p id="return"></p><button class="primary">Place prediction</button></form>`,
     );
@@ -105,13 +116,13 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
       amount = form.querySelector('input');
     form.oninput = () => {
       document.querySelector('#return').textContent =
-        'Potential return · ' + Math.round(odds * amount.value) + ' coins';
+        'Potential return · ' + Math.round(price * amount.value) + ' coins';
     };
     form.oninput();
     form.onsubmit = (e) => {
       e.preventDefault();
       wallet.coins -= Number(amount.value);
-      wallet.bets.unshift({ team: t, coins: Number(amount.value) });
+      wallet.bets.unshift({ team: t, coins: Number(amount.value), round: nextMarket() ? 6 : 5, price });
       save('wallet', wallet);
       document.querySelector('dialog').close();
       markets();
@@ -167,8 +178,22 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     );
   }
   return {
+    update() {
+      if (location.hash === '#schedule') calendar.update();
+      if (location.hash === '#markets' && !nextMarket()) {
+        const chart = page.querySelector('.chart');
+        if (
+          !chart ||
+          chart.matches(':hover,:focus-within') ||
+          document.querySelector('dialog[open],.odds:hover,.odds:focus-within')
+        )
+          return;
+        graph.sample();
+        graph.render(chart);
+      }
+    },
     show(key) {
-      ({ standings: rankings, schedule: calendar, markets })[key]();
+      ({ standings: rankings, schedule: () => calendar.show(), markets })[key]();
     },
     handle(b) {
       const d = b.dataset;
@@ -180,20 +205,14 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
         group = d.group;
         rankings();
       }
-      if (d.filter) {
-        filter = d.filter;
-        calendar();
+      if (d.market) {
+        market = d.market;
+        markets();
       }
+      calendar.handle(d);
       if (d.profile || d.action === 'profile') profile(d.profile || 'sid');
       if (d.garage || d.action === 'garage') garage(d.garage);
       if (d.results) results(d.results).catch(() => notify('Results unavailable'));
-      if (d.session) {
-        const r = schedule.races[d.session];
-        sheet(
-          'Round ' + (Number(d.session) + 1),
-          `<h3>${r.type} circuit</h3><p>Track reveal · ${new Date(r.reveal_at * 1000).toISOString().slice(11, 16)} UTC</p><p>Qualifying · ${clock(r.race_id)} UTC</p>`,
-        );
-      }
       if (d.pick) bet(d.pick);
       if (d.action === 'reset') {
         wallet.coins = 1000;

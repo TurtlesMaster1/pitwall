@@ -1,8 +1,11 @@
+import { attachSound, setSoundView, hushSound, setPref, prefs as audio } from '../../js/sound/index.js';
+import { prefs as graphics, setPreset } from '../../js/graphics.js';
 import { FixtureRace } from '../../js/fixture-race.js';
 import { S, ingest, setTrack, select, selectedCar, on } from '../../js/store.js';
 import { v3ready } from '../../js/three/boot.js';
 import { icon } from './artwork.js';
 import { circuit } from './circuit.js';
+import { trace } from './schedule.js';
 import { setupPages } from './pages.js';
 
 const $ = (s) => document.querySelector(s);
@@ -45,13 +48,17 @@ function notify(message) {
   noticeTimer = setTimeout(() => ($('#notice').hidden = true), 2700);
 }
 $('nav').innerHTML = Object.entries({
-  race: 'Race room',
+  race: 'Race',
   schedule: 'Schedule',
   standings: 'Standings',
   markets: 'Markets',
 })
   .map(([id, label]) => `<a href="#${id}">${label}</a>`)
   .join('');
+$('.tools').insertAdjacentHTML(
+  'afterbegin',
+  `<a href="#race" class="liveLink">${trace(schedule.revealed)}<span></span></a>`,
+);
 S.sample = true;
 S.conn = 'fixtures';
 setTrack(track);
@@ -69,7 +76,48 @@ const traces = new Map();
 const rows = new Map();
 const events = [];
 const cars = state.cars.filter((c) => c.num !== 3).map((c) => ({ ...c, color: colors[c.owner] }));
-let map;
+let map, detach;
+const cameraPicker = document.createElement('label');
+cameraPicker.className = 'cameraPicker';
+cameraPicker.innerHTML = `<select aria-label="Camera">${Object.entries(cameras)
+  .map(([key, label]) => `<option value="${key}">${label}</option>`)
+  .join('')}</select>${icon('down')}`;
+cameraPicker.querySelector('select').onchange = (e) => switchCamera(e.target.value);
+const session = $('[data-action=division]');
+session.setAttribute('aria-expanded', 'false');
+const menu = document.createElement('div');
+menu.id = menu.className = 'sessions';
+menu.hidden = true;
+menu.innerHTML = divisions
+  .map((d, i) => `<button data-division="${i}">${i === 3 ? d : d + ' Race'}${icon('check')}</button>`)
+  .join('');
+session.after(menu);
+function toggleSession(show) {
+  menu.hidden = !show;
+  session.setAttribute('aria-expanded', String(show));
+  if (show) menu.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!menu.hidden && !menu.contains(e.target) && !session.contains(e.target)) toggleSession(false);
+});
+menu.addEventListener('focusout', (e) => {
+  if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== session) toggleSession(false);
+});
+$('.screen').insertAdjacentHTML(
+  'beforeend',
+  `<button data-cam="map" class="mini" aria-label="Open circuit map">${trace(schedule.revealed)}</button>`,
+);
+const mini = $('.mini svg');
+mini.insertAdjacentHTML('beforeend', '<circle r="19" stroke="white" stroke-width="7"/>');
+const marker = mini.querySelector('circle');
+const lapPath = mini.querySelector('path');
+const lapLength = lapPath.getTotalLength();
+function pinpoint(c) {
+  const pt = lapPath.getPointAtLength((lapLength * c.s) / track.length);
+  marker.setAttribute('cx', pt.x);
+  marker.setAttribute('cy', pt.y);
+  marker.setAttribute('fill', c.color);
+}
 // Use a common pace profile so a car braking for a corner doesn't make
 // the estimated gap to the leader spike or exceed the next car's gap.
 const split = [0];
@@ -93,6 +141,7 @@ function frame(dt) {
 }
 function start(index) {
   division = index;
+  [...menu.children].forEach((item, i) => item.setAttribute('aria-pressed', String(index === i)));
   // Spread two cars per team around one lap instead of the fixture's tight grid.
   const grid = cars.slice(index * 3).concat(cars.slice(0, index * 3));
   sim = new FixtureRace(track, { ...state, cars: grid }, []);
@@ -156,26 +205,49 @@ function field() {
       $('#field').append(row);
       rows.set(c.id, row);
     }
-    row.style.order = c.pos;
-    row.firstChild.textContent = c.pos;
-    row.children[2].textContent =
-      gap === 'best' ? time(c.best) : c.pos === 1 ? 'Leader' : '+' + c[gap].toFixed(3);
-    row.setAttribute('aria-pressed', String(S.selected === c.id));
+    if (row.style.order !== String(c.pos)) {
+      row.style.order = c.pos;
+      row.firstChild.textContent = c.pos;
+    }
+    const timing = gap === 'best' ? time(c.best) : c.pos === 1 ? 'Leader' : '+' + c[gap].toFixed(3);
+    if (row.children[2].textContent !== timing) row.children[2].textContent = timing;
+    const pressed = String(S.selected === c.id);
+    if (row.getAttribute('aria-pressed') !== pressed) row.setAttribute('aria-pressed', pressed);
   }
 }
 function dock() {
   $('.screen').classList.toggle('paused', paused);
-  $('.dock').innerHTML =
-    button('pause', paused ? 'Resume' : 'Pause', paused ? 'play' : 'pause') +
-    '<div class="cameras">' +
-    Object.entries(cameras)
-      .map(
-        ([id, label]) =>
-          `<button data-cam="${id}" aria-pressed="${camera === id}" aria-label="${label}" title="${label}">${label}</button>`,
-      )
-      .join('') +
-    '</div>' +
-    button('expand', 'Toggle focus mode', document.body.classList.contains('focus') ? 'shrink' : 'expand');
+  if (!$('.cameras')) {
+    $('.dock').innerHTML =
+      '<div>' +
+      button('pause', 'Pause') +
+      button('sound', 'Enable sound', 'muted') +
+      '</div>' +
+      '<div class="cameras">' +
+      Object.entries(cameras)
+        .map(([id, label]) => `<button data-cam="${id}">${label}</button>`)
+        .join('') +
+      '</div><div>' +
+      button('settings', 'Playback settings') +
+      button('expand', 'Toggle focus mode') +
+      '</div>';
+  }
+  if (!cameraPicker.isConnected) $('.cameras').after(cameraPicker);
+  cameraPicker.querySelector('select').value = camera || requested;
+  function control(action, symbol, label) {
+    const el = $('.dock [data-action="' + action + '"]');
+    if (el.dataset.symbol === symbol) return;
+    el.innerHTML = icon(symbol);
+    el.dataset.symbol = symbol;
+    el.title = label;
+    el.setAttribute('aria-label', label);
+  }
+  control('pause', paused ? 'play' : 'pause', paused ? 'Resume' : 'Pause');
+  control('sound', detach ? 'sound' : 'muted', detach ? 'Mute sound' : 'Enable sound');
+  control('expand', document.body.classList.contains('focus') ? 'shrink' : 'expand', 'Toggle focus mode');
+  for (const el of document.querySelectorAll('.cameras button'))
+    el.setAttribute('aria-pressed', String(el.dataset.cam === camera));
+  if (detach) hushSound(paused || $('#race').hidden);
   $('.maptools').innerHTML =
     camera === 'map'
       ? '<div>' +
@@ -191,6 +263,7 @@ async function switchCamera(id) {
     $('.dock').setAttribute('aria-busy', 'true');
     $('.screen').classList.add('loading');
     view = await v3ready();
+    setSoundView(view);
     $('.dock').removeAttribute('aria-busy');
     if (requested !== id || $('#race').hidden) {
       $('.screen').classList.remove('loading');
@@ -200,7 +273,7 @@ async function switchCamera(id) {
   $('.screen').classList.remove('loading');
   try {
     if (id !== 'map' && !view) throw Error('No WebGL');
-    view?.set3d(id !== 'map');
+    if (!camera || (camera === 'map') !== (id === 'map')) view?.set3d(id !== 'map');
     if (id !== 'map') view.setCam(id);
   } catch (error) {
     console.warn(error);
@@ -215,11 +288,13 @@ async function switchCamera(id) {
     map ??= circuit($('#map'), track, cars, (id) => select(id));
     map.draw(S.latest.cars, S.selected);
   }
+  if (camera !== 'map') pinpoint(selectedCar());
   dock();
 }
 function telemetry() {
   const c = selectedCar();
   if (!c) return;
+  if (camera && camera !== 'map') pinpoint(c);
   const panel = $('#telemetry');
   if (panel.dataset.id !== String(c.id)) {
     panel.dataset.id = c.id;
@@ -253,7 +328,10 @@ function telemetry() {
   });
 }
 function paintLap() {
-  $('#lap').innerHTML = division === 3 ? 'Practice' : `Lap <b>${S.latest.race.lap}</b> / 50`;
+  const lap = division === 3 ? 'Practice' : `Lap ${S.latest.race.lap} / 50`;
+  if ($('#lap').textContent !== lap) $('#lap').textContent = lap;
+  const caption = division === 3 ? 'Practice' : `${divisions[division]} · Lap ${S.latest.race.lap}`;
+  if ($('.liveLink span').textContent !== caption) $('.liveLink span').textContent = caption;
 }
 function paint() {
   paintLap();
@@ -276,10 +354,14 @@ on('select', () => {
 start(0);
 dock();
 let previous = performance.now(),
-  lastStats = 0;
+  lastStats = 0,
+  lastPage = 0;
 function tick(now) {
   requestAnimationFrame(tick);
-  const dt = Math.min(0.1, (now - previous) / 1000);
+  const offscreen = $('#race').hidden;
+  if (offscreen && now - previous < 100) return;
+  if (!offscreen && camera !== 'map' && now - previous < 32) return;
+  const dt = Math.min(0.18, (now - previous) / 1000);
   previous = now;
   if (document.hidden || paused || dt < 0.001) return;
   const next = frame(dt);
@@ -296,11 +378,18 @@ function tick(now) {
     }
     lastStats = now;
   }
-  if (!stats && (camera !== 'map' || $('#race').hidden)) return;
+
   if (next.race.lap !== S.latest.race.lap)
     addEvent('New lap', next.cars[0].name + ' leads the field', next.race.lap);
   ingest(next);
-  if ($('#race').hidden) return;
+  if (offscreen) {
+    if (now - lastPage > 4000) {
+      lastPage = now;
+      paintLap();
+      pages.update();
+    }
+    return;
+  }
   if (camera === 'map') map.draw(next.cars, S.selected);
   if (stats) {
     telemetry();
@@ -314,30 +403,81 @@ function focusMode() {
   dock();
 }
 const pages = setupPages({ fixture, standings, allTime, schedule, colors, teams, sheet, notify, time });
+function positionNav() {
+  const link = $('nav [aria-current]');
+  if (!link) return;
+  $('nav').style.setProperty('--left', link.offsetLeft + 'px');
+  $('nav').style.setProperty('--width', link.offsetWidth + 'px');
+}
+new ResizeObserver(positionNav).observe($('nav'));
 function route() {
   const link = [...document.querySelectorAll('nav a')].find((a) => a.hash === location.hash) || $('nav a');
   const race = link.hash === '#race';
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a === link));
+  document.querySelectorAll('nav a').forEach((a) => {
+    if (a === link) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  positionNav();
+  document.body.dataset.route = link.hash.slice(1);
   if (document.body.classList.contains('focus')) focusMode();
+  toggleSession(false);
   dialog.close();
   $('#race').hidden = !race;
+  if (detach) hushSound(!race || paused);
   $('#page').hidden = race;
   document.title = 'Pitwall — ' + link.textContent;
   if (race && !camera) switchCamera(requested);
   else if (camera && camera !== 'map') view?.set3d(race);
   if (race) paint();
-  else pages.show(link.hash.slice(1));
+  else {
+    pages.show(link.hash.slice(1));
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      $('#page').animate(
+        [
+          { opacity: 0.5, transform: 'translateY(5px)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: 150, easing: 'ease-out' },
+      );
+  }
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
 route();
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !dialog.open && document.body.classList.contains('focus')) focusMode();
+  if (dialog.open || $('#race').hidden || e.altKey || e.ctrlKey || e.metaKey || e.target.tagName === 'SELECT')
+    return;
+  if (!menu.hidden) {
+    if (e.key === 'Escape') {
+      toggleSession(false);
+      session.focus({ preventScroll: true });
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const i = [...menu.children].indexOf(document.activeElement);
+      menu.children[(i + (e.key === 'ArrowDown' ? 1 : -1) + divisions.length) % divisions.length].focus();
+    }
+    return;
+  }
+  if (e.key === 'Escape' && document.body.classList.contains('focus')) focusMode();
+  if (e.key === ' ' && e.target === document.body) {
+    e.preventDefault();
+    $('.dock [data-action=pause]').click();
+  }
+  if (e.key === 'f') focusMode();
+  if (e.key === 'm') $('.dock [data-action=sound]').click();
+  if (/^[1-6]$/.test(e.key)) switchCamera(Object.keys(cameras)[Number(e.key) - 1]);
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   const d = b.dataset;
+  if (d.quality) {
+    setPreset(d.quality);
+    dialog.close();
+    notify(b.textContent.trim() + ' graphics selected');
+    return;
+  }
   if (d.cam) return switchCamera(d.cam);
   if (d.rail) {
     rail = d.rail;
@@ -345,8 +485,9 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.division) {
-    start(Number(d.division));
-    dialog.close();
+    toggleSession(false);
+    session.focus({ preventScroll: true });
+    if (Number(d.division) !== division) start(Number(d.division));
     return;
   }
   switch (d.action) {
@@ -360,6 +501,47 @@ document.addEventListener('click', (e) => {
       return map.magnify(0);
     case 'expand':
       return focusMode();
+    case 'sound':
+      if (detach) {
+        detach();
+        detach = null;
+      } else {
+        detach = attachSound(view, $('.screen'), async () => ({}));
+        setPref('on', true);
+      }
+      dock();
+      break;
+    case 'settings':
+      sheet(
+        'Playback',
+        `<h3>Graphics quality</h3>
+        ${Object.entries({
+          potato: 'Minimum',
+          low: 'Performance',
+          medium: 'Balanced',
+          high: 'High',
+          ultra: 'Ultra',
+        })
+          .map(
+            ([key, label]) =>
+              `<button class="option" data-quality="${key}">${label}${graphics.preset === key ? icon('check') : ''}</button>`,
+          )
+          .join('')}
+        <h3>Audio</h3>
+        ${Object.entries({ master: 'Volume', engines: 'Engines', fx: 'Effects', music: 'Music' })
+          .map(
+            ([k, label]) =>
+              `<label class="slider">${label}<input type="range" min="0" max="100" data-volume="${k}" value="${Math.round(audio[k] * 100)}"><b>${Math.round(audio[k] * 100)}</b></label>`,
+          )
+          .join('')}
+        <p>Use the speaker control to turn race audio on or off.</p>`,
+      );
+      for (const input of document.querySelectorAll('[data-volume]'))
+        input.oninput = () => {
+          setPref(input.dataset.volume, Number(input.value) / 100);
+          input.nextElementSibling.textContent = input.value;
+        };
+      break;
     case 'pause':
       paused = !paused;
       ingest(frame(0));
@@ -370,15 +552,7 @@ document.addEventListener('click', (e) => {
       field();
       break;
     case 'division':
-      sheet(
-        'Choose a session',
-        divisions
-          .map(
-            (v, i) =>
-              `<button class="option" data-division="${i}">${v} ${division === i ? icon('check') : ''}</button>`,
-          )
-          .join('') + '<p>Each session runs a local simulation on the Classic circuit.</p>',
-      );
+      toggleSession(menu.hidden);
       break;
     case 'driver': {
       const c = selectedCar();

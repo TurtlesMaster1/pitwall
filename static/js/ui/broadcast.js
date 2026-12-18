@@ -9,6 +9,7 @@ import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
@@ -320,6 +321,7 @@ export async function mount(el) {
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
   const trace = { id: null, lap: null, pts: [], prev: [] };
+  const heatHost = el.querySelector(".bc");
   function paintCard(force = false) {
     const c = selectedCar();
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
@@ -327,6 +329,8 @@ export async function mount(el) {
     if (!MOBILE.matches) cardEl.hidden = false;
     const [o, n] = carParts(c);
     const L = S.track ? S.track.length : 4734;
+    const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
+    const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
     // speed trace for this lap (vs the last one), sampled by lap distance
     if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
     if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
@@ -344,6 +348,7 @@ export async function mount(el) {
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
     cardEl.style.cssText = C.teamStyle(c.color);
+    const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
     cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
         <div class="cc__spd"><div><div class="cc__v">${kmh(c.v)}</div><div class="label">KM/H</div></div>
@@ -353,9 +358,10 @@ export async function mount(el) {
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
-        ${c.temps ? `<div class="kv"><span class="kv__k">FL / FR / RL / RR</span><span class="kv__v">${c.temps.join(" / ")} °C</span></div>
-        <div class="kv"><span class="kv__k">WAKE</span><span class="kv__v">${pct(c.wake)}%${c.bat != null ? " · ERS " + c.battery_temp + " °C" : ""}</span></div>` : ""}
+        ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
+        ${c.bat != null ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
         <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
+        ${wheelTemperatures(c, heatHost)}
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
@@ -365,6 +371,7 @@ export async function mount(el) {
             <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
+    if (scroll) cardEl.querySelector(".cc__bd").scrollTop = scroll;
   }
   cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
   // the card is redrawn several times a second, so a click can land on a replaced button: act on the press
@@ -550,7 +557,7 @@ export async function mount(el) {
       }).join("");
     } else if (sheetTab === "car") {
       paintCard(true);
-      html = `<div class="bc__mcard">${cardEl.innerHTML}</div>`;
+      html = `<div class="bc__mcard" style="${C.teamStyle(selectedCar()?.color)}">${cardEl.innerHTML}</div>`;
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;
     }

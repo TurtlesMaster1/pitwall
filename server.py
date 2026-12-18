@@ -2207,7 +2207,7 @@ class Sim:
                     "glat": round(c.a_lat / 9.81, 2), "glong": round(c.a_long / 9.81, 2),
                     "err": bool(err), "ms": round(ms, 2), "alive": alive,
                     "temps": [round(t) for t in c.temps] if self.adaptive else None,
-                    "battery_temp": round(c.battery_temp), "wake": round(c.wake, 2),
+                    "battery_temp": round(c.battery_temp), "ers_limit": round(c.ers_limit, 3), "wake": round(c.wake, 2),
                     "api": c.api, "bat": round(c.soc / c.ers_cap, 3) if c.ers_cap else None, "ers": round(c.ers_now / 1e3, 1),
                     "age": c.laps - c.tyre_laps0, "pen": round(c.penalty, 2), "psv": round(c.pen_left, 2), "psd": round(c.pen_served, 1), "tl": c.track_limits, "liv": (ACCOUNTS.get(c.owner) or {}).get("livery"), "setup": c.setup, "mass": round(c.mass, 1),
                     "gap": (lambda g: round(g, 3) if g is not None else None)(nb.get(c.id, (None, None))[1]),

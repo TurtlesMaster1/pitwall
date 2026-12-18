@@ -1,7 +1,7 @@
 """Race director: runs the day.
 
-    OVERNIGHT -> BREAK (track revealed, setups, uploads open) -> QUALI (15 min, each team's #1 car)
-    -> GRID (teams in qualifying order within each division) -> RACE (laps_total laps, chequered flag)
+    OVERNIGHT -> BREAK (track revealed, setups, uploads open) -> QUALI (15 min, each team's #1 car, every division
+    on its own track) -> GRID (teams in qualifying order) -> RACE (laps_total laps, chequered flag)
     -> RESULTS (classification, points, standings) -> BREAK ... -> OVERNIGHT after the last race.
 
 Everything is timed on SIM.clock() (wall time in production, a fake clock in tests), so a whole race day
@@ -23,6 +23,8 @@ BOT_WAKE_S = 90.0            # parked bot processes restart this long before qua
 QUALI_NOW_S = 60             # race control starting qualifying early: the bots get this long to come back
 BOOT_PARK_S = 20.0           # after a (re)start in a break: park the bots the boot loaded, once they've all come up
 RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # capacity of each of the first two divisions
+DIVISION_RACE_WAIT_S = 300.0    # qualifying waits this long for an F2 or F3 race that is still running
+DIVISION_QUALI_WAIT_S = 30.0    # the grid waits this much past the run-off for the other divisions' times
 
 
 class Director:
@@ -53,6 +55,8 @@ class Director:
         self.fastest = (None, 1e9)  # (car name, lap time)
         self.last_results = None
         self.pending = {}           # owner -> script path: joins at the next qualifying
+        self.levels = {}            # owner -> division (1, 2, 3) this weekend
+        self.split_quali = False    # this qualifying runs per division (False: one session that seeds them)
         self.weather_cells = weather_cells   # tests: force a rain script [(start_s, dur_s, peak)]
         self.rain_chance = rain_chance
         self.parked = False         # bot processes stopped for the break (nothing runs on track)
@@ -76,9 +80,13 @@ class Director:
         if self.phase in ("overnight", "break", "results"):
             return True
         if self.phase == "quali":
-            t = self.release_at.get(car.id)
-            return t is not None and self.S.SIM.clock() < t
+            t = self.release_at.get(car.id)       # only v1 cars wait; one whose bot turns out to be v2+ goes at once
+            return t is not None and car.api < 2 and self.S.SIM.clock() < t
         return False
+
+    def setup_open(self, owner):
+        """May this team's bot still choose a setup? (Its setup(ctx) runs when its process starts.)"""
+        return self.phase in ("break", "overnight")
 
     def setup_ctx(self):
         if not self.slot:
@@ -142,17 +150,15 @@ class Director:
             if (self.parked and self.slot and self.revealed == self.slot["race_id"]
                     and now >= self.slot["quali_at"] - BOT_WAKE_S):
                 self.wake_bots()
-            if self.slot and now >= max(self.slot["quali_at"], getattr(self, "requali_at", 0.0)) and self.revealed == self.slot["race_id"]:
-                self.start_quali()
+            if self.slot and self.revealed == self.slot["race_id"]:
+                due = max(self.slot["quali_at"], getattr(self, "requali_at", 0.0))
+                if now >= due and not (now < due + DIVISION_RACE_WAIT_S and self.divisions_racing()):
+                    self.start_quali()
         elif self.phase == "quali":
-            if self.quali_end is None and now >= self.t_phase + self.quali_s:
-                self.quali_end = sim.t
-                S.event("quali", "CHEQUERED FLAG: qualifying is over (laps already started still count)")
-            if self.quali_end is not None:   # wait only for laps that can still count and still improve a time
-                running = [c for c in sim.cars.values() if c.status == "track" and c.lap_start is not None
-                           and c.lap_start < self.quali_end and c.flying and not self.lap_bad.get(c.id)
-                           and sim.t - c.lap_start < self.quali.get(c.name, QUALI_RUNOFF_S)]
-                if not running or sim.t - self.quali_end > QUALI_RUNOFF_S:
+            if self.quali_over():
+                times = self.division_times()     # None: F2 or F3 are still on their last laps
+                if times is not None or sim.t - self.quali_end > QUALI_RUNOFF_S + DIVISION_QUALI_WAIT_S:
+                    self.quali.update(times or {})
                     self.form_grid()
         elif self.phase == "grid":
             if sim.phase == "race":           # Sim.step turned the lights out at start_at
@@ -173,6 +179,58 @@ class Director:
         elif self.phase == "results":
             if now >= self.t_phase + self.results_s:
                 self.to_break()
+
+    def quali_over(self):
+        """The flag is out and no lap is running that can still count and still improve a time."""
+        S, sim = self.S, self.S.SIM
+        if self.quali_end is None:
+            if sim.clock() < self.t_phase + self.quali_s:
+                return False
+            self.quali_end = sim.t
+            S.event("quali", "CHEQUERED FLAG: qualifying is over (laps already started still count)")
+        running = [c for c in sim.cars.values() if c.status == "track" and c.lap_start is not None
+                   and c.lap_start < self.quali_end and c.flying and not self.lap_bad.get(c.id)
+                   and sim.t - c.lap_start < self.quali.get(c.name, QUALI_RUNOFF_S)]
+        return not running or sim.t - self.quali_end > QUALI_RUNOFF_S
+
+    # ---------------- the other divisions (server.py connects these to the F2 and F3 servers) ----------------
+    def divisions_racing(self):
+        """F2 or F3 are still racing the last round: their teams can't qualify yet, and their result moves teams."""
+        hook = getattr(self, "on_divisions_racing", None)
+        return bool(getattr(self, "divisions", False) and hook is not None and hook())
+
+    def division_times(self):
+        """F2's and F3's qualifying times, {} if only this session ran, None while one of them is still running."""
+        hook = getattr(self, "on_division_times", None)
+        return hook() if self.split_quali and hook is not None else {}
+
+    def allot(self, teams):
+        """Promote and relegate on the last results. The first time, `teams` in order fill F1, F2 and F3."""
+        from race.divisions import allocate
+        rid = self.slot["race_id"]
+        previous = self.S.load_json(os.path.join(self.store.dir, "divisions.json"), {})
+        state = allocate(self.store.dir, rid, teams, RACE_TEAMS, previous)
+        self.levels = state["teams"]
+        if previous.get("race_id") != rid:
+            for owner, level in state["changes"].items():
+                self.S.event("info", "%s moves to F%d" % (owner, level))
+
+    def line_up_quali(self):
+        """Every car ready for qualifying: the #1 cars in their boxes, the rest in the garage. sim.lock is held."""
+        sim = self.S.SIM
+        for c in list(sim.cars.values()):
+            sim._reset_car(c)
+            self.apply_setup(c)
+            if c.num != 1:                     # only each team's #1 car qualifies
+                self.garage[c.name] = sim.cars.pop(c.name)
+                continue
+            c.put_in_box(first=True, wait=0.0)
+            c.damage = 0.0
+            c.soc = c.ers_cap
+        now = sim.clock()
+        v1 = sorted((c for c in sim.cars.values() if c.api < 2), key=lambda c: c.slot)
+        self.release_at = {c.id: now + 5.0 + 3.0 * i for i, c in enumerate(v1)}
+        self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
 
     def on_step(self):
         """After every physics step: track limits in quali, laps, the flag, finishers."""
@@ -336,7 +394,7 @@ class Director:
             return Track()
 
     def track_dir(self):
-        """Where pregenerated tracks live (Race B reads the race server's)."""
+        """Where pregenerated tracks and locked setups live (F2 and F3 read the race server's)."""
         return self.store.dir
 
     def respawn_bots(self):
@@ -369,6 +427,7 @@ class Director:
                 bench()
             except Exception:
                 S.traceback.print_exc()
+        out, away = [], []
         with sim.lock:
             self.phase = "quali"
             self.t_phase = sim.clock()
@@ -386,20 +445,31 @@ class Director:
             sim.sc_on, sim.sc, sim.spins = False, {}, []
             sim.start_at = 0.0
             self.garage = {}
-            for c in list(sim.cars.values()):
-                sim._reset_car(c)
-                self.apply_setup(c)
-                if c.num != 1:                     # only each team's #1 car qualifies
-                    self.garage[c.name] = sim.cars.pop(c.name)
-                    continue
-                c.put_in_box(first=True, wait=0.0)
-                c.damage = 0.0
-                c.soc = c.ers_cap
-            v1 = sorted((c for c in sim.cars.values() if c.api < 2), key=lambda c: c.slot)
-            self.release_at = {c.id: self.t_phase + 5.0 + 3.0 * i for i, c in enumerate(v1)}
-            self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
-        S.event("quali", "QUALIFYING %s: 15 minutes, each team's #1 car sets its team's grid slot; up to %d teams race in F1" % (
-            self.slot["race_id"], RACE_TEAMS))
+            self.line_up_quali()
+            # Divisions exist: each one qualifies alone, here only F1. Without them this session seeds all three.
+            known = S.load_json(os.path.join(self.store.dir, "divisions.json"), {}).get("teams") \
+                if getattr(self, "divisions", False) else None
+            self.split_quali = bool(known) and getattr(self, "on_quali", None) is not None
+            if self.split_quali:
+                teams = sorted({c.owner for c in sim.cars.values()} | {c.owner for c in self.garage.values()})
+                self.allot(teams)
+                out = [name for name in teams if self.levels[name] != 1]
+                for c in list(sim.cars.values()):
+                    if c.owner in out:
+                        self.garage[c.name] = sim.cars.pop(c.name)
+                away = [c for c in self.garage.values() if c.owner in out]
+        if self.split_quali:
+            S.event("quali", "QUALIFYING %s: 15 minutes, each team's #1 car sets its team's grid slot; F1, F2 and F3 qualify separately" % (
+                self.slot["race_id"]))
+        else:
+            S.event("quali", "QUALIFYING %s: 15 minutes, each team's #1 car sets its team's grid slot; up to %d teams race in F1" % (
+                self.slot["race_id"], RACE_TEAMS))
+        if out:
+            try:
+                self.on_quali(out, away)
+            except Exception:
+                S.traceback.print_exc()
+            self.park_hosts(set(out))      # their bots drive in their own division's server now
         self.save()
 
     def apply_setup(self, c):
@@ -407,7 +477,7 @@ class Director:
         from race import setup as SETUP
         if c.api < 2:
             return
-        manual = self.S.load_json(os.path.join(self.store.dir, "setups", "%s.json" % c.owner), {})
+        manual = self.S.load_json(os.path.join(self.track_dir(), "setups", "%s.json" % c.owner), {})
         want = manual.get("levels") if manual.get("locked") else None
         if want is None:
             h = getattr(c.worker, "host", None)
@@ -430,15 +500,10 @@ class Director:
                 return (self.quali.get(lead.name, 1e9), lead.slot)
             ranked = sorted(teams, key=key)
             if getattr(self, "divisions", False):
-                from race.divisions import allocate
-                path = os.path.join(self.store.dir, "divisions.json")
-                previous = self.S.load_json(path, {})
-                state = allocate(self.store.dir, self.slot["race_id"], ranked, RACE_TEAMS, previous)
-                self.levels = state["teams"]
-                for owner, level in state["changes"].items():
-                    self.S.event("info", "%s moves to F%d" % (owner, level))
-                top = [name for name in ranked if self.levels[name] == 1]
-                out = [name for name in ranked if self.levels[name] != 1]
+                if not self.split_quali:
+                    self.allot(ranked)
+                top = [name for name in ranked if self.levels.get(name, 3) == 1]
+                out = [name for name in ranked if self.levels.get(name, 3) != 1]
             else:
                 top, out = ranked[:RACE_TEAMS], ranked[RACE_TEAMS:]
             for owner in out:

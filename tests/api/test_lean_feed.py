@@ -4,6 +4,7 @@ what they got before. Runs the real Handler in-process over a frozen 22-car fiel
 import base64
 import json
 import os
+import pathlib
 import socket
 import struct
 import threading
@@ -366,6 +367,7 @@ def test_ws_v4_states_carry_the_server_clock(http):
 
 # ---------------------------------------------------------------- client: js/quality.js in node
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT_URL = pathlib.Path(ROOT).as_uri()      # node can't import() a Windows path like C:\..., only a file:// URL
 QUALITY_JS = r"""
 let nowMs = 0; const timers = [];
 globalThis.performance = { now: () => nowMs };
@@ -425,7 +427,7 @@ def test_quality_auto_ignores_server_lag_but_catches_slow_links():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    r = subprocess.run([node, "--input-type=module", "-e", QUALITY_JS, ROOT], capture_output=True, text=True,
+    r = subprocess.run([node, "--input-type=module", "-e", QUALITY_JS, ROOT_URL], capture_output=True, text=True,
                        timeout=120, cwd=ROOT)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
@@ -442,7 +444,7 @@ def node_js(script, timeout=120):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    r = subprocess.run([node, "--input-type=module", "-e", script, ROOT], capture_output=True, text=True,
+    r = subprocess.run([node, "--input-type=module", "-e", script, ROOT_URL], capture_output=True, text=True,
                        timeout=timeout, cwd=ROOT)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout.strip().splitlines()[-1])

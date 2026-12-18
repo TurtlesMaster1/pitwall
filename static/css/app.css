@@ -100,15 +100,16 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .cc__laps b.good { color: var(--good); }
 .cc__spd .pedals { margin-left: auto; }
 .cc__wheels {
-  display: grid; grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr); grid-template-rows: auto 56px 56px;
-  padding: 9px 12px 5px; border: 1px solid var(--hair); border-radius: var(--r-3);
-  background: linear-gradient(90deg, #0003, #0006, #0003); font-variant-numeric: tabular-nums;
+  display: grid; grid-template-columns: minmax(0, 1fr) 68px minmax(0, 1fr); grid-template-rows: auto 56px 56px;
+  padding: var(--s-2) var(--s-3); border: 1px solid var(--hair); border-radius: var(--r-3);
+  background: rgba(0, 0, 0, .16); font-variant-numeric: tabular-nums;
 }
-.cc__wheel-heading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-2); font-size: 12px; margin-bottom: 4px; }
-.cc__heat-scale { flex: 1; min-width: 36px; max-width: 96px; height: 6px; border-radius: 3px; }
-.cc__wheel-map { grid-area: 2 / 2 / 4 / 3; position: relative; align-self: center; justify-self: center; width: 220px; height: 40.33px; transform: rotate(-90deg); pointer-events: none; }
-.cc__car-model { --nova-mask: url(/assets/car_nova_top.png); position: absolute; inset: 0; background: color-mix(in srgb, var(--team, #fff) 65%, white) var(--nova-mask) center / contain no-repeat; background-blend-mode: multiply; -webkit-mask: var(--nova-mask) center / contain no-repeat; mask: var(--nova-mask) center / contain no-repeat; }
-.cc__wheel-map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cc__wheel-heading {
+  grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between;
+  color: var(--text-2); font-size: var(--fs-12); margin-bottom: var(--s-2);
+}
+.cc__wheel-map { grid-area: 2 / 2 / 4 / 3; place-self: center; height: 100%; width: 100%; }
+.cc__wheel-map rect { stroke: var(--ink-0); stroke-width: 1.2; }
 @property --tyre-0 { syntax: "<color>"; inherits: true; initial-value: white; }
 @property --tyre-1 { syntax: "<color>"; inherits: true; initial-value: white; }
 @property --tyre-2 { syntax: "<color>"; inherits: true; initial-value: white; }
@@ -116,18 +117,18 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 @media (prefers-reduced-motion: no-preference) {
   .bc.blend-tyres { transition: --tyre-0 .45s linear, --tyre-1 .45s linear, --tyre-2 .45s linear, --tyre-3 .45s linear; }
 }
-.cc__wheel-map rect { fill: var(--heat, white); stroke: var(--ink-0); stroke-width: 1.2; }
-.cc__reading { align-self: center; display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: baseline; color: var(--heat, white); }
-.cc__reading span { grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.cc__reading b { font-size: 21px; line-height: 1.1; font-weight: 700; }
-.cc__reading small { font-size: 12px; font-weight: 600; }
-.cc__reading:nth-child(even) { grid-template-columns: 1fr auto; text-align: right; }
-.cc__reading:nth-child(even) b { grid-area: 2 / 2; }
-@media (max-width: 350px) {
-  .cc__wheels { padding-inline: 6px; grid-template-columns: 1fr 46px 1fr; }
-  .cc__wheel-heading { gap: 6px; }
-  .cc__wheel-heading .label { font-size: 11px; letter-spacing: .04em; }
-  .cc__reading b { font-size: 17px; }
+.cc__reading {
+  display: flex; align-items: center; justify-content: space-between; line-height: var(--lh-tight);
+  width: 100%; max-width: 156px; justify-self: end;
+}
+.cc__reading:nth-child(even) { justify-self: start; flex-direction: row-reverse; text-align: right; }
+.cc__reading:nth-last-child(-n+2) { border-top: 1px solid var(--hair); }
+.cc__reading b { font-size: var(--fs-24); font-weight: var(--fw-bold); }
+.cc__reading span { color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semi); }
+.cc__reading small { display: block; margin-top: var(--s-1); font-size: inherit; color: var(--heat); }
+@media (max-width: 370px) {
+  .cc__wheels { padding-inline: var(--s-2); grid-template-columns: 1fr 52px 1fr; }
+  .cc__reading b { font-size: var(--fs-20); }
 }
 .cc__su { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s-2); padding: 10px; border: 1px solid var(--hair); border-radius: var(--r-3); background: rgba(0, 0, 0, .12); }
 .cc__su > div { display: flex; flex-direction: column; gap: var(--s-1); }

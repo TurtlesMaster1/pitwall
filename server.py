@@ -92,8 +92,8 @@ PRACTICE_PROC = [None]
 PRACTICE_TRACK = "track.json"   # the race server writes the next Grand Prix's track here; the practice server drives it
 PRACTICE_SETUPS = os.environ.get("PITWALL_PRACTICE_SETUPS")   # practice server: the race server's manual setups (read only)
 PRACTICE_VIEWERS = [0]
-# Race B (race/support.py): the teams outside the top RACE_TEAMS in qualifying race each other, on the
-# same track at the same time as the Grand Prix, in a third copy of this server (like practice). Viewers reach it
+# Race B (race/support.py): F2 and F3 teams qualify and race among themselves, on the same track at the
+# same time as the Grand Prix, each in its own copy of this server (like practice). Viewers reach it
 # through the race server (/race-b/api/...); its results and standings are files under DATA_DIR/support.
 SUPPORT = os.environ.get("PITWALL_SUPPORT_MODE") == "1"     # this process is Race B server
 SUPPORT_ON = os.environ.get("PITWALL_SUPPORT", "1") == "1"   # PITWALL_SUPPORT=0: the non-qualifiers sit out
@@ -107,6 +107,7 @@ F3_PROC, F3_VIEWERS, F3_LIVE = [None], [0], {}
 SUPPORT_PROC = [None]
 SUPPORT_VIEWERS = [0]
 RB_LIVE = {}            # race server: Race B's latest state (polled from its server; rb_poll)
+QUALI_JOBS = {}         # race server: tier -> id of the qualifying job it is running
 
 PHYS_HZ = 120
 CTRL_HZ = 20
@@ -379,7 +380,7 @@ class BotHost:
                 "mem": {str(w.car.id): self.memory.get("mem", {}).get(w.car.name, {}) for w in ws},
                 "team": self.memory.get("team", {})}
         d = SIM.director
-        if d is not None and d.phase in ("break", "overnight") and d.setup_ctx():
+        if d is not None and d.setup_open(self.owner) and d.setup_ctx():
             init["setup_ctx"] = d.setup_ctx()
         elif PRACTICE:   # practice: API v2 bots choose a setup for the practice track, like in a race weekend's break
             init["setup_ctx"] = practice_ctx()
@@ -2242,7 +2243,7 @@ class Sim:
                     "track_id": getattr(track, "id", "classic"),
                     "track_name": track.meta.get("name") or "Classic",
                     "race_b": {k: RB_LIVE.get(k) for k in ("race_id", "phase", "lineup", "lap", "laps_total", "flag", "leader")}
-                    if RB_LIVE.get("phase") in ("grid", "race", "results") else None}
+                    if RB_LIVE.get("phase") in ("quali", "grid", "race", "results") else None}
 
     def stop_workers(self):
         # Removing one car marks its team for a restart. Keep the sim from
@@ -2525,6 +2526,7 @@ def bot_path(user):
 # ---------------- liveries: a PNG painted onto the car body (see static/js/three/livery.js for the layout)
 LIVERY_DIR = os.path.join(DATA_DIR, "liveries")
 LIVERY_MAX = 256 * 1024
+DISCARD_MAX = 8 * 1024 * 1024    # an upload over the limit is read and thrown away up to this size, so its 413 arrives
 LIVERY_SIZES = ((1024, 1024), (512, 512))
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 LIVERY_LAST = {}
@@ -3583,16 +3585,40 @@ def support_store(f3=False):
     return Store(F3_DIR if f3 else SUPPORT_DIR)
 
 
-def rb_start(out, cars):
+def rb_start(out, cars, stage="grid"):
+    """Race server: hand F2 and F3 their teams, for the grid (`out` in qualifying order) or for their own qualifying."""
     if not SUPPORT_ON:
         return
+    QUALI_JOBS.clear()
     for tier in (2, 3):
-        owners = [name for name in out if SIM.director.levels[name] == tier]
+        owners = [name for name in out if SIM.director.levels.get(name, 3) == tier]
         if owners:
-            start_division(owners, [c for c in cars if c.owner in owners], tier)
+            jid = start_division(owners, [c for c in cars if c.owner in owners], tier, stage)
+            if stage == "quali" and jid:
+                QUALI_JOBS[tier] = jid
 
 
-def start_division(out, cars, tier):
+def rb_quali(out, cars):
+    rb_start(out, cars, "quali")
+
+
+def divisions_racing():
+    """Is the last F2 or F3 race still on? (A server that went quiet doesn't count.)"""
+    return any(live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) < 30 for live in (RB_LIVE, F3_LIVE))
+
+
+def division_times():
+    """F2's and F3's qualifying times, or None while one of them is still running its last laps."""
+    times = {}
+    for tier, jid in QUALI_JOBS.items():
+        live = F3_LIVE if tier == 3 else RB_LIVE
+        if live.get("job") != jid or not live.get("quali_done"):
+            return None
+        times.update(live.get("quali") or {})
+    return times
+
+
+def start_division(out, cars, tier, stage="grid"):
     directory, bots, live = (F3_DIR, F3_BOTS, F3_LIVE) if tier == 3 else (SUPPORT_DIR, SUPPORT_BOTS, RB_LIVE)
     from race import support as RB
     d = SIM.director
@@ -3615,21 +3641,22 @@ def start_division(out, cars, tier):
         return
     wx = SIM.weather
     meta = {k: v for k, v in (getattr(d, "meta", None) or {}).items() if k != "outline"}
-    job = {"id": "%s-%d" % (d.slot["race_id"], int(time.time())), "slot": d.slot, "laps": d.laps_total,
-           "start_at": SIM.start_at, "lineup": lineup, "meta": meta,
+    job = {"id": "%s-%s-%d" % (d.slot["race_id"], stage, int(time.time())), "stage": stage, "slot": d.slot, "laps": d.laps_total,
+           "start_at": SIM.start_at, "t_phase": d.t_phase, "quali_s": d.quali_s, "lineup": lineup, "meta": meta,
            "quali": {k: v for k, v in d.quali.items() if k.split("#")[0] in lineup},
            "setups": {c.name: c.setup for c in cars if c.setup},
            "weather": {"seed": wx.seed, "cells": wx.cells, "t": wx.t, "w": wx.w} if wx is not None else None,
            "created": time.time()}
     save_json(os.path.join(directory, RB.JOB), job)
-    live.update(race_id=d.slot["race_id"], lineup=lineup, phase="grid", at=time.time())
-    event("info", "F%d grid — %s" % (tier, ", ".join(lineup)))
+    live.update(race_id=d.slot["race_id"], lineup=lineup, phase=stage, at=time.time())
+    event("info", "F%d %s — %s" % (tier, "qualifying" if stage == "quali" else "grid", ", ".join(lineup)))
+    return job["id"]
 
 
 def rb_teams(live=None):
-    """Teams racing Race B right now (their uploads go there)."""
+    """Teams in a Race B session right now (their uploads go there)."""
     live = RB_LIVE if live is None else live
-    if live.get("phase") in ("grid", "race"):
+    if live.get("phase") in ("quali", "grid", "race"):
         return set(live.get("lineup") or ())
     return set()
 
@@ -3643,7 +3670,7 @@ def rb_poll(f3=False):
             if got and got[0] == 200:
                 st = json.loads(got[2])
                 live.update(st, at=time.time())
-            elif live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) > 120:
+            elif live.get("phase") in ("quali", "grid", "race") and time.time() - live.get("at", 0) > 120:
                 live["phase"] = "break"
         except Exception:
             traceback.print_exc()
@@ -3666,10 +3693,10 @@ def scan_support():
             job = load_json(os.path.join(DATA_DIR, RB.JOB), None)
             if job and job.get("id") != (d.job or {}).get("id") and time.time() - job.get("created", 0) < 1800:
                 if d.phase == "race":          # still racing the last one (it ran long): classify it as it stands
-                    event("flag", "CHEQUERED FLAG: Race B is called, the next grid is forming")
+                    event("flag", "CHEQUERED FLAG: Race B is called, the next session is starting")
                     d.results()
                 d.start_job(job)
-            if d.phase in ("grid", "race"):
+            if d.phase in ("quali", "grid", "race"):
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
                     path = bot_path(owner)
                     if not os.path.exists(path):
@@ -3875,6 +3902,7 @@ class Handler(BaseHTTPRequestHandler):
             dd = SIM.director
             snap = dd.snapshot()
             return self._send(200, {"race_id": snap.get("race_id"), "phase": dd.phase, "lineup": list(dd.lineup),
+                                    "job": (dd.job or {}).get("id"), "quali": dd.quali, "quali_done": dd.phase == "quali" and dd.quali_done,
                                     "lap": snap.get("lap"), "laps_total": snap.get("laps_total"), "flag": snap.get("flag"),
                                     "lights_out_at": snap.get("lights_out_at"), "cars": len(SIM.cars),
                                     "leader": next((c.name for c in SIM.rank()[:1]), None) if dd.phase == "race" else None})
@@ -4270,6 +4298,22 @@ class Handler(BaseHTTPRequestHandler):
         print("import: %d files written, restarting" % len(ok), flush=True)
         threading.Timer(0.5, lambda: os._exit(3)).start()   # the host restarts us and we load the new data
 
+    def _too_large(self, n, error):
+        """Refuse an n-byte body with a 413. Closing while the client is still sending resets the connection, and it can
+        lose the reply (always on Windows), so read the body first and drop it."""
+        self.close_connection = True
+        self.connection.settimeout(10)
+        left = min(n, DISCARD_MAX)
+        try:
+            while left > 0:
+                got = len(self.rfile.read(min(left, 65536)))
+                if not got:
+                    break
+                left -= got
+        except OSError:          # too slow, or gone
+            pass
+        return self._send(413, {"error": error})
+
     def _livery(self):
         """POST a PNG body (Content-Type: image/png) to paint your cars. Any time, races included: it's only paint."""
         user = session_user(self)
@@ -4277,8 +4321,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LIVERY_MAX:
-            self.close_connection = True
-            return self._send(413, {"error": "image too large (256 KB max)"})
+            return self._too_large(n, "image too large (256 KB max)")
         raw = self.rfile.read(n) if n > 0 else b""
         now = time.time()
         if now - LIVERY_LAST.get(user, 0) < 3:
@@ -4298,8 +4341,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LDS.MAX_BODY:
-            self.close_connection = True
-            return self._send(413, {"error": "design too large"})
+            return self._too_large(n, "design too large")
         try:
             body = json.loads(self.rfile.read(n) if n > 0 else b"{}")
         except ValueError:
@@ -5154,6 +5196,10 @@ def main():
         SIM.director.division = "F1"
         SIM.director.divisions = SUPPORT_ON
         SIM.director.on_dnq = rb_start
+        if SUPPORT_ON:
+            SIM.director.on_quali = rb_quali
+            SIM.director.on_divisions_racing = divisions_racing
+            SIM.director.on_division_times = division_times
         from trackgen import track_name
         renamed = SIM.director.store.rename_tracks(track_name)   # venue names changed 2026-12-03: past races too
         if renamed:

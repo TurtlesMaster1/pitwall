@@ -504,7 +504,7 @@ export async function mount(el) {
       if (left > -2) html = `<div class="bc__panel glass bc__lights">${C.lights(lit, true)}<div class="countdown">${left > 0 ? countdown(left) : "GO"}<small>${left > 0 ? "to lights out" : ""}</small></div></div>`;
     } else if (ph === "quali") {
       const end = s.race && s.race.quali_ends_at;
-      pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
+      pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">${RB ? division + " " : ""}QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
     } else if (ph === "break" || ph === "overnight") {
       const nx = s.race && s.race.next;
       const res = s.race && s.race.results;

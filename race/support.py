@@ -44,6 +44,7 @@ class SupportDirector(Director):
         self.division = NAME
         self.main_dir = main_dir           # the race server's data: pregenerated tracks, manual setups
         self.phase = "break"
+        self.rejoin_until = 0.0
         self.job = None                    # the race we are running (or ran last)
         self.lineup = []                   # teams in qualifying order
         self.quali_done = False            # no lap that counts is running any more
@@ -88,6 +89,7 @@ class SupportDirector(Director):
         """Take the race server's job: its line-up, track and weather. Cars that just qualified here stay, with
         their bots running, as they do in the Grand Prix; anything else on track goes."""
         S, sim = self.S, self.S.SIM
+        self.rejoin_until = 0.0
         slot = dict(job["slot"])
         stay = self.phase == "quali" and phase == "grid" and self.slot and self.slot["race_id"] == slot["race_id"]
         self.job = job
@@ -224,6 +226,11 @@ class SupportDirector(Director):
                 self.t_phase = now
                 self.save()
         elif self.phase == "race":
+            # The simulator starts before the script scanner. Do not replace a valid checkpoint
+            # or classify an empty field while the restored teams are still joining.
+            if now < self.rejoin_until and self.rejoin - {c.owner for c in sim.cars.values()}:
+                return
+            self.rejoin_until = 0.0
             from race.director import MAX_RACE_S, RACE_RUNOFF_S
             if self.flag_t is None and self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S + RACE_RUNOFF_S:
                 self.flag_t = sim.t - RACE_RUNOFF_S - 1
@@ -296,6 +303,8 @@ class SupportDirector(Director):
                 self.quali = dict(st.get("quali") or {})
             return
         super().restore(st)
+        if self.phase == "race":
+            self.rejoin_until = self.S.SIM.clock() + 60.0
         if self.phase != "race":            # abandoned or classified: nothing more to run for this job
             self.lineup = []
             self.phase = "break"

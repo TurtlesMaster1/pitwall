@@ -2525,6 +2525,7 @@ def bot_path(user):
 # ---------------- liveries: a PNG painted onto the car body (see static/js/three/livery.js for the layout)
 LIVERY_DIR = os.path.join(DATA_DIR, "liveries")
 LIVERY_MAX = 256 * 1024
+DISCARD_MAX = 8 * 1024 * 1024    # an upload over the limit is read and thrown away up to this size, so its 413 arrives
 LIVERY_SIZES = ((1024, 1024), (512, 512))
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 LIVERY_LAST = {}
@@ -4270,6 +4271,22 @@ class Handler(BaseHTTPRequestHandler):
         print("import: %d files written, restarting" % len(ok), flush=True)
         threading.Timer(0.5, lambda: os._exit(3)).start()   # the host restarts us and we load the new data
 
+    def _too_large(self, n, error):
+        """Refuse an n-byte body with a 413. Closing while the client is still sending resets the connection, and it can
+        lose the reply (always on Windows), so read the body first and drop it."""
+        self.close_connection = True
+        self.connection.settimeout(10)
+        left = min(n, DISCARD_MAX)
+        try:
+            while left > 0:
+                got = len(self.rfile.read(min(left, 65536)))
+                if not got:
+                    break
+                left -= got
+        except OSError:          # too slow, or gone
+            pass
+        return self._send(413, {"error": error})
+
     def _livery(self):
         """POST a PNG body (Content-Type: image/png) to paint your cars. Any time, races included: it's only paint."""
         user = session_user(self)
@@ -4277,8 +4294,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LIVERY_MAX:
-            self.close_connection = True
-            return self._send(413, {"error": "image too large (256 KB max)"})
+            return self._too_large(n, "image too large (256 KB max)")
         raw = self.rfile.read(n) if n > 0 else b""
         now = time.time()
         if now - LIVERY_LAST.get(user, 0) < 3:
@@ -4298,8 +4314,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LDS.MAX_BODY:
-            self.close_connection = True
-            return self._send(413, {"error": "design too large"})
+            return self._too_large(n, "design too large")
         try:
             body = json.loads(self.rfile.read(n) if n > 0 else b"{}")
         except ValueError:

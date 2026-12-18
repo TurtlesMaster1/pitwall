@@ -32,6 +32,7 @@ export function trace(id, big = false) {
   return `<svg class="trace" viewBox="0 0 440 260" aria-hidden="true">
     ${big ? `<path class="roadbed" d="${d}"/>` : ''}
     <path class="line" d="${d}"/>
+    ${big ? `<path class="middle" pathLength="100" d="${d}"/><path class="closing" pathLength="100" d="${d}"/>` : ''}
     ${big ? `<path class="run" pathLength="100" d="${d}"/><path class="finish" pathLength="100" d="${d}"/>` : ''}
   </svg>`;
 }
@@ -90,20 +91,18 @@ export function timetable(schedule, fixture, team) {
       .querySelectorAll('[data-slot]')
       .forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.slot === i)));
     const target = page.querySelector('.preview');
-    target.innerHTML = `<div class="trackArt">
-      <div class="round">Round ${pad(i + 1)} <span>/ ${pad(races.length)}</span></div>
+    target.innerHTML = `<div class="trackTitle"><div><small>Round ${pad(i + 1)} / ${pad(races.length)} · ${where(i)}</small><h2>${r.name}</h2></div>
       <div class="arrows"><button data-step="-1" aria-label="Previous circuit">${icon('arrow')}</button><button data-step="1" aria-label="Next circuit">${icon('arrow')}</button></div>
-      ${trace(r.race_id, true)}</div>
-      <div class="trackTitle"><h2>${r.name}</h2><span>${where(i)}</span></div>
-      <p>${r.length_km.toFixed(2)} km &nbsp; · &nbsp; ${r.turns} turns &nbsp; · &nbsp; 50 laps</p>
-      <div class="splitDetails"></div>
+      </div><div class="trackArt">${trace(r.race_id, true)}</div>
+      <div class="distance"><span><b>${r.length_km.toFixed(2)}</b> km</span><span><b>${r.turns}</b> turns</span><span><b>50</b> laps</span></div>
+      <div class="splitDetails"></div><div class="raceLinks">
       ${
         live
           ? `<a class="primary" href="#race">Watch race ${icon('arrow')}</a>`
           : past
             ? `<button class="primary" data-results="${r.race_id}">Full results ${icon('arrow')}</button>`
             : `<button class="primary" data-garage="Car setup">Car setup ${icon('arrow')}</button>`
-      }`;
+      }${live || i === current + 1 ? `<a href="#markets" data-odds="${live ? 'Current race' : 'Next race'}">View odds ${icon('arrow')}</a>` : ''}</div>`;
     const detail = target.querySelector('.splitDetails');
     if (live) update();
     else if (past)
@@ -153,6 +152,7 @@ export function timetable(schedule, fixture, team) {
     handle,
     update,
     get,
+    venue: (id) => tracks[id].name,
     upcoming() {
       index = current + 1;
       filter = 'Upcoming';

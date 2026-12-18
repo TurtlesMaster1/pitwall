@@ -179,11 +179,12 @@ function addEvent(title, text, lap) {
   $('#events').innerHTML = events.join('');
 }
 function tabs() {
-  $('#railTabs').innerHTML = ['Timing', 'Race control']
+  $('#railTabs').innerHTML = ['Timing', 'Telemetry', 'Race control']
     .map((t) => `<button data-rail="${t}" aria-pressed="${t === rail}">${t}</button>`)
     .join('');
   $('#timing').hidden = rail !== 'Timing';
-  $('#events').hidden = rail === 'Timing';
+  $('#events').hidden = rail !== 'Race control';
+  $('#analysis').hidden = rail !== 'Telemetry';
 }
 tabs();
 function field() {
@@ -289,6 +290,47 @@ async function switchCamera(id) {
   if (camera !== 'map') pinpoint(selectedCar());
   dock();
 }
+function compare(c) {
+  const root = $('#analysis'),
+    field = S.latest.cars;
+  const rival = field[c.pos === 1 ? 1 : c.pos - 2];
+  if (root.dataset.car !== String(c.id)) {
+    root.dataset.car = c.id;
+    root.style.setProperty('--team', c.color);
+    root.innerHTML = `<div class="workHead"><h2 class="team">${name(c)}</h2>
+    <div class="arrows"><button data-move="-1" aria-label="Previous driver">${icon('arrow')}</button><button data-move="1" aria-label="Next driver">${icon('arrow')}</button></div></div>
+    <div class="velocity"><b></b> km/h</div>
+    <svg viewBox="0 0 190 55" preserveAspectRatio="none" role="img" aria-label="Speed history"><path fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <div class="comparison"></div>
+    <button class="option" data-action="driver">Driver details ${icon('arrow')}</button>`;
+  }
+  root.querySelector('.velocity b').textContent = Math.round(c.v * 3.6);
+  root.querySelector('.velocity+svg path').setAttribute('d', $('.speed path:last-child').getAttribute('d'));
+  const metrics = [
+    ['Position', 'P' + c.pos, 'P' + rival.pos],
+    ['Speed', Math.round(c.v * 3.6), Math.round(rival.v * 3.6)],
+    ['Last lap', time(c.last), time(rival.last)],
+    ['Best lap', time(c.best), time(rival.best)],
+    ['Tyre', c.tyre, rival.tyre],
+    ['Wear', pct(c.wear), pct(rival.wear)],
+    ['Battery', pct(c.bat), pct(rival.bat)],
+    ['Stops', c.stops, rival.stops],
+  ];
+  const table = root.querySelector('.comparison');
+  if (table.dataset.rival !== String(rival.id)) {
+    table.dataset.rival = rival.id;
+    table.innerHTML =
+      `<div><small>Compare</small><b>${c.name}</b><b>${rival.name}</b></div>` +
+      metrics.map(([k]) => `<div><small>${k}</small><span></span><span></span></div>`).join('');
+  }
+  metrics.forEach((row, i) => {
+    for (const j of [1, 2]) {
+      const cell = table.children[i + 1].children[j];
+      if (cell.textContent !== String(row[j])) cell.textContent = row[j];
+    }
+  });
+}
+
 function telemetry() {
   const c = selectedCar();
   if (!c) return;
@@ -319,6 +361,7 @@ function telemetry() {
     .join('L');
   $('.speed path').setAttribute('d', 'M' + line + 'V55H0Z');
   $('.speed path:last-child').setAttribute('d', 'M' + line);
+  if (rail === 'Telemetry') compare(c);
   $('.battery b').textContent = c.bat == null ? '—' : pct(c.bat);
   panel.querySelectorAll('meter').forEach((m, i) => {
     m.value = i ? c.brk : c.thr;
@@ -496,9 +539,17 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.cam) return switchCamera(d.cam);
+  if (d.move) {
+    const field = S.latest.cars;
+    select(field[(selectedCar().pos - 1 + Number(d.move) + field.length) % field.length].id);
+    $('[data-move="' + d.move + '"]').focus({ preventScroll: true });
+    return;
+  }
   if (d.rail) {
     rail = d.rail;
     tabs();
+    telemetry();
+    $('[data-rail="' + rail + '"]').focus({ preventScroll: true });
     return;
   }
   if (d.division) {

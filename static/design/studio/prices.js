@@ -5,7 +5,8 @@ const models = await loadModels();
 const percent = (p) => (100 * p).toFixed(1) + '%';
 
 export function prices(teams, colors) {
-  let history = [],
+  let windowSize = 0,
+    history = [],
     highlighted,
     session,
     length = 0;
@@ -60,20 +61,25 @@ export function prices(teams, colors) {
   function render(root) {
     const ordered = teams.slice().sort((a, b) => history.at(-1).p[b] - history.at(-1).p[a]);
     const top = ordered.slice(0, 4);
-    const series = history.slice();
-    const end = series.at(-1);
+    const end = history.at(-1);
+    const series = windowSize ? history.filter((s) => s.lap >= end.lap - windowSize) : history;
+    const start = series[0].lap,
+      span = end.lap - start || 1;
     const all = series.flatMap((s) => Object.values(s.p));
     const low = Math.max(0, Math.floor(Math.min(...all) * 20) / 20);
     const high = Math.min(1, Math.ceil((Math.max(...all) + 0.01) * 20) / 20);
     const y = (p) => ((100 * (high - p)) / (high - low)).toFixed(2);
     const axes = [0, 0.25, 0.5, 0.75, 1];
-    const labels = Array.from({ length: Math.round((high - low) * 20) + 1 }, (_, i) => low + i * 0.05);
+    const steps = Math.round((high - low) * 20);
+    const labels = Array.from({ length: steps + 1 }, (_, i) => low + i * 0.05).filter(
+      (_, i) => i % Math.ceil(steps / 6) === 0,
+    );
     if (!top.includes(highlighted)) highlighted = null;
     root.innerHTML = `<div class="chartTop"><h2>Win probability</h2><small class="readout"></small></div>
       <div class="legend">${top.map((t) => `<button data-line="${t}" style="--team:${colors[t]}" aria-pressed="false"><i></i>${t} <b></b></button>`).join('')}</div>
       <div class="plot" tabindex="0" role="slider" aria-label="Inspect win probabilities by lap" aria-valuemin="0" aria-valuemax="${series.length - 1}">
         ${labels.map((v) => `<span class="axisY" style="top:${y(v)}%">${Math.round(v * 100)}%</span>`).join('')}
-        ${axes.map((v) => `<small class="axisX" style="left:${100 * v}%">${Math.round(end.lap * v)}</small>`).join('')}
+        ${axes.map((v) => `<small class="axisX" style="left:${100 * v}%">${1 + Math.floor(start + span * v)}</small>`).join('')}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           ${ordered
             .slice()
@@ -82,7 +88,14 @@ export function prices(teams, colors) {
             .join('')}
         </svg>
         <div class="cursor">${top.map((t) => `<i style="background:${colors[t]}"></i>`).join('')}</div>
-      </div>`;
+      </div>
+      <div class="range" role="group" aria-label="Chart history">${[0, 10, 5].map((n) => `<button data-range="${n}" aria-pressed="${windowSize === n}">${n ? 'Last ' + n + ' laps' : 'Full race'}</button>`).join('')}</div>`;
+    for (const b of root.querySelectorAll('[data-range]'))
+      b.onclick = () => {
+        windowSize = Number(b.dataset.range);
+        render(root);
+        root.querySelector('[aria-pressed=true][data-range]').focus({ preventScroll: true });
+      };
     const plot = root.querySelector('.plot'),
       cursor = root.querySelector('.cursor');
     const buttons = [...root.querySelectorAll('[data-line]')];
@@ -90,7 +103,7 @@ export function prices(teams, colors) {
     function inspect(i) {
       index = Math.max(0, Math.min(i, series.length - 1));
       const s = series[index];
-      cursor.style.left = (100 * s.lap) / end.lap + '%';
+      cursor.style.left = (100 * (s.lap - start)) / span + '%';
       buttons.forEach((b, j) => {
         b.lastElementChild.textContent = percent(s.p[top[j]]);
         cursor.children[j].style.top = y(s.p[top[j]]) + '%';
@@ -104,7 +117,7 @@ export function prices(teams, colors) {
     }
     plot.onpointermove = plot.onpointerdown = (e) => {
       const box = plot.getBoundingClientRect(),
-        lap = ((e.clientX - box.left) / box.width) * end.lap;
+        lap = start + ((e.clientX - box.left) / box.width) * span;
       inspect(series.reduce((a, s, i) => (Math.abs(s.lap - lap) < Math.abs(series[a].lap - lap) ? i : a), 0));
     };
     plot.onpointerleave = () => inspect(series.length - 1);

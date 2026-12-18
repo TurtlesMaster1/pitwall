@@ -24,7 +24,7 @@
     </a>
     <nav aria-label="Main"></nav>
     <div class="tools">
-      <button data-action="garage">My garage</button>
+      <button data-action="garage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 20V7l10-4 10 4v13h-4V10H6v10zM6 14h12M6 18h12"/></svg>My garage</button>
       <wa-button id="signin" appearance="plain">Log in <svg slot="end" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16 16 4M5 4h11v11"/></svg></wa-button>
       <wa-dropdown data-account placement="bottom-end" hidden>
         <wa-button slot="trigger" appearance="plain" with-caret><span id="username"></span></wa-button>
@@ -61,6 +61,7 @@
     <aside>
       <div class="tabs" id="railTabs"></div>
       <div id="timing"><div class="columns"><span>Pos</span><span>Driver</span><button data-action="gap">Gap</button><span>Tyre</span></div><div id="field"></div></div>
+      <div id="analysis" hidden></div>
       <div id="events" hidden></div>
     </aside>
     <section id="telemetry" aria-label="Selected driver"></section>

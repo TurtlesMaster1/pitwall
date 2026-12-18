@@ -24,9 +24,14 @@ function makeGlyphs(size) {
   return atlas;
 }
 
-export async function showroom() {
-  const canvas = document.querySelector('#nova');
-  const context = canvas.getContext('2d');
+let animation;
+function frames() {
+  return (animation ??= loadFrames().catch((error) => {
+    animation = undefined;
+    throw error;
+  }));
+}
+async function loadFrames() {
   const response = await fetch(new URL('./nova.dat', import.meta.url));
   const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
   const [buffer] = await Promise.all([
@@ -36,6 +41,32 @@ export async function showroom() {
   const data = new Uint8Array(buffer);
   const count = data.length / cells;
   if (!Number.isInteger(count) || !count) throw Error('Incomplete NOVA animation');
+  return { data, count };
+}
+function draw(canvas, data, frame, atlas, size) {
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  let offset = frame * cells;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const glyph = data[offset++] - 32;
+      if (glyph < 2) continue;
+      context.drawImage(atlas, glyph * size, 0, size, size * 2, x * size, y * size, size, size * 2);
+    }
+  }
+}
+
+export async function sideView(canvas) {
+  const { data, count } = await frames();
+  const size = 4;
+  canvas.width = cols * size;
+  canvas.height = rows * size;
+  draw(canvas, data, Math.round(count * 0.1), makeGlyphs(size), size);
+}
+
+export async function showroom() {
+  const canvas = document.querySelector('#nova');
+  const { data, count } = await frames();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let atlas, size, request, previous, drawn;
   let elapsed = 0,
@@ -43,15 +74,7 @@ export async function showroom() {
   function paint(frame) {
     if (frame === drawn) return;
     drawn = frame;
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    let offset = frame * cells;
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) {
-        const glyph = data[offset++] - 32;
-        if (glyph < 2) continue;
-        context.drawImage(atlas, glyph * size, 0, size, size * 2, x * size, y * size, size, size * 2);
-      }
-    }
+    draw(canvas, data, frame, atlas, size);
   }
   function tick(now) {
     if (previous != null) elapsed = (elapsed + now - previous) % turnMs;

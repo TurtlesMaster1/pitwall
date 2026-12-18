@@ -8,6 +8,18 @@ PITWALL_DATA="$(mktemp -d)" PITWALL_V2=0 HOST=127.0.0.1 PORT=4173 python3 server
 
 Open http://localhost:4173/design/studio/ to see the guest landing page. Signed-in users go directly to the race. On localhost, Studio uses the local server for account requests. On hosted builds, account requests follow the site's API configuration. Race data is simulated. Market predictions and garage drafts stay in the browser under separate keys for each account and for guests.
 
+## Trying the preview
+
+- In [Race](http://localhost:4173/design/studio/#race), pick a driver and open Telemetry. The arrows cycle through the field. The other column shows the car ahead, or the runner-up when you follow the leader. Use keys 1–6 for cameras, F for focus and M for sound.
+- [Schedule](http://localhost:4173/design/studio/#schedule) shows each circuit with its lap split into equal thirds for orientation. Select a completed race for results or open the odds for the current or next race.
+- In [Standings](http://localhost:4173/design/studio/#standings), select a numeric column to sort. Each bar segment represents one round. Open any entrant to inspect the points and results.
+- In [Markets](http://localhost:4173/design/studio/#markets), scrub the chart with a pointer or the arrow keys. The demo reconstructs early laps before switching to samples from the simulation. Predictions have no cash value or settlement.
+- In My garage, Tab indents a line. Press Escape then Tab to leave the editor. Save with Command-S or Control-S, or download a Python file. Saving never runs or deploys the code.
+
+## Design checks
+
+Impeccable uses this directory as its web workspace. Install the Impeccable skill locally at `.agents/skills/impeccable` under the repository root or link an existing installation there. From the repository root, run `.agents/skills/impeccable/scripts/impeccable doctor --json` to verify setup. For automatic feedback in Codex, review and enable the project hooks in `/hooks`. Local consent and the skill installation stay outside version control.
+
 ## Assets
 
 The ASCII viewer draws IBM Plex Mono glyphs from gzip-compressed density and paint samples in `nova.dat`. To rebuild after changing NOVA, start the local server and run `node tools_web/bake_nova.cjs` with Chrome and `playwright-core` available. The renderer samples 576 angles at 200 × 106 cells. The animation completes one turn in 24 seconds, pauses out of view and shows a still frame for reduced motion. The landing page has no camera controls. Race cameras remain interactive.

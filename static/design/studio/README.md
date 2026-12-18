@@ -1,0 +1,30 @@
+# Pitwall Studio
+
+Run the existing server from the repository root to preview with an isolated local account store.
+
+```sh
+PITWALL_DATA="$(mktemp -d)" PITWALL_V2=0 HOST=127.0.0.1 PORT=4173 python3 server.py
+```
+
+Open http://localhost:4173/design/studio/ to see the guest landing page. Signed-in users go directly to the race. On localhost, Studio uses the local server for account requests. On hosted builds, account requests follow the site's API configuration. Race data is simulated. Market predictions and garage drafts stay in the browser under separate keys for each account and for guests.
+
+## Assets
+
+The ASCII viewer draws IBM Plex Mono glyphs from gzip-compressed density and paint samples in `nova.dat`. To rebuild after changing NOVA, start the local server and run `node tools_web/bake_nova.cjs` with Chrome and `playwright-core` available. The renderer samples 144 angles and three additional camera positions at 200 × 106 cells. This step is only needed to regenerate the asset.
+
+Web Awesome's button, dropdown and tooltip are bundled locally. To reproduce the bundle, set `VENDOR` to the absolute path of this directory's `vendor` folder, then run the following in an empty build directory.
+
+```sh
+npm install @awesome.me/webawesome@3.16.0 esbuild@0.28.2 @fontsource-variable/geist@5.3.1 @fontsource/ibm-plex-mono@5.3.2
+cat > ui.js <<'JS'
+import '@awesome.me/webawesome/dist/styles/themes/default.css';
+import '@awesome.me/webawesome/dist/components/button/button.js';
+import '@awesome.me/webawesome/dist/components/dropdown/dropdown.js';
+import '@awesome.me/webawesome/dist/components/tooltip/tooltip.js';
+JS
+./node_modules/.bin/esbuild ui.js --bundle --minify --format=esm --outfile="$VENDOR/ui.js" --metafile=meta.json --legal-comments=inline --supported:template-literal=false
+cp node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2 "$VENDOR/geist.woff2"
+cp node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2 "$VENDOR/plex.woff2"
+```
+
+Keep the license files in `vendor` up to date when upgrading dependencies. Use the inputs in `meta.json` to identify bundled packages.

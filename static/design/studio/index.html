@@ -6,13 +6,18 @@
   <meta name="theme-color" content="#ffffff">
   <title>Pitwall — Race room</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3h19l-3 7H10L5 21H0z'/%3E%3C/svg%3E">
+  <link rel="preload" href="./vendor/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./vendor/ui.css">
   <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./intro.css">
+  <script src="/config.js"></script>
+  <script type="module" src="./vendor/ui.js"></script>
   <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
   <script type="module" src="./studio.js"></script>
 </head>
-<body>
+<body data-route="home">
   <header>
-    <a href="#race" class="logo" aria-label="Pitwall home">
+    <a href="#" class="logo" aria-label="Pitwall home">
       <svg viewBox="0 0 43 32" fill="currentColor" aria-hidden="true">
         <path d="M11 2h23c6 0 9 4 6 10l-1 2c-2 4-5 6-11 6H17l3-7h9l2-4H16L7 30H0zM15 21h8l-4 9h-8z"/>
       </svg>Pitwall
@@ -20,10 +25,39 @@
     <nav aria-label="Main"></nav>
     <div class="tools">
       <button data-action="garage">My garage</button>
-      <button data-action="profile" aria-label="Team profile">sid</button>
+      <wa-button id="signin" appearance="plain">Log in <svg slot="end" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16 16 4M5 4h11v11"/></svg></wa-button>
+      <wa-dropdown data-account placement="bottom-end" hidden>
+        <wa-button slot="trigger" appearance="plain" with-caret><span id="username"></span></wa-button>
+        <wa-dropdown-item value="garage">My garage</wa-dropdown-item>
+        <wa-dropdown-item value="logout">Log out</wa-dropdown-item>
+      </wa-dropdown>
     </div>
   </header>
-  <main id="race">
+  <main id="home">
+    <div class="intro">
+      <div class="copy">
+        <div class="eyebrow"><span class="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Python racing league</div>
+        <h1>Your code.<br>On the grid<span>.</span></h1>
+        <p>Write a Python bot to drive two cars. Follow each lap in 3D and tune your strategy for the next race.</p>
+        <div class="actions">
+          <wa-button id="join">Start a team <svg slot="end" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></wa-button>
+          <a href="#race"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Watch race</a>
+        </div>
+      </div>
+      <figure>
+        <canvas id="nova" tabindex="0" role="img" aria-label="NOVA Formula car rendered in ASCII. Drag or use left and right arrow keys to rotate."></canvas>
+        <figcaption>
+          <div id="angles" role="group" aria-label="Car angle">
+            <button aria-pressed="true">Perspective</button><button aria-pressed="false">Side</button><button aria-pressed="false">Top</button><button aria-pressed="false">Front</button>
+          </div>
+          <button id="spin" aria-pressed="false">Rotate</button>
+          <wa-tooltip for="spin">Start or pause the turntable</wa-tooltip>
+        </figcaption>
+      </figure>
+    </div>
+    <footer><a class="now" href="#race"><span class="flagMark"></span><strong>Classic Circuit</strong><span id="ticker"></span></a><button id="guide">How it works <span>↗</span></button></footer>
+  </main>
+  <main id="race" hidden>
     <section class="screen loading" aria-label="Race broadcast">
       <div id="stage"><div id="map" hidden></div></div>
       <div class="context">

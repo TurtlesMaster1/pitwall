@@ -64,8 +64,8 @@ export function timetable(schedule, fixture, team) {
     filter = next;
     const list = visible();
     if (!list.some((r) => r.i === index)) index = list[0].i;
-    page.innerHTML = `<div class="pageTitle"><div><label>Tuesday, December 1 · PST</label><h1>Schedule</h1></div>
-      <div class="switch">${['All races', 'Upcoming', 'Results'].map((f) => `<button data-filter="${f}" aria-pressed="${filter === f}">${f}</button>`).join('')}</div></div>
+    page.innerHTML = `<div class="pageTitle"><h1>Schedule</h1><span>Dec 1 · PST</span></div>
+      <div class="switch">${['All races', 'Upcoming', 'Results'].map((f) => `<button data-filter="${f}" aria-pressed="${filter === f}">${f}</button>`).join('')}</div>
       <div class="calendar"><div class="lineup">${list
         .map(
           (r) => `

@@ -1,3 +1,5 @@
+import { account } from './entry.js';
+import { showroom } from './showroom.js';
 import { attachSound, setSoundView, hushSound, setPref, prefs as audio } from '../../js/sound/index.js';
 import { prefs as graphics, setPreset } from '../../js/graphics.js';
 import { FixtureRace } from '../../js/fixture-race.js';
@@ -55,10 +57,6 @@ $('nav').innerHTML = Object.entries({
 })
   .map(([id, label]) => `<a href="#${id}">${label}</a>`)
   .join('');
-$('.tools').insertAdjacentHTML(
-  'afterbegin',
-  `<a href="#race" class="liveLink">${trace(schedule.revealed)}<span></span></a>`,
-);
 S.sample = true;
 S.conn = 'fixtures';
 setTrack(track);
@@ -331,7 +329,7 @@ function paintLap() {
   const lap = division === 3 ? 'Practice' : `Lap ${S.latest.race.lap} / 50`;
   if ($('#lap').textContent !== lap) $('#lap').textContent = lap;
   const caption = division === 3 ? 'Practice' : `${divisions[division]} · Lap ${S.latest.race.lap}`;
-  if ($('.liveLink span').textContent !== caption) $('.liveLink span').textContent = caption;
+  if ($('#ticker').textContent !== caption) $('#ticker').textContent = caption;
 }
 function paint() {
   paintLap();
@@ -397,38 +395,54 @@ function tick(now) {
     paintLap();
   }
 }
+await account(sheet, notify);
 requestAnimationFrame(tick);
 function focusMode() {
   document.body.classList.toggle('focus');
   dock();
 }
 const pages = setupPages({ fixture, standings, allTime, schedule, colors, teams, sheet, notify, time });
-function positionNav() {
-  const link = $('nav [aria-current]');
-  if (!link) return;
-  $('nav').style.setProperty('--left', link.offsetLeft + 'px');
-  $('nav').style.setProperty('--width', link.offsetWidth + 'px');
-}
-new ResizeObserver(positionNav).observe($('nav'));
+let showroomReady = false;
+$('#guide').onclick = () =>
+  sheet(
+    'How it works',
+    `
+  <div class="guide"><h3>01 &nbsp; Build your bot</h3>
+  <p>One Python function controls both cars. Use the built-in driver for speed and braking, or take over the controls yourself.</p>
+  <pre>API = 3
+
+def drive(state):
+    return {"line": 1.0}</pre>
+  <h3>02 &nbsp; Watch a race</h3><p>Select a driver in Timing, switch cameras or open the circuit map. Follow lap times and tyre wear to see how a strategy plays out.</p>
+  <h3>03 &nbsp; Try a setup</h3><p>This preview simulates races. The garage saves your script and setup in this browser without deploying them.</p>
+  <button class="primary" data-action="garage">Open garage</button></div>`,
+  );
+
 function route() {
   const link = [...document.querySelectorAll('nav a')].find((a) => a.hash === location.hash) || $('nav a');
-  const race = link.hash === '#race';
+  const home = !S.auth.user && !location.hash;
+  const race = !home && link.hash === '#race';
   document.querySelectorAll('nav a').forEach((a) => {
-    if (a === link) a.setAttribute('aria-current', 'page');
+    if (!home && a === link) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  positionNav();
-  document.body.dataset.route = link.hash.slice(1);
+  document.body.dataset.route = home ? 'home' : link.hash.slice(1);
+  $('#home').hidden = !home;
+  if (home && !showroomReady) {
+    showroomReady = true;
+    showroom().catch(() => notify('Car view could not load. Refresh to try again.'));
+  }
   if (document.body.classList.contains('focus')) focusMode();
   toggleSession(false);
   dialog.close();
   $('#race').hidden = !race;
   if (detach) hushSound(!race || paused);
-  $('#page').hidden = race;
+  $('#page').hidden = race || home;
   document.title = 'Pitwall — ' + link.textContent;
   if (race && !camera) switchCamera(requested);
   else if (camera && camera !== 'map') view?.set3d(race);
-  if (race) paint();
+  if (home) document.title = 'Pitwall — Python racing league';
+  else if (race) paint();
   else {
     pages.show(link.hash.slice(1));
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches)

@@ -1,3 +1,5 @@
+import { S } from '../../js/store.js';
+import { esc } from '../../js/fmt.js';
 import { timetable, trace } from './schedule.js';
 import { prices } from './prices.js';
 import { icon } from './artwork.js';
@@ -5,7 +7,7 @@ import { icon } from './artwork.js';
 // All edits in this design preview stay in the browser.
 export function setupPages({ fixture, standings, allTime, schedule, colors, teams, sheet, notify, time }) {
   const page = document.querySelector('#page');
-  const store = 'studio-';
+  const store = S.auth.user ? 'studio-' + S.auth.user + '-' : 'studio-';
   function read(key, fallback) {
     try {
       return JSON.parse(localStorage.getItem(store + key)) ?? fallback;
@@ -16,8 +18,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
   const save = (key, value) => localStorage.setItem(store + key, JSON.stringify(value));
   const tabs = (options, current, key) =>
     `<div class="tabs">${options.map((label) => `<button data-${key}="${label}" aria-pressed="${label === current}">${label}</button>`).join('')}</div>`;
-  const heading = (title, controls) =>
-    `<div class="pageTitle"><div><label>Season 01 · Simulation</label><h1>${title}</h1></div>${controls}</div>`;
+  const heading = (title, controls) => `<div class="pageTitle"><h1>${title}</h1>${controls}</div>`;
   const team = (name) => `<strong class="team" style="--team:${colors[name.split('#')[0]]}">${name}</strong>`;
   let period = 'Season',
     group = 'Teams',
@@ -40,8 +41,11 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     const table = period === 'Season' ? standings : allTime;
     const list = group === 'Teams' ? table.constructors : table.drivers;
     page.innerHTML =
-      heading('Standings', tabs(['Season', 'All time'], period, 'period')) +
+      heading('Standings', '') +
+      '<div class="marketBar standingsBar">' +
       tabs(['Teams', 'Drivers'], group, 'group') +
+      tabs(['Season', 'All time'], period, 'period') +
+      '</div>' +
       `<div class="ranking heading"><span>Pos</span><span>${group}</span><span>Starts</span><span>Wins</span><span>Podiums</span><span>Points</span></div>
       ${list.map((r) => `<button class="ranking" data-profile="${r.name}"><span>${r.pos}</span>${team(r.name)}<span>${r.starts}</span><span>${r.wins}</span><span>${r.podiums}</span><b>${r.points}</b></button>`).join('')}`;
   }
@@ -147,7 +151,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
       'My garage',
       tabs(['My script', 'Car setup'], tab, 'garage') +
         (tab === 'My script'
-          ? '<p>sid.py · API v3</p><textarea spellcheck="false" aria-label="Python script"></textarea>'
+          ? `<p>${esc(S.auth.user || 'driver')}.py · API v3</p><textarea spellcheck="false" aria-label="Python script"></textarea>`
           : Object.keys(draft)
               .slice(1)
               .map(
@@ -210,7 +214,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
         markets();
       }
       calendar.handle(d);
-      if (d.profile || d.action === 'profile') profile(d.profile || 'sid');
+      if (d.profile) profile(d.profile);
       if (d.garage || d.action === 'garage') garage(d.garage);
       if (d.results) results(d.results).catch(() => notify('Results unavailable'));
       if (d.pick) bet(d.pick);

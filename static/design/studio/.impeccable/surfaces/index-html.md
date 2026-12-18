@@ -17,7 +17,7 @@ Mode — Operate. Drivers manage two cars and spectators follow live divisions. 
 
 **STORY** — Watch a car, inspect timing, compare results and odds, then edit a bot or setup in the same session.
 
-**FIRST VIEWPORT** — A single top navigation, full 3D feed to the left, moving timing rows to the right and a camera strip underneath. On narrow screens put controls below the track. Give each season page a ruled working area with circuit drawings, comparative bars and scrubbable odds.
+**FIRST VIEWPORT** — Watch race fills the screen. The circuit trail and speed gauge follow the selected car. Timing returns to the working view with top navigation, 3D feed to the left, timing rows to the right and a camera strip underneath. On narrow screens put controls below the track. Give each season page a ruled working area with circuit drawings, comparative bars and scrubbable odds.
 
 **FORM** — seed: none (pinned). Extend Studio across existing routes. “keep the 3d view”, “i like the white”, “remove all cards”, “for markets keep the graph”, “bring back previews of tracks”.
 

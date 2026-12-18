@@ -1,3 +1,4 @@
+import { bindSliders } from './controls.js';
 import { sideView } from './showroom.js';
 import { S } from '../../js/store.js';
 import { esc } from '../../js/fmt.js';
@@ -201,7 +202,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
           .slice(1)
           .map(
             (k) =>
-              `<label class="slider">${k}<input type="range" min="0" max="10" data-key="${k}" value="${draft[k]}"><b>${draft[k]}</b></label>`,
+              `<label class="slider">${k}<input type="range" min="0" max="10" data-key="${k}" value="${draft[k]}"><b aria-hidden="true">${draft[k]}</b></label>`,
           )
           .join('')}
       </div>
@@ -264,14 +265,10 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
         root.querySelector('[data-action=save]').click();
       }
     };
-    root.querySelectorAll('.slider input').forEach(
-      (input) =>
-        (input.oninput = () => {
-          input.nextElementSibling.textContent = input.value;
-          draft[input.dataset.key] = Number(input.value);
-          change();
-        }),
-    );
+    bindSliders(root, (input, value) => {
+      draft[input.dataset.key] = value;
+      change();
+    });
   }
   return {
     update() {

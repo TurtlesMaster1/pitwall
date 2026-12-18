@@ -10,11 +10,12 @@ Open http://localhost:4173/design/studio/ to see the guest landing page. Signed-
 
 ## Trying the preview
 
-- In [Race](http://localhost:4173/design/studio/#race), pick a driver and open Telemetry. The arrows cycle through the field. The other column shows the car ahead, or the runner-up when you follow the leader. Use keys 1–6 for cameras, F for focus and M for sound.
+- [Race](http://localhost:4173/design/studio/#race) fills the window. Watch race also requests browser fullscreen where supported. Move the pointer or tap to reveal the controls. The arrows cycle through drivers. Use keys 1–6 for cameras, F for fullscreen and M for sound.
+- Select Timing or press Escape to return to the timing table. Open Telemetry to compare the selected car with the one ahead, or with the runner-up when following the leader.
 - [Schedule](http://localhost:4173/design/studio/#schedule) shows each circuit with its lap split into equal thirds for orientation. Select a completed race for results or open the odds for the current or next race.
 - In [Standings](http://localhost:4173/design/studio/#standings), select a numeric column to sort. Each bar segment represents one round. Open any entrant to inspect the points and results.
 - In [Markets](http://localhost:4173/design/studio/#markets), scrub the chart with a pointer or the arrow keys. The demo reconstructs early laps before switching to samples from the simulation. Predictions have no cash value or settlement.
-- In My garage, Tab indents a line. Press Escape then Tab to leave the editor. Save with Command-S or Control-S, or download a Python file. Saving never runs or deploys the code.
+- In My garage, Tab indents a line. Press Escape then Tab to leave the editor. Save with Command-S or Control-S, or download a Python file. Saving never runs or deploys the code. Garage and audio sliders follow the pointer freely and settle on whole values. Arrow keys adjust one level at a time.
 
 ## Design checks
 

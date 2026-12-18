@@ -51,11 +51,29 @@
     <section class="screen loading" aria-label="Race broadcast">
       <div id="stage"><div id="map" hidden></div></div>
       <div class="context">
-        <div class="status"><button data-action="division" aria-controls="sessions"></button><span class="badge">Simulation</span></div>
+        <div class="status"><button class="leave" data-action="leave" aria-label="Exit to timing">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12H3m8-8-8 8 8 8"/></svg>Timing</button><button data-action="division" aria-controls="sessions"></button><span class="badge">Simulation</span></div>
         <h1>Classic Circuit</h1>
         <div class="conditions"><span id="lap"></span><span id="weather"></span></div>
       </div>
       <div class="maptools"></div>
+      <div class="onAir">
+        <div class="following">
+          <div class="pilot"><strong></strong><span></span></div>
+          <div class="arrows">
+            <button data-follow="-1" aria-label="Follow previous driver"></button>
+            <button data-follow="1" aria-label="Follow next driver"></button>
+          </div>
+        </div>
+        <div class="gauge">
+          <svg viewBox="0 0 160 112" fill="none" aria-hidden="true">
+            <path class="scaleLine" pathLength="100" d="M12 96A70 70 0 1 1 148 96"/>
+            <path class="needle" pathLength="100" d="M12 96A70 70 0 1 1 148 96"/>
+            <path class="ticks" pathLength="100" d="M21.7 93.5A60 60 0 1 1 138.3 93.5"/>
+          </svg>
+          <strong></strong><span>km/h</span>
+        </div>
+      </div>
       <div class="dock" role="group" aria-label="Camera and playback"></div>
     </section>
     <aside>

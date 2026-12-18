@@ -1,3 +1,4 @@
+import { bindSliders, watchMode } from './controls.js';
 import { account } from './entry.js';
 import { showroom } from './showroom.js';
 import { attachSound, setSoundView, hushSound, setPref, prefs as audio } from '../../js/sound/index.js';
@@ -108,9 +109,16 @@ $('.screen').insertAdjacentHTML(
 const mini = $('.mini svg');
 mini.insertAdjacentHTML('beforeend', '<circle r="19" stroke="white" stroke-width="7"/>');
 const marker = mini.querySelector('circle');
+const trail = mini.querySelector('path').cloneNode();
+trail.setAttribute('pathLength', '100');
+trail.setAttribute('stroke-dasharray', '19 81');
+mini.insertBefore(trail, marker);
+for (const arrow of document.querySelectorAll('[data-follow]')) arrow.innerHTML = icon('arrow');
 const lapPath = mini.querySelector('path');
 const lapLength = lapPath.getTotalLength();
 function pinpoint(c) {
+  trail.setAttribute('stroke-dashoffset', 19 - (100 * c.s) / track.length);
+  trail.style.stroke = c.color;
   const pt = lapPath.getPointAtLength((lapLength * c.s) / track.length);
   marker.setAttribute('cx', pt.x);
   marker.setAttribute('cy', pt.y);
@@ -159,8 +167,7 @@ function start(index) {
       Array.from({ length: 96 }, (_, j) => sim.at(c.s - (96 - j) * 10).v),
     );
   });
-  $('.context button').innerHTML =
-    `<i class="pulse"></i>${divisions[index]}${index === 3 ? '' : ' Race'} ${icon('down')}`;
+  session.innerHTML = `<i class="pulse"></i>${divisions[index]}${index === 3 ? '' : ' Race'} ${icon('down')}`;
   $('#weather').textContent = 'Dry';
   ingest(frame(0));
   select(grid[1].id);
@@ -228,7 +235,7 @@ function dock() {
         .join('') +
       '</div><div>' +
       button('settings', 'Playback settings') +
-      button('expand', 'Toggle focus mode') +
+      button('expand', 'Full screen') +
       '</div>';
   }
   if (!cameraPicker.isConnected) $('.cameras').after(cameraPicker);
@@ -243,7 +250,12 @@ function dock() {
   }
   control('pause', paused ? 'play' : 'pause', paused ? 'Resume' : 'Pause');
   control('sound', detach ? 'sound' : 'muted', detach ? 'Mute sound' : 'Enable sound');
-  control('expand', document.body.classList.contains('focus') ? 'shrink' : 'expand', 'Toggle focus mode');
+  const shrink =
+    document.body.classList.contains('focus') &&
+    (document.fullscreenElement ||
+      !document.fullscreenEnabled ||
+      document.body.classList.contains('window-only'));
+  control('expand', shrink ? 'shrink' : 'expand', shrink ? 'Exit full screen' : 'Full screen');
   for (const el of document.querySelectorAll('.cameras button'))
     el.setAttribute('aria-pressed', String(el.dataset.cam === camera));
   if (detach) hushSound(paused || $('#race').hidden);
@@ -354,7 +366,19 @@ function telemetry() {
       <div class="battery"><label>Battery</label><strong><b></b></strong></div>
       <div class="best"><label>Best lap</label><strong>${time(c.best)}</strong></div>`;
   }
-  $('.speed b').textContent = Math.round(c.v * 3.6);
+  const speed = Math.round(c.v * 3.6);
+  $('.speed b').textContent = speed;
+  if (document.body.classList.contains('focus')) {
+    const hud = $('.onAir');
+    if (hud.dataset.car !== String(c.id)) {
+      hud.dataset.car = c.id;
+      hud.style.setProperty('--team', c.color);
+      $('.pilot span').innerHTML = name(c);
+    }
+    $('.pilot strong').textContent = 'P' + c.pos;
+    $('.gauge strong').textContent = speed;
+    $('.needle').style.strokeDashoffset = 100 - Math.min(100, speed / 3.6);
+  }
   const line = traces
     .get(c.id)
     .map((v, i) => [i * 2, Math.round(54 - v * 0.56)])
@@ -440,10 +464,10 @@ function tick(now) {
 }
 await account(sheet, notify);
 requestAnimationFrame(tick);
-function focusMode() {
-  document.body.classList.toggle('focus');
+const watch = watchMode($('.screen'), () => {
   dock();
-}
+  if (!$('#race').hidden) telemetry();
+});
 const pages = setupPages({ fixture, standings, allTime, schedule, colors, teams, sheet, notify, time });
 let showroomReady = false;
 $('#guide').onclick = () =>
@@ -478,7 +502,7 @@ function route() {
       notify('Car view could not load. Refresh to try again.');
     });
   }
-  if (document.body.classList.contains('focus')) focusMode();
+  watch.set(race);
   toggleSession(false);
   dialog.close();
   $('#race').hidden = !race;
@@ -519,12 +543,13 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (e.key === 'Escape' && document.body.classList.contains('focus')) focusMode();
+  watch.wake();
+  if (e.key === 'Escape' && watch.active()) watch.exit();
   if (e.key === ' ' && e.target === document.body) {
     e.preventDefault();
     $('.dock [data-action=pause]').click();
   }
-  if (e.key === 'f') focusMode();
+  if (e.key === 'f' && !e.repeat) watch.toggle();
   if (e.key === 'm') $('.dock [data-action=sound]').click();
   if (/^[1-6]$/.test(e.key)) switchCamera(Object.keys(cameras)[Number(e.key) - 1]);
 });
@@ -539,10 +564,10 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.cam) return switchCamera(d.cam);
-  if (d.move) {
+  if (d.follow || d.move) {
     const field = S.latest.cars;
-    select(field[(selectedCar().pos - 1 + Number(d.move) + field.length) % field.length].id);
-    $('[data-move="' + d.move + '"]').focus({ preventScroll: true });
+    select(field[(selectedCar().pos - 1 + Number(d.follow || d.move) + field.length) % field.length].id);
+    if (d.move) $('[data-move="' + d.move + '"]').focus({ preventScroll: true });
     return;
   }
   if (d.rail) {
@@ -567,8 +592,10 @@ document.addEventListener('click', (e) => {
       return map.magnify(1 / 1.32);
     case 'center':
       return map.magnify(0);
+    case 'leave':
+      return watch.exit();
     case 'expand':
-      return focusMode();
+      return watch.toggle();
     case 'sound':
       if (detach) {
         detach();
@@ -599,16 +626,12 @@ document.addEventListener('click', (e) => {
         ${Object.entries({ master: 'Volume', engines: 'Engines', fx: 'Effects', music: 'Music' })
           .map(
             ([k, label]) =>
-              `<label class="slider">${label}<input type="range" min="0" max="100" data-volume="${k}" value="${Math.round(audio[k] * 100)}"><b>${Math.round(audio[k] * 100)}</b></label>`,
+              `<label class="slider">${label}<input type="range" min="0" max="100" data-volume="${k}" value="${Math.round(audio[k] * 100)}"><b aria-hidden="true">${Math.round(audio[k] * 100)}</b></label>`,
           )
           .join('')}
         <p>Use the speaker control to turn race audio on or off.</p>`,
       );
-      for (const input of document.querySelectorAll('[data-volume]'))
-        input.oninput = () => {
-          setPref(input.dataset.volume, Number(input.value) / 100);
-          input.nextElementSibling.textContent = input.value;
-        };
+      bindSliders(dialog, (input, value) => setPref(input.dataset.volume, value / 100));
       break;
     case 'pause':
       paused = !paused;

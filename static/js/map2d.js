@@ -113,7 +113,7 @@ function buildPaths() {
 
 function fitView() {
   const r = canvas.getBoundingClientRect(), b = paths.bounds;
-  const pad = 40;
+  const pad = innerWidth <= 1024 ? 22 : 40;
   view.z = Math.min((r.width - pad * 2) / (b.maxx - b.minx), (r.height - pad * 2) / (b.maxy - b.miny));
   view.cx = (b.minx + b.maxx) / 2; view.cy = (b.miny + b.maxy) / 2;
   view.fitted = true; view.user = false;
@@ -357,7 +357,8 @@ function frame(now) {
   while (skids.length && now - skids[0].t > 40000) skids.shift();
   if (skids.length > 6000) skids = skids.slice(-5000);
   const W = fitCanvas(canvas);
-  if (!view.fitted) fitView();
+  // The phone HUD also changes the usable canvas height without a window resize.
+  if (!view.fitted || (!view.user && backdrop && backdrop.h !== W.h)) fitView();
   drawBackdrop(W);
   renderScene(ctx, view.z, cars, now, dt, null, false);
 }

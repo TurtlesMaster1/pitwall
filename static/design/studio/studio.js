@@ -295,9 +295,9 @@ function tick(now) {
     }
     lastStats = now;
   }
+  if (!stats && (camera !== 'map' || $('#race').hidden)) return;
   if (next.race.lap !== S.latest.race.lap)
     addEvent('race', 'New lap', next.cars[0].name + ' leads the field', next.race.lap);
-  if (!stats && (camera !== 'map' || $('#race').hidden)) return;
   ingest(next);
   if ($('#race').hidden) return;
   if (camera === 'map') map.draw(next.cars, S.selected);

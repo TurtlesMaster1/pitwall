@@ -41,6 +41,11 @@ export async function api(path, body, method = body === undefined || body === nu
   const signal = method === "GET" && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined;
   const r = await fetch(S.api + path, { method, headers, signal, body: body != null ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 404 && j.error === "not found" && /^\/api\/(telemetry|timetrial)(?:[/?]|$)/.test(path)) {
+    const e = new Error("This race server doesn't have this feature yet. The server needs an update.");
+    e.status = r.status;
+    throw e;
+  }
   if (!r.ok) { const e = new Error(j.error || r.statusText || "request failed"); e.status = r.status; throw e; }
   return j;
 }

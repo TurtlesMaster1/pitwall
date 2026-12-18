@@ -4198,8 +4198,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"running": bool(out), "cars": out})
         if any(part.startswith(".") for part in path.split("/")):
             return self._send(404, {"error": "not found"})
-        if path == "/config.js" and (os.environ.get("PITWALL_SAME_ORIGIN") == "1" or not os.path.exists(os.path.join(STATIC, "config.js"))):
-            return self._send(200, 'window.PITWALL_API = "";\n', "application/javascript")
+        if path == "/config.js":
+            # A local checkout should use its own API, even with the Vercel config committed.
+            local = self.headers.get("Host", "").lower().split(":")[0] in ("localhost", "127.0.0.1")
+            same_origin = os.environ.get("PITWALL_SAME_ORIGIN", "1" if local else "0")
+            if same_origin == "1" or not os.path.exists(os.path.join(STATIC, "config.js")):
+                return self._send(200, 'window.PITWALL_API = "";\n', "application/javascript")
         if path == "/livery":                                  # the livery designer is its own full-screen page (static/livery.html)
             path = "/livery.html"
         fp = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))

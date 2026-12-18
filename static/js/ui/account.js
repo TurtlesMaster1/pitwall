@@ -35,7 +35,7 @@ export function openLogin(signup = false) {
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
     <p class="err" role="alert" hidden></p>
     <button type="submit" class="btn btn--primary"></button>
-    <p class="muted"><span data-sw></span> <a href="#" data-toggle></a></p></form>`, { label: "Log in" });
+    <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = m.el.querySelector("form");
   let gOn = false, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
   let busy = false, opened = false;
@@ -104,7 +104,7 @@ export function openLogin(signup = false) {
     set(signup);
   });
   f.querySelector("[data-close]").addEventListener("click", m.close);
-  f.querySelector("[data-toggle]").addEventListener("click", (e) => { e.preventDefault(); if (!busy) { f.querySelector(".err").hidden = true; set(!signup); } });
+  f.querySelector("[data-toggle]").addEventListener("click", () => { if (!busy) { f.querySelector(".err").hidden = true; set(!signup); } });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;

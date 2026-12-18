@@ -44,7 +44,7 @@ const buttons = `<div class="row"><button class="btn btn--primary">Watch live</b
 <div class="row"><button class="btn btn--sm">Small</button><button class="btn btn--icon" aria-label="Collapse">${C.icon.chevronL}</button>
 <div class="seg" role="group" aria-label="Tower mode"><button class="on">INT</button><button>LEADER</button><button>TYRES</button></div></div>
 <div class="glass pills" style="align-self:flex-start"><button class="on">Director</button><button>Chase</button><button>TV</button><button>Onboard</button><button>Heli</button><button>Map</button></div>
-<nav class="tabs" aria-label="Example tabs"><a class="on" href="#">Teams</a><a href="#">Cars</a><a href="#">All-time</a><a href="#">v1 legacy</a></nav>`;
+<div class="tabs"><span class="on">Teams</span><span>Cars</span><span>All-time</span><span>Full season</span></div>`;
 
 const meters = `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"><i style="width:68%"></i></span><span class="kv__v">68% ${C.chip("DEPLOY", "ghost")}</span></div>
 <div class="kv"><span class="kv__k">THIS LAP</span><span class="meter"><i style="width:40%;background:var(--text-2)"></i></span><span class="kv__v">1.6 / 4.0 MJ</span></div>

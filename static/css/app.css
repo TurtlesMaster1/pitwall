@@ -21,7 +21,7 @@ body[data-route="live"] .topbar__nav .pills { background: var(--glass); -webkit-
 .navmore__btn[data-on] { background: var(--on); }
 .navmore .menu__list { left: 0; right: auto; min-width: 120px; }
 .navmore .menu__list > [aria-current="page"] { background: var(--on); }
-/* Live page: fewer floating cards. The odds teaser lives on Markets; the car credit stays out of the way. */
+/* Rally also loads this stylesheet and still renders the hidden standings widget. */
 body[data-route="live"] .bc__odds { display: none; }
 .bc__credit { opacity: 0; transition: opacity .2s; }
 .bc:hover .bc__credit { opacity: 1; }
@@ -111,7 +111,6 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .kv .meter > i.tyre--S, .kv .meter > i.tyre--M, .kv .meter > i.tyre--H, .kv .meter > i.tyre--I, .kv .meter > i.tyre--W { border: 0; width: auto; height: 100%; display: block; }
 .bc__cam { position: absolute; left: max(24px, env(safe-area-inset-left, 0px)); bottom: 28px; }
 .bc__credit { position: absolute; right: max(24px, env(safe-area-inset-right, 0px)); bottom: 6px; font-size: 11px; color: rgba(238, 241, 245, .45); }
-.bc__credit a { color: inherit; }
 .bc__mtop, .bc__sheet { display: none; }
 .rclog { list-style: none; margin: 0; padding: 0; }
 .rclog li { display: flex; gap: var(--s-2); padding: 10px var(--s-4); border-top: 1px solid var(--ink-3); font-size: var(--fs-13); }
@@ -169,8 +168,7 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .sech h2 { margin: 0; font-size: var(--fs-24); }
 .sched { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s-3); }
 .rc { padding: 14px; display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: var(--text); transition: border-color var(--t-fast); }
-a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
-.rc[aria-disabled] { cursor: default; }
+a.rc:hover { border-color: var(--line-3); }
 .rc__tm { font-size: var(--fs-20); font-weight: var(--fw-bold); }
 .st { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; font-size: var(--fs-12); font-weight: var(--fw-bold); letter-spacing: var(--label-track); line-height: 1; color: var(--text-2); }
 .st--live { color: var(--alert); }
@@ -196,10 +194,6 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 .cars3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s-4); margin: var(--s-6) 0; }
 .carttl { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-20); }
 .page .card + .card, .page section.card { margin-bottom: var(--s-6); }
-
-/* race */
-.replay-ph { display: flex; gap: var(--s-3); align-items: flex-start; color: var(--text-2); font-size: var(--fs-13); background: var(--ink-2); border-radius: var(--r-3); padding: var(--s-4); }
-.replay-ph code { font-family: var(--mono); font-size: 12px; }
 
 /* docs */
 .doc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s-10); padding: var(--s-8) 0; }
@@ -391,18 +385,6 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 .mk-slip__foot { margin: 0; font-size: var(--fs-12); text-align: center; }
 .mk-slip .err { margin: 0; color: var(--alert); font-size: var(--fs-13); }
 
-/* live page: win-chance widget */
-.bc__odds { position: absolute; right: max(24px, env(safe-area-inset-right, 0px)); top: 72px; width: 236px; padding: 10px 0 6px; text-decoration: none; color: var(--text); display: block; }
-.bc__odds:empty { display: none; }
-.bc__odds .od__h { display: flex; justify-content: space-between; align-items: center; padding: 0 14px 6px; }
-.bc__odds .od__r { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; height: 26px; padding: 0 14px; font-size: var(--fs-14); }
-.bc__odds .od__r .tick { height: 16px; }
-.bc__odds .od__r b { font-variant-numeric: tabular-nums; }
-.bc__odds .od__bar { height: 3px; margin: 0 14px 4px 25px; background: var(--hair-2); border-radius: 2px; overflow: hidden; }
-.bc__odds .od__bar i { display: block; height: 100%; background: var(--team); }
-.bc__odds .od__f { padding: 4px 14px 0; font-size: var(--fs-12); color: var(--text-2); }
-.bc__odds:hover .od__f { color: var(--text); }
-
 @media (max-width: 960px) {
   .mk-grid { grid-template-columns: minmax(0, 1fr); }
   .mk-side { position: static; }
@@ -421,10 +403,6 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   .mk-row__spark { display: none; }
   .mk-row__p b { font-size: var(--fs-20); }
   .mk-slip { left: 0; right: 0; bottom: 0; width: auto; border-radius: var(--r-5) var(--r-5) 0 0; padding: var(--s-4) var(--s-4) calc(var(--s-4) + env(safe-area-inset-bottom, 0px)); }
-  .bc__odds { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 92px); right: max(12px, env(safe-area-inset-right, 0px)); width: 136px; padding: 6px 0 4px; }
-  .bc__odds .od__h { padding: 0 10px 4px; }
-  .bc__odds .od__r { padding: 0 10px; font-size: var(--fs-13); height: 22px; }
-  .bc__odds .od__bar, .bc__odds .od__f { display: none; }
 }
 
 /* camera lock: in the camera bar (desktop), on the car card, and on the phone's top strip */
@@ -493,7 +471,7 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
 
 /* Hide HUD (H): clear everything off the track view. The camera bar, top nav and account stay so it can be turned back on. */
-body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card, body.hud-off .bc__odds,
+body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card,
 body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }
 body.hud-off .bc__mtop > :not(button) { display: none; }
 
@@ -509,7 +487,7 @@ body.hud-off .bc__mtop > :not(button) { display: none; }
 
 /* Leave the middle of the frame clear for the winner. */
 .bc__finish { display: none; }
-.bc.is-finish :is(.bc__lock, .bc__mlock, .bc__top, .bc__card, .bc__battle, .bc__center, .bc__odds, .bc__tower, .bc__sheet, .bc__credit) { display: none; }
+.bc.is-finish :is(.bc__lock, .bc__mlock, .bc__top, .bc__card, .bc__battle, .bc__center, .bc__tower, .bc__sheet, .bc__credit) { display: none; }
 .bc.is-finish .bc__finish {
   display: flex; position: absolute; bottom: max(98px, 13vh); left: 50%; transform: translateX(-50%);
   align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
@@ -534,6 +512,7 @@ body.hud-off .bc.is-finish .bc__finish { display: none; }
 
 /* Account creation and the first drive */
 .auth-form, .first-drive { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .auth-form p, .first-drive p { margin: 0; }
 .auth-form .input { font-size: var(--fs-16); width: 100%; }
 .auth-form [data-g] { display: flex; justify-content: center; min-height: 44px; }
@@ -594,22 +573,3 @@ body.hud-off .bc.is-finish .bc__finish { display: none; }
   .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
 }
 .first-drive .btn--primary, .auth-form .btn--primary { min-height: 44px; }
-
-/* Private race telemetry */
-.tel-controls, .tel-grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
-.tel-controls label { display: grid; gap: 4px; color: var(--text-2); }
-.tel-controls select, .telemetry button[data-lap] { background: var(--ink-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 12px; font: inherit; cursor: pointer; }
-.tel-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(310px, 1fr); }
-.tel-grid svg { display: block; width: 100%; max-height: 440px; background: radial-gradient(var(--ink-2), var(--ink-0)); }
-.tel-grid circle[data-event] { cursor: pointer; }
-.tel-grid circle[data-event]:hover { stroke: white; }
-.tel-list { overflow-y: auto; max-height: 390px; }
-.tel-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 12px; color: var(--text); background: transparent; font: inherit; cursor: pointer; border: 0; border-bottom: 1px solid var(--ink-3); }
-.tel-list span, .tel-laps small { color: var(--text-2); }
-.tel-list strong, .tel-laps .penalized small::after { color: var(--alert); }
-.tel-laps { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 6px; margin-top: 8px; }
-.tel-laps small { display: block; }
-.tel-laps .penalized small::after { content: " ●"; }
-.telemetry button.best[data-lap] { color: #ce9aff; }
-.telemetry button[aria-pressed]:hover, .telemetry button[aria-pressed="true"] { background: var(--line-2); outline: 1px solid var(--text-2); outline-offset: -1px; }
-@media (max-width: 800px) { .tel-grid { grid-template-columns: 1fr; } .tel-list { max-height: 240px; } }

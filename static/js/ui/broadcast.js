@@ -3,7 +3,7 @@
 // and on phones the top-3 strip plus a bottom sheet.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { finale } from "./finale.js";
-import { want, api, setView, getData } from "../net.js";
+import { want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
@@ -69,7 +69,6 @@ export async function mount(el) {
     <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop glass" id="mtop"></div>
-    <a class="bc__odds glass" id="odds" href="/markets" aria-label="Win chances: open the markets"></a>
     <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand or collapse"></button>
       <div class="sheet__tabs" role="tablist"><button data-tab="car" role="tab">Car</button><button data-tab="standings" role="tab">Standings</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab">Race control</button></div>
       <div class="sheet__body" id="sheetbody"></div></div>
@@ -579,32 +578,6 @@ export async function mount(el) {
     paintGfxBtn(mtop.querySelector("[data-gfx]"));
   }
 
-  // ---------------------------------------------------------------- win chance: the market's price (set by the traders)
-  const oddsEl = $("odds");
-  let mkts = [], tOdds = 0, lastPh = null;
-  const loadMk = () => api("/api/markets").then((r) => { mkts = r.markets || []; }).catch(() => {});
-  loadMk();
-  const mkIv = setInterval(() => { if (!document.hidden && mkts.some((m) => m.status === "open")) loadMk(); }, 5000);
-  const slowIv = setInterval(() => { if (!document.hidden) loadMk(); }, 60000);
-  function paintOdds() {
-    const s = S.latest, ph = phase(s), now = performance.now();
-    if (now - tOdds < 900) return; tOdds = now;
-    if (s && ph !== lastPh) { if (lastPh) setTimeout(loadMk, 4000); lastPh = ph; }   // markets open / close with the session
-    const open = mkts.filter((m) => m.status === "open");
-    const m = (ph === "quali" && open.find((x) => x.kind === "pole")) || open.find((x) => x.kind === "race");   // pole during quali
-    let html = "";
-    if (m && s) {
-      const p = Object.fromEntries(m.outcomes.filter((o) => !o.out).map((o) => [o.car, o.p]));
-      const color = Object.fromEntries(m.outcomes.map((o) => [o.car, o.color]));
-      const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 3);
-      if (top.length) html = `<div class="od__h"><span class="label">${m.kind === "pole" ? "Pole chance" : "Win chance"}</span><span class="chip chip--live">LIVE</span></div>`
-        + top.map(([car, v]) => { const [o, n] = carParts(car); const pc = v > 0 && v < 0.005 ? "<1" : Math.round(v * 100);
-          return `<div style="${C.teamStyle(color[car])}"><div class="od__r"><i class="tick"></i><span>${esc(o)}${multiCar() && n ? ` <span class="muted">${esc(n)}</span>` : ""}</span><b>${pc}%</b></div><div class="od__bar"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; }).join("")
-        + `<div class="od__f">Trade it on Markets →</div>`;
-    }
-    if (oddsEl._h !== html) { oddsEl.innerHTML = html; oddsEl._h = html; }
-  }
-
   // Practice can deliver the first car before or after the session check.
   if (PR && new URLSearchParams(location.search).has("first")) {
     history.replaceState(null, "", location.pathname);
@@ -633,7 +606,7 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (now - t1 < 120) return; t1 = now;
-    paint(); paintCenter(); paintMobileTop(); paintOdds(); paintLock(); paintQuality(qBtn); paintPen();
+    paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) { if (sheetTab !== "rc") paintSheet(); } else paintCard();
   };
   subs.push(on("snap", tick));
@@ -666,7 +639,7 @@ export async function mount(el) {
   return () => {
     gone = true;
     setView("none");   // no cars on screen: the feed drops to the standings
-    release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(mkIv); clearInterval(slowIv); banners.clear();
+    release(); subs.forEach((f) => f()); clearInterval(iv); banners.clear();
     window.removeEventListener("keydown", onKey);
     document.body.classList.remove("hud-off");
     finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();

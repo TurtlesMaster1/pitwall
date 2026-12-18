@@ -37,10 +37,10 @@ export async function mount(el, { name }) {
           ${lc ? `<div class="kv"><span class="kv__k">NOW</span><span>P${lc.pos ?? "–"} · lap ${lc.laps ?? 0}</span><span class="kv__v">${C.tyre(lc.tyre)} ${pct(lc.wear)}%</span></div>${lc.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(lc.bat)}%"></i></span><span class="kv__v">${pct(lc.bat)}%</span></div>` : ""}<div class="kv"><span class="kv__k">BEST</span><span>${lap(lc.best)}</span><span></span></div>` : ""}
         </section>`; }).join("")}</div>
       ${t && t.history && t.history.length ? `<section class="card"><h2 class="card__h">Results<small>latest first</small></h2><div class="table-wrap"><table class="tbl tbl--compact"><thead><tr><th class="l">RACE</th><th>POINTS</th><th>TOTAL</th></tr></thead><tbody>
-        ${t.history.slice().reverse().map((h) => `<tr data-href="/race/${esc(h.race_id)}"><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.race_id.slice(0, 10))} · ${esc(raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+        ${t.history.slice().reverse().map((h) => `<tr><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.race_id.slice(0, 10))} · ${esc(raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
   };
   render();
-  const cleanup = mountProfile(intro, name);
+  const cleanup = S.sample ? null : mountProfile(intro, name);
   const iv = setInterval(render, 2000);
-  return () => { clearInterval(iv); cleanup(); };
+  return () => { clearInterval(iv); cleanup?.(); };
 }

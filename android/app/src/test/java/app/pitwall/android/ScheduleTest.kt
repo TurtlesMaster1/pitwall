@@ -24,7 +24,7 @@ class ScheduleTest {
         assertEquals(600.0, s.skewS, 1e-9)                       // server runs 600 s ahead of the phone
         assertEquals("2026-12-06-1630", s.next(1000.0)!!.raceId)
         assertEquals((6300.0 - 600.0) * 1000, s.localMs(6300.0).toDouble(), 1e-6)
-        assertEquals(1980.0, s.races[0].lightsAt, 1e-9)
+        assertEquals(1860.0, s.races[0].lightsAt, 1e-9)  // 900 + 15 min qualifying + 1 min grid
     }
 
     @Test fun cacheRoundTrips() {

@@ -359,7 +359,7 @@ export async function mount(el) {
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
         ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
-        ${c.bat != null ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
+        ${Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
         <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
         ${wheelTemperatures(c, heatHost)}
         ${penRow(c)}

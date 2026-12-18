@@ -155,7 +155,8 @@ def test_livery_upload_serve_remove(server):
     assert me["livery"] == ver
     time.sleep(3.1)
     big = b"\x89PNG\r\n\x1a\n" + os.urandom(300 * 1024)
-    assert put_png(base, big, tok)[0] == 413
+    code, r = put_png(base, big, tok)
+    assert code == 413 and "too large" in r["error"], r                    # the reason reaches the player
     code, r = post(base, "/api/my/livery/remove", {}, tok)
     assert code == 200 and r["livery"] is None
     with pytest.raises(urllib.error.HTTPError):

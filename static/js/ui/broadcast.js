@@ -29,22 +29,25 @@ export async function mount(el) {
   // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
   // viewer asks for it (a camera, or the Map/3D button on phones) or the connection recovers to High
   const lazy3d = S.quality === "low";
-  let v3 = lazy3d ? null : await v3ready(), no3d = !lazy3d && !v3, gone = false, loading3d = false;
+  let v3 = null, no3d = false, gone = false, loading3d = false, cameraRequest = 0;
   document.getElementById("stage").hidden = false;
   let cam = "auto", last3d = "auto", userMap = false, topReady = false;   // userMap: the viewer picked the map (vs. a Low start)
   // the server sends only what this view draws (the sound adds just what the engines read: server.py feed_plan)
   const tellFeed = () => setView(cam === "map" ? "map" : "3d", soundState().playing);
   const setCamMode = async (k, byUser = false) => {
+    const request = ++cameraRequest;
     if (byUser) userMap = k === "map";
     if (k !== "map" && !v3 && !no3d) {
       loading3d = true; repaintTop();
-      v3 = await v3ready();
+      const loaded = await v3ready();
+      if (gone || request !== cameraRequest) return;
       loading3d = false;
-      if (gone) return;
+      v3 = loaded;
       if (v3) setSoundView(v3); else no3d = true;
-      if (byUser ? userMap : userMap || S.quality === "low") { repaintTop(); return; }   // changed its mind meanwhile
+      if (!byUser && S.quality === "low") k = "map";
     }
     if (k !== "map" && !v3) k = "map";
+    if (k === "map") loading3d = false;
     if (k !== "map") last3d = k;
     if (k !== cam) act("cam", { mode: k });
     cam = k;
@@ -128,7 +131,10 @@ export async function mount(el) {
     if (lockBtn._h !== html) { lockBtn.innerHTML = html; lockBtn._h = html; }
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
-  setCamMode(v3 ? "auto" : "map");
+  // Subscribe immediately so the timing tower and controls work during the
+  // Three.js download. A later camera choice wins if the import is still pending.
+  if (!lazy3d) tellFeed();
+  setCamMode(lazy3d ? "map" : "auto");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
@@ -586,7 +592,7 @@ export async function mount(el) {
       if (!mine || S.sample) return;
       stop();
       pick(mine.id);
-      if (v3) setCamMode("chase");
+      if (v3 || loading3d) setCamMode("chase");
       act("first_car_seen");
       C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
     };
@@ -605,7 +611,7 @@ export async function mount(el) {
   let t1 = 0;
   const tick = () => {
     const now = performance.now();
-    if (now - t1 < 120) return; t1 = now;
+    if (t1 && now - t1 < 120) return; t1 = now;
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) { if (sheetTab !== "rc") paintSheet(); } else paintCard();
   };

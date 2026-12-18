@@ -6,6 +6,7 @@ Run:  python3 manage.py init      (creates accounts, once)
 """
 import base64
 import collections
+import functools
 import gzip
 import hashlib
 import hmac
@@ -3693,6 +3694,30 @@ def support_main():
 
 
 # ---------------- HTTP ----------------
+# set_world replaces GEOM on a reveal. Share one immutable wire representation
+# until then, including across viewers that arrive at the same time.
+_track_cache = None
+_track_lock = threading.Lock()
+
+
+def track_response():
+    global _track_cache
+    with _track_lock:
+        geom = GEOM
+        if _track_cache is None or _track_cache[0] is not geom:
+            raw = json.dumps(geom, separators=(",", ":")).encode()
+            tag = f'W/"{hashlib.sha256(raw).hexdigest()}"'
+            _track_cache = (geom, raw, gzip.compress(raw, 6), tag)
+        return _track_cache[1:]
+
+
+# The public JS, CSS and car models are shared across viewers. Key by content
+# so editing a file invalidates it even when its length stays the same.
+@functools.lru_cache(maxsize=80)
+def gzip_static(body):
+    return gzip.compress(body, 6, mtime=0)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -3704,21 +3729,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
-    def _send(self, code, body, ctype="application/json"):
+    def _cache_headers(self, tag):
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", tag)
+        self.send_header("Vary", "Accept-Encoding")
+
+    def _not_modified(self, tag):
+        if self.headers.get("If-None-Match") != tag:
+            return False
+        self.send_response(304)
+        self._cache_headers(tag)
+        self._cors()
+        self.end_headers()
+        return True
+
+    def _send(self, code, body, ctype="application/json", *, etag=None, compressed=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
             body = body.encode()
-        gz = len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
+        gz = (len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
+              and not ctype.startswith(("image/png", "image/jpeg", "image/webp", "video/")))
         if gz:
-            body = gzip.compress(body, 6)
+            if compressed is not None:
+                body = compressed
+            elif etag and len(body) <= 2 * 1024 * 1024:
+                body = gzip_static(body)
+            else:
+                body = gzip.compress(body, 6)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if gz:
             self.send_header("Content-Encoding", "gzip")
-            self.send_header("Vary", "Accept-Encoding")
-        self.send_header("Cache-Control", "no-store")
+        if etag:
+            self._cache_headers(etag)
+        else:
+            if gz:
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Cache-Control", "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -3742,7 +3791,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         if path == "/api/track":
-            return self._send(200, GEOM)
+            raw, compressed, tag = track_response()
+            if not self._not_modified(tag):
+                self._send(200, raw, etag=tag, compressed=compressed)
+            return
         if (path.startswith("/practice/api/") or path == "/api/practice/me") and not PRACTICE and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
         if path.startswith("/practice/api/") and not PRACTICE:   # the practice track's live feed, from the practice server
@@ -4095,9 +4147,17 @@ class Handler(BaseHTTPRequestHandler):
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",
-                     "webp": "image/webp"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
+                     "webp": "image/webp", "mp4": "video/mp4"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
             with open(fp, "rb") as f:
-                return self._send(200, f.read(), ctype + ("; charset=utf-8" if ctype.startswith(("text", "application/j")) else ""))
+                # Revalidate public files on every visit. A hit avoids both the
+                # disk read and gzip. Dynamic config and API responses stay private.
+                stat = os.fstat(f.fileno())
+                tag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+                if self._not_modified(tag):
+                    return
+                if ctype.startswith(("text", "application/j")):
+                    ctype += "; charset=utf-8"
+                return self._send(200, f.read(), ctype, etag=tag)
         self._send(404, {"error": "not found"})
 
     def _export(self):

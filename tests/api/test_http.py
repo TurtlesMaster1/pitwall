@@ -1,4 +1,5 @@
 """A real server process on a temp data dir: v2 endpoints answer, uploads are gated, nothing crashes."""
+import gzip
 import json
 import os
 import shutil
@@ -375,3 +376,30 @@ def test_races_list_keeps_all_history(server):
     everything = get(base, "/api/races?limit=all")["races"]
     assert len(everything) >= 60 and everything == sorted(everything) and default["races"] == everything[-50:]
     assert len(get(base, "/api/races?limit=junk")["races"]) == 50
+
+
+def test_viewer_cache_revalidation(server):
+    base, _ = server
+    for path in ("/api/track", "/assets/car_nova_l2.glb", "/js/main.js"):
+        request = urllib.request.Request(base + path, headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(request, timeout=5) as r:
+            tag = r.headers["ETag"]
+            assert tag and r.headers["Cache-Control"] == "no-cache"
+            assert r.headers["Content-Encoding"] == "gzip"
+            body = gzip.decompress(r.read())
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.headers["ETag"] == tag and r.read() == body
+        request.add_header("If-None-Match", tag)
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(request, timeout=5)
+        assert exc.value.code == 304 and not exc.value.read()
+        request.add_header("If-None-Match", '"old"')
+        with urllib.request.urlopen(request, timeout=5) as r:
+            assert r.status == 200 and r.read()
+    image = urllib.request.Request(base + "/assets/rubber.png", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(image, timeout=5) as r:
+        assert r.headers.get("Content-Encoding") is None
+        assert r.read().startswith(b"\x89PNG")
+    for path in ("/api/snapshot", "/config.js"):
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.headers["Cache-Control"] == "no-store"

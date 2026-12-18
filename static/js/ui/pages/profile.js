@@ -78,7 +78,7 @@ export function mountProfile(el, name) {
       <label class="field">Introduction<textarea class="input" name="about" rows="5" maxlength="1200"></textarea></label>
       <label class="field">Team anthem<input class="input" name="anthem" type="url" maxlength="1024" placeholder="https://example.com/anthem.mp3 or a YouTube link"></label>
       <label class="field">Launch video<input class="input" name="video" type="url" maxlength="1024" placeholder="https://example.com/launch.mp4"></label>
-      <small class="muted">Everything here is public. Use direct HTTPS media links you have permission to share, or YouTube links. Clear a field to remove it. Your anthem also appears on winning race results.</small>
+      <small class="muted">Everything here is public. Use direct HTTPS media links you have permission to share, or YouTube links. Clear a field to remove it. Your anthem plays automatically on the live broadcast as you finish first and appears on race results.</small>
       <div class="row"><button class="btn btn--team">Save team page</button><button type="button" class="btn">Cancel</button></div>
       <span role="alert"></span>
     </form>`;

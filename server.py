@@ -3750,7 +3750,7 @@ class Handler(BaseHTTPRequestHandler):
         elif isinstance(body, str):
             body = body.encode()
         gz = (len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
-              and not ctype.startswith(("image/png", "image/jpeg", "image/webp", "video/")))
+              and not ctype.startswith(("image/png", "image/jpeg", "image/webp", "video/", "audio/")))
         if gz:
             if compressed is not None:
                 body = compressed
@@ -3768,7 +3768,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             if gz:
                 self.send_header("Vary", "Accept-Encoding")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "public, max-age=86400" if ctype == "audio/mpeg" else "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -4148,9 +4148,11 @@ class Handler(BaseHTTPRequestHandler):
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",
-                     "webp": "image/webp", "mp4": "video/mp4"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
+                     "webp": "image/webp", "mp4": "video/mp4", "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
             with open(fp, "rb") as f:
-                # Revalidate public files on every visit. A hit avoids both the
+                if ctype == "audio/mpeg":  # the playlist is fresh for a day
+                    return self._send(200, f.read(), ctype)
+                # Revalidate other public files on every visit. A hit avoids both the
                 # disk read and gzip. Dynamic config and API responses stay private.
                 stat = os.fstat(f.fileno())
                 tag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'

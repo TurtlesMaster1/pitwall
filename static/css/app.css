@@ -483,7 +483,20 @@ body.hud-off .bc__mtop > :not(button) { display: none; }
 .team-media { margin-top: var(--s-3); overflow-wrap: anywhere; }
 .team-media audio, .team-media video { display: block; width: 100%; max-width: 720px; }
 .team-media video { max-height: 60vh; background: #000; }
-.team-media iframe, .bc__finish iframe { display: block; width: 100%; max-width: 720px; aspect-ratio: 16 / 9; border: 0; background: #000; }
+.team-media iframe { display: block; width: 100%; max-width: 720px; aspect-ratio: 16 / 9; border: 0; background: #000; }
+
+/* Keep YouTube anthems visible through the flag and the victory lap. */
+.bc__anthem {
+  position: absolute; top: max(80px, 10vh); right: max(16px, env(safe-area-inset-right));
+  width: clamp(200px, 24vw, 356px); height: 200px; border: 0; border-radius: 10px; background: #000;
+}
+@media (max-width: 760px) {
+  .bc__anthem { top: min(120px, 25vh); right: 12px; }
+}
+@media (max-height: 480px) {
+  .bc__anthem { top: 52px; }
+  .bc.is-finish:has(.bc__anthem) .bc__finish { left: 12px; width: calc(100vw - 248px); transform: none; animation: none; }
+}
 
 /* Leave the middle of the frame clear for the winner. */
 .bc__finish { display: none; }

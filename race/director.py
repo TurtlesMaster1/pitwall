@@ -12,7 +12,6 @@ import os
 
 from race import schedule as SCHED
 from race import standings as ST
-from race import telemetry
 from race.store import Store
 
 LIGHTS_S = 5.0               # five red lights, one per second, then a random hold
@@ -27,11 +26,10 @@ RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # capacity of eac
 
 
 class Director:
-    def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=60.0, results_s=120.0, schedule=None,
+    def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=180.0, results_s=120.0, schedule=None,
                  weather_cells=None, rain_chance=0.35):
         self.S = S
         self.store = Store(data_dir)
-        self.telemetry = {}
         self.laps_total = laps_total
         self.quali_s, self.grid_s, self.results_s = quali_s, grid_s, results_s
         self.schedule = schedule or SCHED       # tests pass their own schedule (same interface)
@@ -202,8 +200,6 @@ class Director:
                 S.event("quali", "%s: lap deleted (track limits)" % c.name, car=c.id)
             self.lap_bad[c.id] = False
         elif self.phase == "race":
-            if c.name not in self.finish and lt is not None:
-                telemetry.car_data(self.telemetry, c)["laps"][str(c.laps)] = round(lt, 3)
             if lt is not None and lt < self.fastest[1]:
                 self.fastest = (c.name, lt)
             if self.flag_t is None:
@@ -462,7 +458,6 @@ class Director:
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
             self.fastest = (None, 1e9)
             self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
-            self.telemetry = {}
             self.phase = "grid"
             self.t_phase = sim.clock()
             self.store.save_race(self.slot["race_id"], "quali", {
@@ -551,7 +546,7 @@ class Director:
               "quali": self.quali, "laps_total": self.laps_total, "last_nominal": getattr(self, "last_nominal", None),
               "recent": self.recent[-12:], "pace_s_km": self.pace_s_km}
         if self.phase == "race":
-            st.update(telemetry=self.telemetry, race_elapsed=sim.t - (self.race_t0 or 0.0), finish=self.finish, finish_laps=self.finish_laps,
+            st.update(race_elapsed=sim.t - (self.race_t0 or 0.0), finish=self.finish, finish_laps=self.finish_laps,
                       fastest=list(self.fastest),
                       flag_elapsed=(self.flag_t - self.race_t0) if self.flag_t is not None else None,
                       order=[{"car": c.name, "owner": c.owner, "laps": c.laps, "progress": sim.timing.progress(c) / self.S.L,
@@ -630,7 +625,6 @@ class Director:
             self.race_t0 = sim.t - st.get("race_elapsed", 0.0)
             # when lights went out (wall clock): the back-to-back schedule estimates the next qualifying from it
             self.t_phase = st.get("t_phase") or (now - st.get("race_elapsed", 0.0))
-            self.telemetry = st.get("telemetry", {})
             self.finish = st.get("finish", {})
             self.finish_laps = st.get("finish_laps", {})
             self.fastest = tuple(st.get("fastest") or (None, 1e9))
@@ -687,11 +681,6 @@ class Director:
             self.save()
 
     def save(self):
-        if self.phase in ("race", "results") and self.slot:
-            try:
-                telemetry.publish(self)
-            except OSError:
-                self.S.traceback.print_exc()
         os.makedirs(self.store.dir, exist_ok=True)
         self.S.save_json(os.path.join(self.store.dir, "director.json"), dict(self.state(), saved_at=self.S.SIM.clock()))
 

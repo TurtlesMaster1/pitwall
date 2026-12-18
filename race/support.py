@@ -96,7 +96,6 @@ class SupportDirector(Director):
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
             self.quali = dict(job.get("quali") or {})
             self.garage = {}
-            self.telemetry = {}
             self.phase = "grid"
             self.t_phase = now
             self.finish, self.finish_laps, self.flag_t, self.race_t0 = {}, {}, None, None

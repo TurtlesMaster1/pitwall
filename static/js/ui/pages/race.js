@@ -1,6 +1,6 @@
-// /race/:id : results, qualifying grid, safety-car and weather timeline, and (later) the replay.
+// /race/:id : results, qualifying grid, safety-car and weather timeline.
 import { addPlayer, getProfile } from "./profile.js";
-import { getData } from "../../net.js";
+import { api, getData } from "../../net.js";
 import * as C from "../components.js";
 import { esc, lap, cap, raceTime, carParts, raceEpoch, day } from "../../fmt.js";
 import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
@@ -24,8 +24,13 @@ export async function mount(el, { id }) {
       <section class="card card--pad"><span class="muted">Results land here when the chequered flag falls. During the race, the GRID tab on the timing tower shows this grid and places gained.</span></section></div></div>`;
     return;
   }
-  let evs = [];
-  try { const e = await getData(`/api/replay/${id}/events`, `events-${id}.json`); evs = Array.isArray(e.data) ? e.data : e.data.events || []; } catch {}
+  let evs = res.events || [];
+  if (!sample) {
+    try {
+      const data = await api(`/api/replay/${id}/events`);
+      evs = Array.isArray(data) ? data : data.events || [];
+    } catch {} // Results are still useful without a race-control log.
+  }
   const win = r.rows[0];
   const timeOfIn = (r, win) => (row) => row.time == null ? (row.classified ? `+${r.laps - row.laps} lap${r.laps - row.laps > 1 ? "s" : ""}` : "DNF")
     : row === win ? fmtTotal(row.time + (row.penalty || 0)) : "+" + (row.time + (row.penalty || 0) - win.time - (win.penalty || 0)).toFixed(3);
@@ -50,7 +55,6 @@ export async function mount(el, { id }) {
         </tbody></table></div></section>` : ""}</div>
       <div class="stack">
         <div data-anthems hidden></div>
-        <section class="card card--pad"><span class="label">Replay</span><div class="replay-ph">${C.icon.code}<span>Full replays and moment links (<code>/race/${esc(id)}?t=&amp;car=</code>) arrive with the replay stream.</span></div></section>
         <section class="card"><h2 class="card__h">Race control<small>safety car, weather, flags</small></h2>${marks.length ? `<ul class="rclog">${marks.map((e) => `<li class="k-${esc(e.kind)}"><span class="faint">${e.lap ? "L" + e.lap : ""}</span>${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Nothing from race control.</div>`}</section>
         ${q && q.grid ? gridCard(q, "Grid", "set by each team's #1 car") : ""}
         ${qc ? gridCard(qc, "F3 grid", "third division") : ""}

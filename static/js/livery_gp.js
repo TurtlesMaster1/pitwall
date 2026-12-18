@@ -633,7 +633,7 @@ function openLogin(signup) {
     <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3-16 letters, numbers or _ · password 8+ characters.</p>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
-    <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <a href="#" data-toggle></a></p></form>`, { label: "Log in" });
+    <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = $("form", m.el);
   const set = (on) => {
     signup = on; $("h2", f).textContent = on ? "Create an account" : "Log in";
@@ -644,7 +644,7 @@ function openLogin(signup) {
   };
   set(signup); f.user.focus();
   $("[data-close]", f).addEventListener("click", m.close);
-  $("[data-toggle]", f).addEventListener("click", (e) => { e.preventDefault(); set(!signup); });
+  $("[data-toggle]", f).addEventListener("click", () => set(!signup));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = $(".err", f);

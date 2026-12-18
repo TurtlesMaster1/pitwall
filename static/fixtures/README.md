@@ -25,7 +25,7 @@ On a v1 server, `js/store.js` estimates `int`/`lead` from track progress and tre
 - Flags: 1 DRS open, 2 deploying, 4 harvesting, 8 in pit lane, 16 retired, 32 penalty.
 - The client asks for `v=3`. If the first message is JSON text (the server doesn't know v3), it reconnects with `v=2`. If the socket fails, it falls back to polling `/api/snapshot`.
 
-## Events (in snapshots, `/api/replay/ID/events`) → `events.json`, `events-<id>.json`
+## Events (in snapshots, `/api/replay/ID/events`) → `events.json`, optional `events` in race results
 
 `{id, t, kind, text, car?, lap?}`. Banner mapping is in `js/ui/broadcast.js` (`bannerFor`). Kinds it styles:
 
@@ -55,7 +55,7 @@ Sending `car` (the car id) lets overtake and deploy banners take that team's col
 | `GET /api/standings?season=all` | `standings-alltime.json` | `{races:n, drivers, constructors}` |
 | `GET /api/races` | `races.json` | `{races:[ids]}` |
 | `GET /api/results?race=ID` | `results/<ID>.json` | `{results:{race_id, type, laps, rows:[{car, owner, laps, time, penalty, progress, best, stops, api, pos, classified, points, fastest_lap}], fastest:{car, time}}, quali:{race_id, times, grid:[{pos, car, owner}]}}` |
-| `GET /api/replay/ID/events` | `events-<ID>.json` | array of events (above) |
+| `GET /api/replay/ID/events` | `results/<ID>.json` → `events` | array of events (above) |
 | `POST /api/my/setup` | — | `{levels:{downforce, drag, battery, tyres, weight}, locked}` |
 | `GET /api/track` | `track.json` | Classic geometry, captured from a local server |
 

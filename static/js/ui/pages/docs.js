@@ -2,8 +2,8 @@
 import { page } from "./common.js";
 import { esc } from "../../fmt.js";
 
-const doc = (el, title, lede, body, side = "") => page(el, `<div class="doc">
-  <aside class="doc__nav">${side || `<a href="/rules">Race rules</a><a href="/docs/api/v3">API v3</a><a href="/docs/api/v2">API v2</a><a href="/docs/api/v1">API v1 (legacy)</a><a href="/design/">Design system</a>`}</aside>
+const doc = (el, title, lede, body) => page(el, `<div class="doc">
+  <aside class="doc__nav"><a href="/rules">Race rules</a><a href="/docs/api/v3">API v3</a><a href="/docs/api/v2">API v2</a><a href="/docs/api/v1">API v1 (legacy)</a></aside>
   <article class="doc__body"><h1>${title}</h1><p class="lede">${lede}</p>${body}</article></div>`);
 
 export function rules(el) {
@@ -76,7 +76,7 @@ def drive(state):
     ["me.road_grip and me.wetness", "multiplier and fraction", "Surface on your current line. grip_now includes tyre, surface and aerodynamic effects."],
     ["ahead[i].lines", "right, center, left", "Each has grip, wetness, rubber and marbles. The centre values also appear directly on each ahead point. Updated twice per second."]])}
   <h2>Private testing</h2>
-  <p>From the <a href="https://github.com/siddharthahiremath/pitwall/tree/codex/api-v3">v3 repository</a>, run <code>python3 test_drive.py my_bot.py previous.py</code>. Open <code>data/private-test/comparison.html</code> to see speed, temperatures, grip and time gained by corner. Omit the second file to race your personal best. This runs locally without a sandbox. Only use your own trusted files.</p>
+  <p>From the <a href="https://github.com/siddharthahiremath/pitwall">Pitwall repository</a>, run <code>python3 test_drive.py my_bot.py previous.py</code>. Open <code>data/private-test/comparison.html</code> to see speed, temperatures, grip and time gained by corner. Omit the second file to race your personal best. This runs locally without a sandbox. Only use your own trusted files.</p>
   <p>Existing v1 and v2 scripts keep their control rules. All divisions race with the same physics. For the full state, team memory, setup and manual service fields see <a href="/docs/api/v2">API v2</a>.</p>`);
 }
 

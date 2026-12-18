@@ -41,8 +41,6 @@ from race import setup as SETUP
 from race import weather as WX
 from botapi.controls import parse_v2
 from race import dynamics as DYN
-from race import timetrial as TT
-from race import telemetry
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data")   # never committed: accounts, sessions, scripts, stats
@@ -2163,8 +2161,6 @@ class Sim:
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
                 c.penalty += pen
-                if self.director is not None:
-                    telemetry.penalty(self.director.telemetry, c, pen)
                 event("penalty", "%s: track limits, all four wheels off at %d m, +%.0f s%s" % (c.name, c.s, pen, c.owed_note()), car=c.id)
 
     def rank(self):
@@ -3516,107 +3512,6 @@ def write_practice_script(user, code):
     os.replace(tmp, fp)
 
 
-# ---------------- time trial (race/timetrial.py) ----------------
-# One track per type for the week; each run drives a team's script alone in a subprocess (one run at a time).
-TT_ON = os.environ.get("PITWALL_TIMETRIAL", "1") == "1"   # PITWALL_TIMETRIAL=0: no runs, no endpoints
-TT_DIR = os.path.join(DATA_DIR, "timetrial")
-TT_TIMEOUT = float(os.environ.get("PITWALL_TIMETRIAL_TIMEOUT", "600"))   # wall-clock seconds one run may take
-TT_QUEUE_MAX = 20
-TT_JOBS = collections.deque()   # (user, type) waiting their turn
-TT_STATE = {"running": None}    # (user, type) on track now
-TT_LAST = {}                    # user -> their last run's result
-TT_LOCK = threading.Lock()
-TT_WAKE = threading.Event()
-
-
-def tt_child(*args):
-    """Run `python -m race.timetrial <args>` with the time trial's data dir; -> its last stdout line as JSON."""
-    env = {k: v for k, v in os.environ.items()
-           if k == "PITWALL_TRACK_SECRET" or not any(x in k for x in ("TOKEN", "SECRET", "LAUNCH_AT", "NONSTOP", "GRID_START", "QUALI", "DIST_FIX", "DEMO", "WEBHOOK"))}
-    env.update(PITWALL_DATA=TT_DIR, PITWALL_PRACTICE="0", PITWALL_SUPPORT="0", PITWALL_CARS="1",
-               PITWALL_ACCOUNTS_FILE=ACCOUNTS_FILE, PITWALL_PRACTICE_SETUPS=os.path.join(DATA_DIR, "setups"),
-               PITWALL_TIMETRIAL_TIMEOUT=str(TT_TIMEOUT))
-    cmd = [sys.executable, "-m", "race.timetrial"] + list(args)
-    if sys.platform != "win32":
-        cmd = ["nice", "-n", "10"] + cmd
-    try:
-        p = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=TT_TIMEOUT + 60)
-        if p.returncode:
-            print("time trial %s failed (%s):\n%s" % (" ".join(args[:3]), p.returncode, p.stderr[-2000:]), flush=True)
-            return {"error": "the run crashed, race control has the details"}
-        lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
-        return json.loads(lines[-1]) if lines else {"error": "the run crashed"}
-    except subprocess.TimeoutExpired:
-        return {"error": "the run took too long"}
-    except Exception as e:
-        return {"error": "the run crashed: %s" % e}
-
-
-def tt_submit(user, ttype, code):
-    """Queue a run of `code` on this week's `ttype` track. -> None, or why not."""
-    with TT_LOCK:
-        if (TT_STATE["running"] or ("",))[0] == user or any(u == user for u, _ in TT_JOBS):
-            return "you already have a run on track or waiting"
-        if len(TT_JOBS) >= TT_QUEUE_MAX:
-            return "the time trial queue is full, try again in a few minutes"
-        os.makedirs(os.path.join(TT_DIR, "bots"), exist_ok=True)
-        fp = os.path.join(TT_DIR, "bots", user + ".py")
-        with open(fp + ".tmp", "w") as f:
-            f.write(code)
-        os.replace(fp + ".tmp", fp)
-        TT_JOBS.append((user, ttype))
-    TT_WAKE.set()
-    return None
-
-
-def tt_worker():
-    """Race server: run the queued time trials one by one; build the week's tracks when someone first looks."""
-    while True:
-        TT_WAKE.wait()
-        TT_WAKE.clear()
-        try:
-            week = TT.week_of(time.time())
-            if not all(os.path.exists(TT.track_path(TT_DIR, week, t)) for t in TT.TYPES):
-                tt_child("tracks", week)
-            while True:
-                with TT_LOCK:
-                    if not TT_JOBS:
-                        break
-                    user, ttype = TT_STATE["running"] = TT_JOBS.popleft()
-                week = TT.week_of(time.time())
-                res = tt_child("run", week, ttype, user, os.path.join(TT_DIR, "bots", user + ".py"))
-                if isinstance(res.get("time"), (int, float)):
-                    res["pb"] = TT.record(TT_DIR, week, ttype, user, res["time"])
-                with TT_LOCK:
-                    TT_LAST[user] = dict(res, type=ttype, week=week, at=time.time())
-                    TT_STATE["running"] = None
-        except Exception:
-            traceback.print_exc()
-            with TT_LOCK:
-                TT_STATE["running"] = None
-
-
-def tt_view(user, week=None):
-    """GET /api/timetrial: the week's three tracks and boards, the queue and (logged in) my last run."""
-    now = time.time()
-    week = week if week and TT.WEEK_RE.match(week) else TT.week_of(now)
-    board = TT.load_board(TT_DIR, week)
-    with TT_LOCK:
-        queue = [u for u, _ in TT_JOBS]
-        running = TT_STATE["running"]
-        last = TT_LAST.get(user) if user else None
-    info = [TT.track_info(TT_DIR, week, t) for t in TT.TYPES]
-    if week == TT.week_of(now) and None in info:
-        TT_WAKE.set()   # a new week: the worker builds its tracks
-    out = {"week": week, "current": TT.week_of(now), "resets_at": TT.resets_at(now), "laps": TT.LAPS,
-           "tracks": [dict(i or {}, type=t, board=TT.ranked(board, t)) for t, i in zip(TT.TYPES, info)],
-           "running": {"team": running[0], "type": running[1]} if running else None, "queue": len(queue)}
-    if user:
-        out["me"] = {"running": bool(running and running[0] == user),
-                     "queued": queue.index(user) + 1 if user in queue else None, "last": last}
-    return out
-
-
 # ---------------- Race B (race/support.py) ----------------
 def support_supervisor(f3=False):
     """Race server: keep the Race B server running (restart it if it dies)."""
@@ -3870,20 +3765,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         f3 = path.startswith(("/f3/api/", "/api/f3/"))
-        if path == "/api/telemetry" and not SUPPORT and not PRACTICE:
-            user = session_user(self)
-            if not user:
-                return self._send(401, {"error": "log in first"})
-            selected = parse_qs(urlparse(self.path).query).get("race", [None])[0]
-            data = telemetry.view({"F1": DATA_DIR, "F2": SUPPORT_DIR, "F3": F3_DIR}, user, selected)
-            if data is None:
-                return self._send(404, {"error": "No telemetry for this race"})
-            return self._send(200, data)
-        if path == "/api/timetrial" and not SUPPORT and not PRACTICE:
-            if not TT_ON:
-                return self._send(404, {"error": "the time trial is closed"})
-            week = (parse_qs(urlparse(self.path).query).get("week") or [""])[0]
-            return self._send(200, tt_view(session_user(self), week))
         if path == "/api/divisions" and not SUPPORT and not PRACTICE:
             state = load_json(os.path.join(DATA_DIR, "divisions.json"), {})
             return self._send(200, {k: state.get(k) for k in ("teams", "changes", "race_id")})
@@ -4525,7 +4406,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, profile)
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
-        if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot", "/api/timetrial/run"):
+        if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot"):
             # Serialize saves for this account only. The first-lap form may still
             # be open when the player deploys a custom script in another tab.
             with SCRIPT_SAVES.setdefault(user, threading.Lock()):
@@ -4574,33 +4455,6 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self._send(200, {"ok": True})
-        if path == "/api/timetrial/run":   # {type, code} (no code: my race script): a solo run on this week's track
-            if not TT_ON:
-                return self._send(404, {"error": "the time trial is closed"})
-            if benched(user):
-                return self._send(403, {"error": "your team is benched: verify your account with Google (menu, top right) to race again"})
-            ttype = data.get("type")
-            if ttype not in TT.TYPES:
-                return self._send(400, {"error": "type must be one of: %s" % ", ".join(TT.TYPES)})
-            code = data.get("code")
-            if code is None:
-                fp = bot_path(user)
-                if not os.path.exists(fp):
-                    return self._send(400, {"error": "you have no race script yet: paste one in"})
-                with open(fp) as f:
-                    code = f.read()
-            if not isinstance(code, str) or not code.strip():
-                return self._send(400, {"error": "empty script"})
-            if len(code) > MAX_CODE:
-                return self._send(400, {"error": "script too large (200 KB max)"})
-            try:
-                compile(code, user + ".py", "exec")
-            except SyntaxError as e:
-                return self._send(400, {"error": "SyntaxError line %s: %s" % (e.lineno, e.msg)})
-            why = tt_submit(user, ttype, code)
-            if why:
-                return self._send(429, {"error": why})
-            return self._send(200, tt_view(user))
         if path == "/api/my/bot" and benched(user):
             return self._send(403, {"error": "your team is benched: verify your account with Google (menu, top right) to race again"})
         if path == "/api/my/bot":
@@ -5216,8 +5070,6 @@ def main():
     threading.Thread(target=stats_saver, daemon=True).start()
     if v2 and PRACTICE_ON:
         threading.Thread(target=practice_supervisor, daemon=True).start()
-    if TT_ON:
-        threading.Thread(target=tt_worker, daemon=True).start()
     if v2 and SUPPORT_ON:
         for f3 in (False, True):
             threading.Thread(target=support_supervisor, args=(f3,), daemon=True).start()

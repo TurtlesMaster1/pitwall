@@ -14,10 +14,6 @@ Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes 
 
 The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. Qualifying then sets starting order within persistent divisions. One classified podium by either car promotes the team one level at the next grid after results are available. Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
 
-## Time trial
-
-The site's **Time trial** page has one power, one technical and one flowing track each week (new tracks and an empty board every Monday 00:00 Pacific). **Run my race script** drives your script alone for an out lap and three timed laps. A lap that leaves the track is deleted; your fastest valid lap is ranked. `PITWALL_TIMETRIAL=0` turns it off on a server.
-
 ## Private testing
 
 Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit with the same starting conditions for each file.
@@ -44,7 +40,7 @@ The main server manages both support processes. F2 keeps the existing Race B fil
    script first loads in its own sandbox and drives one tick of the live race: if it fails to load, crashes,
    or takes over 8 s, the deploy is rejected with the error and your old script keeps driving. `state["me"]["car_number"]` (1–2) lets one script give each
    car a different job, and `teammate` marks your other cars in `state["cars"]`.
-4. Click your car to see its telemetry, onboard camera, lidar and your `print()` output.
+4. Click your car to see its speed, tyre wear, onboard camera, lidar and your `print()` output.
    Only you can see your own logs and code.
 
 ## Direct controls

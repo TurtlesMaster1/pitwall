@@ -2,7 +2,7 @@
 import { S, on, phase, serverNow } from "../../store.js";
 import { getData, want } from "../../net.js";
 import * as C from "../components.js";
-import { at, at as clockAt, until, esc, hhmm, countdown, cap, raceTime, seasonName, carLabel } from "../../fmt.js";
+import { at, at as clockAt, until, esc, countdown, cap, seasonName, carLabel } from "../../fmt.js";
 import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
 
 const TYPE_META = { classic: "4.73 km · the original track", power: "Long straights, big stops", technical: "Tight and twisty", flowing: "Fast sweepers",
@@ -22,7 +22,15 @@ export async function mount(el) {
   if (sample && sched.now) { const d = Math.round((Date.now() / 1000 - sched.now) / 5400) * 5400; /* keep fixture times on the 90-minute grid */ for (const r of races) { r.quali_at += d; r.reveal_at += d; } sched.now += d; }
   const now0 = sched.now || Date.now() / 1000;
   const resultsB = {}, resultsF3 = {};
-  const loadResults = (rs) => Promise.all(rs.filter((r) => !(r.race_id in results)).map((r) => getData("/api/results?race=" + r.race_id, `results/${r.race_id}.json`).then((x) => { results[r.race_id] = x.data.results || x.data; if (x.data.f3) resultsF3[r.race_id] = x.data.f3; if (x.data.race_b) resultsB[r.race_id] = x.data.race_b; }).catch(() => {})));
+  const loadResults = (rs) => Promise.all(rs.filter((r) => !(r.race_id in results)).map(async ({ race_id: id }) => {
+    try {
+      const { data } = await getData("/api/results?race=" + id, `results/${id}.json`);
+      const result = data.results || data;
+      if (result.rows) results[id] = result;
+      if (data.f3) resultsF3[id] = data.f3;
+      if (data.race_b) resultsB[id] = data.race_b;
+    } catch {} // Leave the card unlinked until results are available.
+  }));
   const isDone = (r, now) => queue ? r.state === "done" : r.quali_at + 75 * 60 < now;
   await loadResults(races.filter((r) => isDone(r, now0)));
   try { season = (await getData("/api/standings", "standings.json")).data; } catch {}
@@ -62,7 +70,10 @@ export async function mount(el) {
       const lead = live && s ? s.cars.find((c) => c.pos === 1) : null;
       const runner = res && res.rows && res.rows[1];
       const qt = live && ph !== "quali" && s && s.quali ? s.quali : {}, pole = Object.keys(qt).sort((a, b) => qt[a] - qt[b])[0];
-      return `<a class="rc card${live ? " card--on" : ""}" href="${res || (live && ph !== "quali") ? "/race/" + r.race_id : live ? "/" : "#"}"${!res && !live ? ' aria-disabled="true" tabindex="-1"' : ""}>
+      const hasGrid = live && ["grid", "race"].includes(ph);
+      const href = res || hasGrid ? "/race/" + encodeURIComponent(r.race_id) : live ? "/" : null;
+      const tag = href ? "a" : "div";
+      return `<${tag} class="rc card${live ? " card--on" : ""}"${href ? ` href="${href}"` : ""}>
         <div class="row-between"><span class="rc__tm">${live && queue && r.end_at ? "ends ~" + at(r.end_at) : ap(r, r.quali_at)}</span>${status}</div>${map}
         <div><div class="rc__ty">${esc(r.name || cap(r.type))}</div><div class="muted rc__meta">${esc(r.name ? trackLine(r) : r.type === "classic" ? TYPE_META.classic : res && res.length_km ? res.length_km + " km" : TYPE_META[r.type] || "")}</div></div>
         ${win ? `<div class="rc__win" style="${C.teamStyle(teamColor(win.owner))}"><i class="tick"></i><b>${esc(carLabel(win.car))}</b> won${runner && runner.time != null && win.time != null ? ` by ${(runner.time - win.time).toFixed(1)} s` : ""}</div>` : ""}
@@ -70,7 +81,7 @@ export async function mount(el) {
         ${resultsF3[r.race_id] && resultsF3[r.race_id].rows && resultsF3[r.race_id].rows[0] ? `<div class="rc__win muted" style="${C.teamStyle(teamColor(resultsF3[r.race_id].rows[0].owner))}"><i class="tick"></i>F3: <b>${esc(carLabel(resultsF3[r.race_id].rows[0].car))}</b></div>` : ""}
         ${lead ? `<div class="rc__win" style="${C.teamStyle(lead.color)}"><i class="tick"></i><b>${esc(carLabel(lead))}</b> leads</div>` : ""}
         ${pole ? `<div class="rc__win muted" style="${C.teamStyle(teamColor(pole.split("#")[0]))}"><i class="tick"></i><b>${esc(carLabel(pole))}</b> on pole · see the grid</div>` : ""}
-      </a>`;
+      </${tag}>`;
     }).join("");
     const cons = season && season.constructors ? season.constructors.slice(0, 3) : [];
     main.innerHTML = `<section class="hero">${hero}${nextCard}</section>
@@ -83,7 +94,6 @@ export async function mount(el) {
   render();
   main.addEventListener("click", (e) => {
     if (e.target.closest("[data-setup]")) import("../account.js").then((m) => m.openSetup());
-    const a = e.target.closest('a[aria-disabled="true"]'); if (a) e.preventDefault();
   });
   const iv = setInterval(render, 1000);
   const iv2 = setInterval(async () => {   // pick up reveals (name, map) without a reload

@@ -126,7 +126,7 @@ function describe(target) {
   return o;
 }
 document.addEventListener("click", (e) => {
-  if (!(e.target instanceof Element) || e.target.closest(".lab, .CodeMirror-hints")) return;
+  if (!(e.target instanceof Element)) return;
   track("click", { ...describe(e.target), x: Math.round(e.clientX), y: Math.round(e.clientY), sy: Math.round(scrollY), vw: innerWidth, vh: innerHeight });
 }, { capture: true, passive: true });
 const KEYS = new Set(["1", "2", "3", "4", "5", "m", "t", "l", "s", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "]);

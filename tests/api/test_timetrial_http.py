@@ -15,3 +15,6 @@ def test_timetrial_api(server):
     code, r = post(base, "/api/timetrial/run", {"type": "power"}, tok)
     assert code == 400 and "race script" in r["error"]          # no race script yet, none pasted
     assert post(base, "/api/timetrial/run", {"type": "power", "code": "def drive(:"}, tok)[0] == 400
+    code, view = post(base, "/api/timetrial/run", {"type": "power", "code": "def drive(state): return {}"}, tok)
+    assert code == 200, view
+    assert view["me"]["queued"] == 1 or view["me"]["running"]

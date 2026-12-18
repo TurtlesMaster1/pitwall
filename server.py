@@ -42,6 +42,7 @@ from race import weather as WX
 from botapi.controls import parse_v2
 from race import dynamics as DYN
 from race import timetrial as TT
+from race import telemetry
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data")   # never committed: accounts, sessions, scripts, stats
@@ -2162,6 +2163,8 @@ class Sim:
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
                 c.penalty += pen
+                if self.director is not None:
+                    telemetry.penalty(self.director.telemetry, c, pen)
                 event("penalty", "%s: track limits, all four wheels off at %d m, +%.0f s%s" % (c.name, c.s, pen, c.owed_note()), car=c.id)
 
     def rank(self):
@@ -3867,6 +3870,15 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         f3 = path.startswith(("/f3/api/", "/api/f3/"))
+        if path == "/api/telemetry" and not SUPPORT and not PRACTICE:
+            user = session_user(self)
+            if not user:
+                return self._send(401, {"error": "log in first"})
+            selected = parse_qs(urlparse(self.path).query).get("race", [None])[0]
+            data = telemetry.view({"F1": DATA_DIR, "F2": SUPPORT_DIR, "F3": F3_DIR}, user, selected)
+            if data is None:
+                return self._send(404, {"error": "No telemetry for this race"})
+            return self._send(200, data)
         if path == "/api/timetrial" and not SUPPORT and not PRACTICE:
             if not TT_ON:
                 return self._send(404, {"error": "the time trial is closed"})
@@ -4509,7 +4521,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, profile)
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
-        if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot"):
+        if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot", "/api/timetrial/run"):
             # Serialize saves for this account only. The first-lap form may still
             # be open when the player deploys a custom script in another tab.
             with SCRIPT_SAVES.setdefault(user, threading.Lock()):

@@ -1,6 +1,6 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
-// and on phones the top-3 strip plus a bottom sheet.
+// and on phones a compact control bar and expandable live timing.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
@@ -19,7 +19,7 @@ import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel
 import { onGraphics } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
-const MOBILE = matchMedia("(max-width: 760px)");
+const MOBILE = matchMedia("(max-width: 1024px)");
 const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
 const ROW_H = 24;
 
@@ -29,7 +29,7 @@ export async function mount(el) {
   const release = want();
   const subs = [];
   // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
-  // viewer asks for it (a camera, or the Map/3D button on phones) or the connection recovers to High
+  // viewer chooses a camera or the connection recovers to High
   const lazy3d = S.quality === "low";
   let v3 = null, no3d = false, gone = false, loading3d = false, cameraRequest = 0;
   document.getElementById("stage").hidden = false;
@@ -45,7 +45,12 @@ export async function mount(el) {
       if (gone || request !== cameraRequest) return;
       loading3d = false;
       v3 = loaded;
-      if (v3) setSoundView(v3); else no3d = true;
+      if (v3) setSoundView(v3);
+      else {
+        no3d = true;
+        camBar.querySelectorAll('[data-cam]:not([data-cam="map"])').forEach(b => { b.disabled = true; });
+        if (byUser) C.toast("3D unavailable. Showing the map.");
+      }
       if (!byUser && S.quality === "low") k = "map";
     }
     if (k !== "map" && !v3) k = "map";
@@ -63,7 +68,7 @@ export async function mount(el) {
   // a Low start put this viewer on the map; once the connection is good enough for High, give it the broadcast back
   const upgrade3d = () => { if (S.quality === "high" && cam === "map" && !userMap && !no3d && !loading3d) setCamMode(last3d); };
 
-  el.innerHTML = `<div class="bc">
+  el.innerHTML = `<div class="bc bc--race">
     <div class="bc__scrim"></div>
     <div class="bc__tower glass" id="tower"></div>
     <div class="bc__top"><div class="bc__pillslot" id="pill"></div><div class="bc__banner" id="banner"></div><div class="bc__pen glass" id="penclock" role="status" hidden></div></div>
@@ -73,9 +78,17 @@ export async function mount(el) {
     <div class="bc__card glass" id="card" hidden></div>
     <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
-    <div class="bc__mtop glass" id="mtop"></div>
-    <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand or collapse"></button>
-      <div class="sheet__tabs" role="tablist"><button data-tab="car" role="tab">Car</button><button data-tab="standings" role="tab">Standings</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab">Race control</button></div>
+    <div class="bc__mtop" id="mtop">
+      <div class="bc__status glass" id="mstatus"></div>
+      <div class="bc__tools glass">
+        <button data-view aria-expanded="false" aria-controls="cam">View ${C.icon.chevronD}</button>
+        <button class="bc__msnd" data-snd aria-haspopup="dialog" aria-expanded="false"></button>
+        <button class="bc__msnd" data-gfx aria-haspopup="dialog" aria-expanded="false"></button>
+      </div>
+      <button class="bc__mlock glass" data-lock aria-label="Unlock camera" hidden></button>
+    </div>
+    <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand live timing" aria-expanded="false" aria-controls="sheetbody"></button>
+      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Standings</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
       <div class="sheet__body" id="sheetbody"></div></div>
   </div>`;
   const $ = (id) => el.querySelector("#" + id);
@@ -85,8 +98,8 @@ export async function mount(el) {
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
     if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
     if (e.target.closest("[data-q]")) return cycleQuality();
-    if (e.target.closest("[data-hud]")) return toggleHud();
-    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam, true);
+    if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
+    const b = e.target.closest("[data-cam]"); if (b) { closeView(); setCamMode(b.dataset.cam, true); }
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames; it doesn't change how the 3D picture is drawn
   const qBtn = camBar.querySelector("[data-q]");
@@ -141,7 +154,7 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- tower
   const towerEl = $("tower");
-  let towerMode = "int", towerPicked = false, collapsed = MOBILE.matches ? false : localStorage.getItem("pw_tower") === "min";
+  let towerMode = "int", towerPicked = false, collapsed = localStorage.getItem("pw_tower") === "min";
   const rowEls = new Map(), flashes = new Map();
   towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
@@ -224,6 +237,7 @@ export async function mount(el) {
     if (!s) { towerEl.hidden = true; return; }
     const ph = phase(s), inQ = ph === "quali" || PR;
     loadGrid(s);
+    if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
@@ -241,12 +255,10 @@ export async function mount(el) {
       ? (sc ? `<span>SC</span>` : `<span class="label">${PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
       : PR ? `<span class="label">BEST LAPS</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
-    if (mode === "grid" && !collapsed && !MOBILE.matches) return paintGridTower(s, mine);
-    let list = rows;
-    if (MOBILE.matches) list = rows.filter((c, i) => i < 3 || mine.has(c.id) || c.id === S.selected);
-    twl.style.height = list.length * ROW_H + "px";
+    if (mode === "grid" && !collapsed) return paintGridTower(s, mine);
+    twl.style.height = rows.length * ROW_H + "px";
     const seen = new Set(), now = performance.now();
-    list.forEach((c, i) => {
+    rows.forEach((c, i) => {
       seen.add(c.id);
       const [o, n] = carParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
@@ -268,7 +280,7 @@ export async function mount(el) {
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     // team points (v1 style, live): only when players run several cars
     let foot = "";
-    if (!collapsed && !MOBILE.matches && multiCar() && rows.length) {
+    if (!collapsed && multiCar() && rows.length) {
       foot = `<div class="tower__foot"><span>${esc(s.race?.type ? cap(s.race.type) : "Classic")} · ${rows.length} cars</span><span>${s.weather && s.weather.wetness > 0.05 ? "wet " + pct(s.weather.wetness) + "%" : ""}</span></div>`;
     }
     if (twt._h !== foot) { twt.innerHTML = foot; twt._h = foot; }
@@ -526,23 +538,54 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- mobile: top strip + sheet
   const sheet = $("sheet"), sheetBody = $("sheetbody");
-  let sheetTab = "standings", sheetOpen = false;
-  sheet.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-tab]");
-    if (t) { sheetTab = t.dataset.tab; sheetOpen = true; paintSheet(); }
-    if (e.target.closest(".sheet__handle")) { sheetOpen = !sheetOpen; paintSheet(); }
-    const r = e.target.closest(".trow[data-id]");
-    if (r && r.dataset.id) { pick(+r.dataset.id); sheetTab = "car"; paintSheet(); }
+  const handle = sheet.querySelector(".sheet__handle");
+  let sheetTab = "standings", sheetOpen = false, startY = null, dragged = false;
+  function showSheet(open, tab = sheetTab) {
+    if (tab !== sheetTab || !open) sheetBody.scrollTop = 0;
+    sheetTab = tab;
+    sheetOpen = open;
+    sheet.classList.toggle("is-open", open);
+    handle.setAttribute("aria-expanded", String(open));
+    handle.setAttribute("aria-label", open ? "Collapse live timing" : "Expand live timing");
+    paintSheet();
+  }
+  // Capture the drag even if the finger leaves the grip. A plain tap toggles it too.
+  handle.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    dragged = false;
+    startY = e.clientY;
+    handle.setPointerCapture(e.pointerId);
   });
-  sheet.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintSheet(); } });
+  handle.addEventListener("pointercancel", () => { startY = null; });
+  handle.addEventListener("pointerup", e => {
+    if (!e.isPrimary || startY == null) return;
+    const dy = e.clientY - startY;
+    startY = null;
+    dragged = Math.abs(dy) > 24;
+    if (dragged) showSheet(dy < 0);
+  });
+  handle.addEventListener("click", e => { if (!dragged || !e.detail) showSheet(!sheetOpen); });
+  sheet.addEventListener("click", e => {
+    const t = e.target.closest("[data-tab]");
+    if (t) return showSheet(!sheetOpen || t.dataset.tab !== sheetTab, t.dataset.tab);
+    if (e.target.closest("[data-lock]")) { toggleLock(); return paintSheet(); }
+    if (e.target.closest('[data-act="script"]')) return PR ? openPractice() : openScript();
+    const r = e.target.closest(".trow[data-id]");
+    if (r && r.dataset.id) { pick(+r.dataset.id); showSheet(true, "car"); }
+  });
   function paintSheet() {
-    sheet.classList.toggle("is-open", sheetOpen);
-    sheet.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === sheetTab); b.setAttribute("aria-selected", String(b.dataset.tab === sheetTab)); });
+    // Keep the tap target alive between a press and the click as timing updates arrive.
+    if (!MOBILE.matches || sheetBody.matches(":active")) return;
     const s = S.latest;
-    if (!s) { sheetBody.innerHTML = ""; return; }
-    const gridOk = hasGrid(s), gt = sheet.querySelector('[data-tab="grid"]');
-    if (gt.hidden === gridOk) gt.hidden = !gridOk;
+    const gridOk = s && hasGrid(s);
+    sheet.querySelector('[data-tab="grid"]').hidden = !gridOk;
     if (sheetTab === "grid" && !gridOk) sheetTab = "standings";
+    sheet.querySelectorAll("[data-tab]").forEach(b => {
+      const active = b.dataset.tab === sheetTab;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    if (!s) { sheetBody.replaceChildren(); sheetBody._h = null; return; }
     let html = "";
     if (sheetTab === "grid") {
       const mine = new Set(myCars().map((c) => c.id)), g = gridRows(s), racing = phase(s) === "race" || phase(s) === "results";
@@ -556,39 +599,67 @@ export async function mount(el) {
         return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
-      paintCard(true);
-      html = `<div class="bc__mcard" style="${C.teamStyle(selectedCar()?.color)}">${cardEl.innerHTML}</div>`;
+      const car = selectedCar();
+      if (car) {
+        paintCard(true);
+        html = `<div class="bc__mcard" style="${C.teamStyle(car.color)}">${cardEl.innerHTML}</div>`;
+      } else html = '<div class="empty">Select a car in Standings to follow it.</div>';
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;
     }
+    if (!html) html = '<div class="empty">Waiting for cars to join.</div>';
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
   let hudOff = false; try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  const viewBtn = mtop.querySelector("[data-view]"), mobileLock = mtop.querySelector("[data-lock]");
+  const status = $("mstatus");
+  function closeView() {
+    camBar.classList.remove("is-open");
+    viewBtn.setAttribute("aria-expanded", "false");
+  }
+  const dismissView = e => {
+    if (!camBar.contains(e.target) && !viewBtn.contains(e.target)) closeView();
+  };
+  document.addEventListener("pointerdown", dismissView);
+  const resetPanels = e => {
+    if (!e.isTrusted) return; // The renderer also signals a resize when enabling 3D.
+    closeView(); closeSoundPanel(); closeGfxPanel();
+  };
+  window.addEventListener("resize", resetPanels);
+  subs.push(() => {
+    document.removeEventListener("pointerdown", dismissView);
+    window.removeEventListener("resize", resetPanels);
+  });
   topReady = true;
-  mtop.addEventListener("click", (e) => {
+  mtop.addEventListener("click", e => {
     if (e.target.closest("[data-lock]")) { toggleLock(); paintMobileTop(); }
-    if (e.target.closest("[data-q]")) cycleQuality();
-    if (e.target.closest("[data-hud]")) return toggleHud();
-    if (e.target.closest("[data-view]") && !loading3d) setCamMode(cam === "map" ? last3d : "map", true);
+    if (e.target.closest("[data-view]")) {
+      closeSoundPanel(); closeGfxPanel();
+      viewBtn.setAttribute("aria-expanded", String(camBar.classList.toggle("is-open")));
+    }
     const sb = e.target.closest("[data-snd]"); if (sb) { closeGfxPanel(); toggleSoundPanel(sb, el); }
     const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el); }
   });
   function paintMobileTop() {
-    const s = S.latest;
-    if (!s || !MOBILE.matches) { mtop.innerHTML = ""; return; }
-    const lapTxt = PR ? "Practice" : RB && !(s.race && s.race.lap) ? division : s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
-    const lk = S.locked != null ? `<button class="bc__mlock" data-lock aria-label="Unlock the camera">${lockHTML(true)}</button>` : "";
-    const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
-    const gfx = `<button class="bc__msnd" data-gfx aria-haspopup="dialog"></button>`;
-    const q = `<button class="bc__mq" data-q></button>`;
-    const hud = `<button class="bc__mq" data-hud aria-pressed="${hudOff}">${hudOff ? "Show" : "Hide"}</button>`;
-    // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
-    const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : s.race?.flag || phase(s) === "results" ? " flag--chequered" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${hud}${q}${snd}${gfx}`;
-    if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
+    if (!MOBILE.matches) return;
+    const s = S.latest, ph = phase(s);
+    viewBtn.classList.toggle("is-loading", loading3d);
+    status.hidden = !s;
+    if (s) {
+      const lapTxt = PR ? "Practice" : ph === "race" && s.race?.lap
+        ? `${RB ? "" : "<span class=lap-label>Lap </span>"}${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(ph));
+      const sc = s.sc?.on, flag = s.race?.flag || ph === "results";
+      const weather = s.weather?.rain > 0.1 ? "Rain" : s.weather?.wetness > 0.05 ? "Drying" : "Dry";
+      const weatherIcon = weather === "Rain" ? C.icon.rain : weather === "Drying" ? C.icon.cloud : C.icon.sun;
+      const html = `<span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span><b>${RB ? division + " · " : ""}${lapTxt}</b>
+        <span class="muted">${sc ? "SC" : `<span class="weather-label">${weather}</span><span class="weather-icon" role="img" aria-label="${weather}">${weatherIcon}</span>`}</span>`;
+      if (status._h !== html) { status.innerHTML = html; status._h = html; }
+    }
+    const lock = S.locked != null ? lockHTML(true) : "";
+    mobileLock.hidden = !lock;
+    if (mobileLock._h !== lock) { mobileLock.innerHTML = lock; mobileLock._h = lock; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
-    paintQuality(mtop.querySelector("[data-q]"));
     paintGfxBtn(mtop.querySelector("[data-gfx]"));
   }
 
@@ -621,7 +692,7 @@ export async function mount(el) {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
-    if (MOBILE.matches) { if (sheetTab !== "rc") paintSheet(); } else paintCard();
+    if (MOBILE.matches) paintSheet(); else paintCard();
   };
   subs.push(on("snap", tick));
   subs.push(on("select", () => { t1 = 0; tick(); }));
@@ -632,12 +703,13 @@ export async function mount(el) {
   function paintHud() {
     document.body.classList.toggle("hud-off", hudOff);
     hudBtn.textContent = hudOff ? "Show HUD" : "Hide HUD"; hudBtn.setAttribute("aria-pressed", String(hudOff)); hudBtn.title = "Hide or show the panels over the track (H)";
-    mtop._h = null; paintMobileTop();
+    paintMobileTop();
   }
   function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
   paintHud();
   const onKey = (e) => {
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
+    if (e.key === "Escape" && camBar.classList.contains("is-open")) { closeView(); viewBtn.focus(); return; }
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
     if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();

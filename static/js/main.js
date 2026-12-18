@@ -35,13 +35,13 @@ const bar = document.getElementById("topbar");
 const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
 const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
-  <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
+  <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
       <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"></div>
   <div class="topbar__race glass" id="racebar" hidden></div>
   <div class="topbar__acct" id="acct"></div>
-  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-expanded="false">${icon.menu}</button>`;
+  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>`;
 const navLinks = [...bar.querySelectorAll(".topbar__nav a")];
 function markNav() {
   const p = location.pathname;
@@ -52,8 +52,21 @@ function markNav() {
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
   closeMore();
-  document.body.classList.remove("menu-open"); bar.querySelector("#menubtn").setAttribute("aria-expanded", "false");
+  closeNav();
 }
+function closeNav() {
+  document.body.classList.remove("menu-open");
+  bar.querySelector("#menubtn").setAttribute("aria-expanded", "false");
+}
+document.addEventListener("pointerdown", e => {
+  if (document.body.classList.contains("menu-open") && !e.target.closest("#site-nav, #menubtn")) closeNav();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && document.body.classList.contains("menu-open")) {
+    closeNav();
+    bar.querySelector("#menubtn").focus();
+  }
+});
 function closeMore() { const l = bar.querySelector(".navmore .menu__list"); l.hidden = true; bar.querySelector(".navmore__btn").setAttribute("aria-expanded", "false"); }
 bar.querySelector(".navmore__btn").addEventListener("click", (e) => { const l = bar.querySelector(".navmore .menu__list"); l.hidden = !l.hidden; e.currentTarget.setAttribute("aria-expanded", String(!l.hidden)); });
 document.addEventListener("click", (e) => { if (!e.target.closest(".navmore")) closeMore(); });
@@ -104,6 +117,12 @@ setInterval(paintRaceBar, 1000);
 
 // account
 const acct = bar.querySelector("#acct");
+function closeAccount() {
+  const list = acct.querySelector(".menu__list");
+  if (!list || list.hidden) return;
+  list.hidden = true;
+  acct.querySelector('[data-a="menu"]').setAttribute("aria-expanded", "false");
+}
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
@@ -111,7 +130,7 @@ function paintAcct() {
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
-  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i>${esc(S.auth.user)}${icon.chevronD}</button>
+  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
@@ -122,26 +141,27 @@ function paintAcct() {
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
   const list = acct.querySelector(".menu__list");
-  const close = () => { if (list) { list.hidden = true; acct.querySelector('[data-a="menu"]').setAttribute("aria-expanded", "false"); } };
+  if (b.dataset.a !== "menu") closeAccount();
   switch (b.dataset.a) {
     case "login": return openLogin(false);
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
-    case "script": close(); return openScript();
-    case "practice": close(); return openPractice();
-    case "setup": close(); return openSetup();
-    case "livery": close(); location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
-    case "verify": close(); return openVerify();
-    case "logout": close(); return logout();
-    case "pause": close(); return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
+    case "script": return openScript();
+    case "practice": return openPractice();
+    case "setup": return openSetup();
+    case "livery": location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
+    case "verify": return openVerify();
+    case "logout": return logout();
+    case "pause": return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
     case "speed": {
-      close();
       const v = Number(window.prompt ? window.prompt("Sim speed (0.1 to 50)", "1") : 1);
       if (isFinite(v) && v > 0) api("/api/control", { action: "speed", value: Math.min(50, Math.max(0.1, v)) }).then(() => api("/api/control", { action: "resume" })).catch(toastErr);
     }
   }
 });
-document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) { const l = acct.querySelector(".menu__list"); if (l) l.hidden = true; } });
+document.addEventListener("click", e => {
+  if (!acct.contains(e.target) || e.target.closest("a")) closeAccount();
+});
 on("auth", paintAcct);
 on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct._colored = true; paintAcct(); } });
 

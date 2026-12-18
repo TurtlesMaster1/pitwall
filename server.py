@@ -5037,14 +5037,15 @@ def practice_main():
     STATS.update(load_json(STATS_FILE, {}))
     SLOTS.update(load_json(SLOTS_FILE, {}))
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
-    threading.Thread(target=SIM.run, daemon=True).start()
-    threading.Thread(target=scan_practice, daemon=True).start()
-    threading.Thread(target=stats_saver, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    srv.daemon_threads = True
-    print("PITWALL practice server on 127.0.0.1:%d" % PORT, flush=True)
+    # A short-lived race server can stop practice while it is still binding.
     try:
-        srv.serve_forever()
+        threading.Thread(target=SIM.run, daemon=True).start()
+        threading.Thread(target=scan_practice, daemon=True).start()
+        threading.Thread(target=stats_saver, daemon=True).start()
+        with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as srv:
+            srv.daemon_threads = True
+            print("PITWALL practice server on 127.0.0.1:%d" % PORT, flush=True)
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

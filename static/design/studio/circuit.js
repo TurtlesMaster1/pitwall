@@ -205,9 +205,20 @@ export function circuit(el, track, cars, pick) {
   return {
     magnify,
     draw(cars, selected) {
+      // Separate the two front markers just enough to select either car.
+      const [first, second] = cars.slice(0, 2).map((c) => project(c.x, c.y));
+      const dx = first[0] - second[0],
+        dy = first[1] - second[1];
+      const separation = Math.hypot(dx, dy) || 1;
+      const offset = Math.max(0, (34 / (scale * zoom) - separation) / 2) / separation;
       for (const c of cars) {
         const pin = pins.get(c.id);
-        const [a, b] = project(c.x, c.y);
+        let [a, b] = project(c.x, c.y);
+        if (c.pos <= 2) {
+          const shift = c.pos === 1 ? offset : -offset;
+          a += dx * shift;
+          b += dy * shift;
+        }
         pin.style.transform = `translate(${a}px,${b}px) scale(var(--inverse))`;
         const active = c.id === selected;
         if (pin.classList.contains('picked') !== active) pin.classList.toggle('picked', active);

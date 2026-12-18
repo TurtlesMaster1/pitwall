@@ -1,4 +1,4 @@
-import { icon, helmet, car } from './artwork.js';
+import { icon } from './artwork.js';
 
 // All edits in this design preview stay in the browser.
 export function setupPages({ fixture, standings, allTime, schedule, colors, teams, sheet, notify, time }) {
@@ -16,14 +16,16 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     `<div class="tabs">${options.map((label) => `<button data-${key}="${label}" aria-pressed="${label === current}">${label}</button>`).join('')}</div>`;
   const heading = (title, controls) =>
     `<div class="pageTitle"><div><label>Season 01 · Simulation</label><h1>${title}</h1></div>${controls}</div>`;
-  const team = (name) => `<strong>${helmet(colors[name.split('#')[0]])}${name}</strong>`;
+  const team = (name) => `<strong class="team" style="--team:${colors[name.split('#')[0]]}">${name}</strong>`;
   let period = 'Season',
     group = 'Teams',
     filter = 'All races';
   const saved = read('wallet', {});
   const wallet = {
     coins: Number.isInteger(saved.coins) ? saved.coins : 1000,
-    bets: Array.isArray(saved.bets) ? saved.bets.filter(b => teams.includes(b?.team) && Number.isInteger(b.coins)) : [],
+    bets: Array.isArray(saved.bets)
+      ? saved.bets.filter((b) => teams.includes(b?.team) && Number.isInteger(b.coins))
+      : [],
   };
   function rankings() {
     const table = period === 'Season' ? standings : allTime;
@@ -31,22 +33,14 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     page.innerHTML =
       heading('Standings', tabs(['Season', 'All time'], period, 'period')) +
       tabs(['Teams', 'Drivers'], group, 'group') +
-      `<div class="podium">${list
-        .slice(0, 3)
-        .map(
-          (r) => `<button data-profile="${r.name}"><label>P0${r.pos}</label>
-        ${car(colors[r.name.split('#')[0]], r.name.split('#')[1] || r.pos)}<div>${team(r.name)} <b>${r.points} pts</b></div></button>`,
-        )
-        .join('')}</div>
-      <div class="ranking heading"><span>Pos</span><span>${group}</span><span>Starts</span><span>Wins</span><span>Podiums</span><span>Points</span></div>
+      `<div class="ranking heading"><span>Pos</span><span>${group}</span><span>Starts</span><span>Wins</span><span>Podiums</span><span>Points</span></div>
       ${list.map((r) => `<button class="ranking" data-profile="${r.name}"><span>${r.pos}</span>${team(r.name)}<span>${r.starts}</span><span>${r.wins}</span><span>${r.podiums}</span><b>${r.points}</b></button>`).join('')}`;
   }
   function profile(name) {
     const r = [...standings.constructors, ...standings.drivers].find((v) => v.name === name);
     sheet(
       name,
-      car(colors[name.split('#')[0]], name.split('#')[1] || 1) +
-        `<div class="facts"><label>Position<b>P${r.pos}</b></label><label>Wins<b>${r.wins}</b></label><label>Points<b>${r.points}</b></label></div>
+      `<div class="facts"><label>Position<b>P${r.pos}</b></label><label>Wins<b>${r.wins}</b></label><label>Points<b>${r.points}</b></label></div>
       <h3>Race history</h3>${r.history.map((item) => `<button class="option" data-results="${item.race_id}">${clock(item.race_id)} UTC <b>+${item.points} pts</b>${icon('arrow')}</button>`).join('')}`,
     );
   }
@@ -89,8 +83,8 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
   function markets() {
     page.innerHTML =
       heading('Markets', `<div class="balance">${wallet.coins} demo coins</div>`) +
-      '<h2>Which team will win the next race?</h2><p>Mixed Circuit · Round 6 · Local predictions only</p>' +
-      `<div class="odds">${teams.map((t, i) => `<button data-pick="${t}">${team(t)}<b>${(2.6 + i * 0.8).toFixed(1)}×</b></button>`).join('')}</div>
+      '<h2>Race winner</h2><p>Mixed Circuit · Round 6 · Local predictions only</p>' +
+      `<div class="odds">${teams.map((t, i) => `<button data-pick="${t}">${team(t)}<b>${(2.6 + i * 0.8).toFixed(1)}×</b><span>Predict ${icon('arrow')}</span></button>`).join('')}</div>
       <h3>My predictions</h3>${
         wallet.bets.length
           ? wallet.bets.map((b) => `<div class="option">${team(b.team)}${b.coins} coins</div>`).join('') +
@@ -143,8 +137,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
       tabs(['My script', 'Car setup'], tab, 'garage') +
         (tab === 'My script'
           ? '<p>sid.py · API v3</p><textarea spellcheck="false" aria-label="Python script"></textarea>'
-          : car(colors.sid, 1) +
-            Object.keys(draft)
+          : Object.keys(draft)
               .slice(1)
               .map(
                 (k) =>

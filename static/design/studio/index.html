@@ -19,21 +19,20 @@
     </a>
     <nav aria-label="Main"></nav>
     <div class="tools">
-      <button data-action="theme" aria-label="Toggle color theme"></button>
-      <button data-action="garage" class="primary"></button>
-      <button data-action="profile" aria-label="Team profile" class="avatar"></button>
+      <button data-action="garage">My garage</button>
+      <button data-action="profile" aria-label="Team profile">sid</button>
     </div>
   </header>
   <main id="race">
-    <section class="screen" aria-label="Race broadcast">
-      <div id="stage"><div id="map"></div></div>
+    <section class="screen loading" aria-label="Race broadcast">
+      <div id="stage"><div id="map" hidden></div></div>
       <div class="context">
         <div class="status"><button data-action="division" aria-haspopup="dialog"></button><span class="badge">Simulation</span></div>
         <h1>Classic Circuit</h1>
         <div class="conditions"><span id="lap"></span><span id="weather"></span></div>
       </div>
       <div class="maptools"></div>
-      <div class="dock"></div>
+      <div class="dock" role="group" aria-label="Camera and playback"></div>
     </section>
     <aside>
       <div class="tabs" id="railTabs"></div>
@@ -43,7 +42,7 @@
     <section id="telemetry" aria-label="Selected driver"></section>
   </main>
   <main id="page" hidden></main>
-  <dialog><div id="sheet"></div></dialog>
+  <dialog aria-labelledby="sheet-title"><div id="sheet"></div></dialog>
   <output id="notice" role="status" hidden></output>
 </body>
 </html>

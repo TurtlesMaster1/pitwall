@@ -241,10 +241,10 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   .doc { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
   .doc__nav { position: static; flex-direction: row; flex-wrap: wrap; }
 }
-@media (max-width: 760px) {
+@media (max-width: 1120px) {
   .topbar { gap: var(--s-2); height: 56px; }
   .topbar__nav { display: none; position: absolute; left: 0; right: 0; top: 100%; }
-  body.menu-open .topbar__nav { display: block; background: var(--ink-1); border-bottom: 1px solid var(--ink-3); padding: var(--s-2) var(--gutter-r) var(--s-3) var(--gutter); }
+  body.menu-open .topbar__nav { display: block; max-height: calc(100dvh - 60px); overflow-y: auto; background: var(--ink-1); border-bottom: 1px solid var(--ink-3); padding: var(--s-2) var(--gutter-r) var(--s-3) var(--gutter); }
   body.menu-open .topbar__nav .pills { flex-direction: column; align-items: stretch; background: none; box-shadow: none; height: auto; }
   .navmore { display: contents; }
   .navmore__btn { display: none; }
@@ -257,6 +257,8 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   body[data-route="live"] .topbar { padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); }
   body[data-route="live"] .topbar .wordmark { font-size: 17px; }
   body[data-route="live"] .topbar__menu { background: var(--glass); }
+}
+@media (max-width: 760px) {
   .bc__tower { top: 60px; left: max(12px, env(safe-area-inset-left, 0px)); width: 210px; }
   .bc__tower .tower__head { display: none; }
   .bc__tower .trow { grid-template-columns: 22px 3px minmax(0, 1fr) 44px 16px; column-gap: 6px; }
@@ -592,3 +594,22 @@ body.hud-off .bc.is-finish .bc__finish { display: none; }
   .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
 }
 .first-drive .btn--primary, .auth-form .btn--primary { min-height: 44px; }
+
+/* Private race telemetry */
+.tel-controls, .tel-grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
+.tel-controls label { display: grid; gap: 4px; color: var(--text-2); }
+.tel-controls select, .telemetry button[data-lap] { background: var(--ink-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 12px; font: inherit; cursor: pointer; }
+.tel-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(310px, 1fr); }
+.tel-grid svg { display: block; width: 100%; max-height: 440px; background: radial-gradient(var(--ink-2), var(--ink-0)); }
+.tel-grid circle[data-event] { cursor: pointer; }
+.tel-grid circle[data-event]:hover { stroke: white; }
+.tel-list { overflow-y: auto; max-height: 390px; }
+.tel-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 12px; color: var(--text); background: transparent; font: inherit; cursor: pointer; border: 0; border-bottom: 1px solid var(--ink-3); }
+.tel-list span, .tel-laps small { color: var(--text-2); }
+.tel-list strong, .tel-laps .penalized small::after { color: var(--alert); }
+.tel-laps { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 6px; margin-top: 8px; }
+.tel-laps small { display: block; }
+.tel-laps .penalized small::after { content: " ●"; }
+.telemetry button.best[data-lap] { color: #ce9aff; }
+.telemetry button[aria-pressed]:hover, .telemetry button[aria-pressed="true"] { background: var(--line-2); outline: 1px solid var(--text-2); outline-offset: -1px; }
+@media (max-width: 800px) { .tel-grid { grid-template-columns: 1fr; } .tel-list { max-height: 240px; } }

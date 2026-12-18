@@ -18,6 +18,7 @@ route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
+route("/telemetry", () => import("./ui/pages/telemetry.js"), { name: "telemetry" });
 route("/timetrial", () => import("./ui/pages/timetrial.js"), { name: "timetrial" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
@@ -32,7 +33,7 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/timetrial", "Time trial"], ["/markets", "Markets"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/timetrial", "Time trial"], ["/telemetry", "Telemetry"], ["/markets", "Markets"]];
 const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}

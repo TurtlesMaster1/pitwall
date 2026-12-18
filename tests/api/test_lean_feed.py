@@ -63,17 +63,22 @@ def ws_send(s, obj):
     s.sendall(bytes([0x81, 0x80 | len(pl)]) + m + bytes(b ^ m[i % 4] for i, b in enumerate(pl)))
 
 
-def ws_read(f, secs):
+def ws_read(f, secs, *, window_only=False):
     """[(opcode, payload, wire bytes)] for `secs` seconds."""
-    out, end = [], time.time() + secs
-    while time.time() < end:
+    out, end = [], time.monotonic() + secs
+    while time.monotonic() < end:
         h = f.read(2)
         n, hl = h[1] & 0x7F, 2
         if n == 126:
             n, hl = int.from_bytes(f.read(2), "big"), 4
         elif n == 127:
             n, hl = int.from_bytes(f.read(8), "big"), 10
-        out.append((h[0] & 0x0F, f.read(n), n + hl))
+        payload = f.read(n)
+        # A blocking read can finish well beyond the sample window. Only drop
+        # that last frame for a terminal rate sample, never mid-deflate stream.
+        if window_only and time.monotonic() >= end:
+            break
+        out.append((h[0] & 0x0F, payload, n + hl))
     return out
 
 
@@ -340,7 +345,7 @@ def test_ws_view_toggle_spam_is_rate_limited(http):
                 time.sleep(0.01)
         th = threading.Thread(target=spam)
         th.start()
-        fr = ws_read(f, 1.2)
+        fr = ws_read(f, 1.2, window_only=True)
         stop.set()
         th.join()
         n_state = sum(1 for op, p, _ in fr if op == 2 and p[0] in (2, 4))

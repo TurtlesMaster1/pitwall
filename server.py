@@ -6,6 +6,7 @@ Run:  python3 manage.py init      (creates accounts, once)
 """
 import base64
 import collections
+import functools
 import gzip
 import hashlib
 import hmac
@@ -2223,6 +2224,13 @@ class Sim:
                     "race_b": {k: RB_LIVE.get(k) for k in ("race_id", "phase", "lineup", "lap", "laps_total", "flag", "leader")}
                     if RB_LIVE.get("phase") in ("grid", "race", "results") else None}
 
+    def stop_workers(self):
+        # Removing one car marks its team for a restart. Keep the sim from
+        # respawning that host halfway through removing the rest of the team.
+        with self.lock:
+            for car in list(self.cars.values()):
+                car.worker.stop()
+
     def run(self):
         """Fixed-step physics at PHYS_HZ, run self.speed times faster than real time when the CPU allows.
         self.rate is the speed actually achieved (shown in the UI when it falls short)."""
@@ -2246,7 +2254,8 @@ class Sim:
                 except Exception:
                     traceback.print_exc()
                 if d.idle():
-                    spawn_dirty_hosts()
+                    with self.lock:
+                        spawn_dirty_hosts()
                     last = time.perf_counter()
                     time.sleep(0.05)
                     continue
@@ -3668,31 +3677,55 @@ def support_main():
     if time.time() - live.get("saved_at", 0) < 600:
         LIVE.update(live.get("cars", {}))
         SIM.start_at = float(live.get("start_at", 0) or 0)
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     SIM.director = RB.SupportDirector(sys.modules[__name__], DATA_DIR, os.environ.get("PITWALL_MAIN_DATA") or DATA_DIR,
                                       laps_total=int(os.environ.get("PITWALL_LAPS", "50")),
                                       results_s=float(os.environ.get("PITWALL_RESULTS_S", "120")))
     SIM.phase = "break"
     SIM.director.restore(load_json(os.path.join(DATA_DIR, "director.json"), {}), load_json(os.path.join(DATA_DIR, RB.JOB), None))
-    threading.Thread(target=SIM.run, daemon=True).start()
-    threading.Thread(target=scan_support, daemon=True).start()
-    threading.Thread(target=stats_saver, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    srv.daemon_threads = True
-    print("PITWALL %s server on 127.0.0.1:%d" % (RB.NAME, PORT), flush=True)
+    # Only save a fully restored director. Cover termination during startup too.
     try:
-        srv.serve_forever()
+        signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        threading.Thread(target=SIM.run, daemon=True).start()
+        threading.Thread(target=scan_support, daemon=True).start()
+        threading.Thread(target=stats_saver, daemon=True).start()
+        with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as srv:
+            srv.daemon_threads = True
+            print("PITWALL %s server on 127.0.0.1:%d" % (RB.NAME, PORT), flush=True)
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         save_stats()
         save_live()
         SIM.director.save()
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 # ---------------- HTTP ----------------
+# set_world replaces GEOM on a reveal. Share one immutable wire representation
+# until then, including across viewers that arrive at the same time.
+_track_cache = None
+_track_lock = threading.Lock()
+
+
+def track_response():
+    global _track_cache
+    with _track_lock:
+        geom = GEOM
+        if _track_cache is None or _track_cache[0] is not geom:
+            raw = json.dumps(geom, separators=(",", ":")).encode()
+            tag = f'W/"{hashlib.sha256(raw).hexdigest()}"'
+            _track_cache = (geom, raw, gzip.compress(raw, 6), tag)
+        return _track_cache[1:]
+
+
+# The public JS, CSS and car models are shared across viewers. Key by content
+# so editing a file invalidates it even when its length stays the same.
+@functools.lru_cache(maxsize=80)
+def gzip_static(body):
+    return gzip.compress(body, 6, mtime=0)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -3704,21 +3737,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
-    def _send(self, code, body, ctype="application/json"):
+    def _cache_headers(self, tag):
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", tag)
+        self.send_header("Vary", "Accept-Encoding")
+
+    def _not_modified(self, tag):
+        if self.headers.get("If-None-Match") != tag:
+            return False
+        self.send_response(304)
+        self._cache_headers(tag)
+        self._cors()
+        self.end_headers()
+        return True
+
+    def _send(self, code, body, ctype="application/json", *, etag=None, compressed=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
             body = body.encode()
-        gz = ctype != "audio/mpeg" and len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
+        gz = (len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
+              and not ctype.startswith(("image/png", "image/jpeg", "image/webp", "video/", "audio/")))
         if gz:
-            body = gzip.compress(body, 6)
+            if compressed is not None:
+                body = compressed
+            elif etag and len(body) <= 2 * 1024 * 1024:
+                body = gzip_static(body)
+            else:
+                body = gzip.compress(body, 6)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if gz:
             self.send_header("Content-Encoding", "gzip")
-            self.send_header("Vary", "Accept-Encoding")
-        self.send_header("Cache-Control", "public, max-age=86400" if ctype == "audio/mpeg" else "no-store")
+        if etag:
+            self._cache_headers(etag)
+        else:
+            if gz:
+                self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Cache-Control", "public, max-age=86400" if ctype == "audio/mpeg" else "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -3742,7 +3799,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         if path == "/api/track":
-            return self._send(200, GEOM)
+            raw, compressed, tag = track_response()
+            if not self._not_modified(tag):
+                self._send(200, raw, etag=tag, compressed=compressed)
+            return
         if (path.startswith("/practice/api/") or path == "/api/practice/me") and not PRACTICE and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
         if path.startswith("/practice/api/") and not PRACTICE:   # the practice track's live feed, from the practice server
@@ -4095,9 +4155,19 @@ class Handler(BaseHTTPRequestHandler):
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",
-                     "webp": "image/webp", "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
+                     "webp": "image/webp", "mp4": "video/mp4", "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
             with open(fp, "rb") as f:
-                return self._send(200, f.read(), ctype + ("; charset=utf-8" if ctype.startswith(("text", "application/j")) else ""))
+                if ctype == "audio/mpeg":  # the playlist is fresh for a day
+                    return self._send(200, f.read(), ctype)
+                # Revalidate other public files on every visit. A hit avoids both the
+                # disk read and gzip. Dynamic config and API responses stay private.
+                stat = os.fstat(f.fileno())
+                tag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+                if self._not_modified(tag):
+                    return
+                if ctype.startswith(("text", "application/j")):
+                    ctype += "; charset=utf-8"
+                return self._send(200, f.read(), ctype, etag=tag)
         self._send(404, {"error": "not found"})
 
     def _export(self):
@@ -4976,21 +5046,21 @@ def practice_main():
     ACCOUNTS.update(load_json(ACCOUNTS_FILE, {}))
     STATS.update(load_json(STATS_FILE, {}))
     SLOTS.update(load_json(SLOTS_FILE, {}))
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
-    threading.Thread(target=SIM.run, daemon=True).start()
-    threading.Thread(target=scan_practice, daemon=True).start()
-    threading.Thread(target=stats_saver, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    srv.daemon_threads = True
-    print("PITWALL practice server on 127.0.0.1:%d" % PORT, flush=True)
+    # A short-lived race server can stop practice while it is still binding.
     try:
-        srv.serve_forever()
+        signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        threading.Thread(target=SIM.run, daemon=True).start()
+        threading.Thread(target=scan_practice, daemon=True).start()
+        threading.Thread(target=stats_saver, daemon=True).start()
+        with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as srv:
+            srv.daemon_threads = True
+            print("PITWALL practice server on 127.0.0.1:%d" % PORT, flush=True)
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         save_stats()
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 def main():
@@ -5094,8 +5164,7 @@ def main():
                     pr.wait(5)
                 except Exception:
                     pass
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 if __name__ == "__main__":

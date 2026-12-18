@@ -9,6 +9,7 @@ const TYRE_COL = { soft: "#ff3b3b", medium: "#ffd43b", hard: "#f1f1f1", inter: "
 const HIT_COL = { e: "#3ee6ff", w: "#ffa53e", c: "#ff4fd8", "-": "rgba(255,255,255,0.10)" };
 const CAR_L = 5.6, CAR_W = 2.0;
 let T = S.track, paths = null, skids = [], sparks = [], active = false;
+let frameId = null, backdrop = null;
 const view = { cx: 0, cy: 0, z: 1, fitted: false };
 const lastRear = new Map();
 const canvas = Object.assign(document.createElement("canvas"), { id: "map2d", hidden: true });
@@ -27,7 +28,13 @@ on("select", ({ id }) => { if (active) setLidarCar(S.opts.lidar ? id : null); })
 export function setMap(onoff) {
   active = onoff; canvas.hidden = !onoff;
   setLidarCar(onoff && S.opts.lidar ? S.selected : null);
-  if (onoff) { view.fitted = false; requestAnimationFrame(frame); }
+  if (onoff) {
+    view.fitted = false;
+    if (frameId === null) frameId = requestAnimationFrame(frame);
+  } else {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = backdrop = null;
+  }
 }
 export const mapOn = () => active;
 
@@ -96,8 +103,8 @@ function buildPaths() {
   const g = pc.getContext("2d");
   g.fillStyle = "#1f4a26"; g.fillRect(0, 0, 64, 64);
   g.fillStyle = "#235229"; g.fillRect(0, 0, 32, 64);
-  paths.grass = g;
-  paths.grassCanvas = pc;
+  paths.grass = ctx.createPattern(pc, "repeat");
+  paths.grass.setTransform(new DOMMatrix().rotate(35).scale(0.55));
   // bounds
   let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
   for (const p of T.wall_left.concat(T.wall_right, T.pit.path)) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); }
@@ -115,14 +122,6 @@ function fitView() {
 // ------------------------------------------------------------ drawing
 function drawTrack(ctx, z) {
   const px = 1 / z; // one screen pixel in metres
-  // grass inside the barriers
-  if (!paths.patterns) paths.patterns = new Map();
-  let pattern = paths.patterns.get(ctx);
-  if (!pattern) {
-    pattern = ctx.createPattern(paths.grassCanvas, "repeat");
-    pattern.setTransform(new DOMMatrix().rotate(35).scale(0.55));
-    paths.patterns.set(ctx, pattern);
-  }
   ctx.lineJoin = "round"; ctx.lineCap = "round";
   // pit lane apron (under everything so the barrier gap looks clean)
   ctx.strokeStyle = "#2a2e35"; ctx.lineWidth = 12; ctx.stroke(paths.pit);
@@ -131,7 +130,7 @@ function drawTrack(ctx, z) {
   // barrier then grass
   ctx.strokeStyle = "#cfd5de"; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = "#7c2a2a"; ctx.lineWidth = 2 * T.wall + Math.max(0.5, 0.8 * px); ctx.stroke(paths.center);
-  ctx.strokeStyle = pattern; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
+  ctx.strokeStyle = paths.grass; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
   // runoff tarmac strip next to the kerbs
   ctx.strokeStyle = "rgba(120,128,110,0.22)"; ctx.lineWidth = 2 * (T.half_width + T.kerb + 3); ctx.stroke(paths.center);
   // pit lane surface on top of grass
@@ -150,16 +149,6 @@ function drawTrack(ctx, z) {
   // white edges
   ctx.strokeStyle = "#f3f5f8"; ctx.lineWidth = Math.max(0.3, 0.9 * px);
   ctx.stroke(paths.left); ctx.stroke(paths.right);
-  // pit boxes
-  for (const b of T.pit.boxes) {
-    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.heading);
-    const car = S.latest && S.latest.cars.find((c) => c.slot === b.slot);
-    ctx.fillStyle = car ? car.color + "55" : "rgba(255,255,255,0.05)";
-    ctx.fillRect(-4, -2.2, 8, 4.4);
-    ctx.strokeStyle = car ? car.color : "rgba(255,255,255,0.35)"; ctx.lineWidth = Math.max(0.18, px);
-    ctx.strokeRect(-4, -2.2, 8, 4.4);
-    ctx.restore();
-  }
   // start / finish chequers
   const c0 = T.centerline[0], h0 = T.heading[0];
   ctx.save(); ctx.translate(c0[0], c0[1]); ctx.rotate(h0);
@@ -175,6 +164,40 @@ function drawTrack(ctx, z) {
     const c = T.centerline[i], h = T.heading[i];
     ctx.save(); ctx.translate(c[0], c[1]); ctx.rotate(h);
     ctx.fillStyle = "rgba(255,210,60,0.55)"; ctx.fillRect(-0.3, -T.half_width, 0.6, 2 * T.half_width);
+    ctx.restore();
+  }
+}
+
+// The circuit only changes on a reveal, pan, zoom or resize. Keep the
+// current viewport at native resolution and draw changing pit colours on top.
+function drawBackdrop({ w, h, dpr }) {
+  const { cx, cy, z } = view;
+  const b = backdrop;
+  if (!b || b.paths !== paths || b.w !== w || b.h !== h || b.dpr !== dpr ||
+      b.cx !== cx || b.cy !== cy || b.z !== z) {
+    const layer = b?.layer || document.createElement("canvas");
+    if (layer.width !== canvas.width) layer.width = canvas.width;
+    if (layer.height !== canvas.height) layer.height = canvas.height;
+    const g = layer.getContext("2d", { alpha: false });
+    g.resetTransform();
+    g.fillStyle = "#0c120e"; g.fillRect(0, 0, layer.width, layer.height);
+    setWorldTransform(g, dpr, w, h, cx, cy, z);
+    drawTrack(g, z);
+    backdrop = { layer, paths, w, h, dpr, cx, cy, z };
+  }
+  ctx.resetTransform();
+  ctx.drawImage(backdrop.layer, 0, 0);
+  setWorldTransform(ctx, dpr, w, h, cx, cy, z);
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  const px = 1 / z;
+  // pit boxes
+  for (const b of T.pit.boxes) {
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.heading);
+    const car = S.latest && S.latest.cars.find((c) => c.slot === b.slot);
+    ctx.fillStyle = car ? car.color + "55" : "rgba(255,255,255,0.05)";
+    ctx.fillRect(-4, -2.2, 8, 4.4);
+    ctx.strokeStyle = car ? car.color : "rgba(255,255,255,0.35)"; ctx.lineWidth = Math.max(0.18, px);
+    ctx.strokeRect(-4, -2.2, 8, 4.4);
     ctx.restore();
   }
 }
@@ -299,7 +322,6 @@ function setWorldTransform(ctx, dpr, w, h, cx, cy, z, rot = 0, oy = 0.5) {
 }
 
 function renderScene(ctx, z, cars, now, dt, focus, real) {
-  drawTrack(ctx, z);
   drawSkids(ctx, z, now);
   const k = real ? 1 : Math.max(1, 15 / (CAR_L * z));
   const sel = cars.find((c) => c.id === S.selected);
@@ -318,7 +340,7 @@ function roundRect(ctx, x, y, w, h, r) {
 let lastFrame = performance.now();
 function frame(now) {
   if (!active) return;
-  requestAnimationFrame(frame);
+  frameId = requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
   if (!T) return;
   if (!paths) buildPaths();
@@ -332,12 +354,11 @@ function frame(now) {
     }
     if (!prev || d > 0.3) lastRear.set(c.id, { x: rx, y: ry });
   }
+  while (skids.length && now - skids[0].t > 40000) skids.shift();
   if (skids.length > 6000) skids = skids.slice(-5000);
   const W = fitCanvas(canvas);
   if (!view.fitted) fitView();
-  ctx.setTransform(W.dpr, 0, 0, W.dpr, 0, 0);
-  ctx.fillStyle = "#0c120e"; ctx.fillRect(0, 0, W.w, W.h);
-  setWorldTransform(ctx, W.dpr, W.w, W.h, view.cx, view.cy, view.z);
+  drawBackdrop(W);
   renderScene(ctx, view.z, cars, now, dt, null, false);
 }
 

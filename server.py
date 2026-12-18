@@ -92,8 +92,8 @@ PRACTICE_PROC = [None]
 PRACTICE_TRACK = "track.json"   # the race server writes the next Grand Prix's track here; the practice server drives it
 PRACTICE_SETUPS = os.environ.get("PITWALL_PRACTICE_SETUPS")   # practice server: the race server's manual setups (read only)
 PRACTICE_VIEWERS = [0]
-# Race B (race/support.py): the teams outside the top RACE_TEAMS in qualifying race each other, on the
-# same track at the same time as the Grand Prix, in a third copy of this server (like practice). Viewers reach it
+# Race B (race/support.py): F2 and F3 teams qualify and race among themselves, on the same track at the
+# same time as the Grand Prix, each in its own copy of this server (like practice). Viewers reach it
 # through the race server (/race-b/api/...); its results and standings are files under DATA_DIR/support.
 SUPPORT = os.environ.get("PITWALL_SUPPORT_MODE") == "1"     # this process is Race B server
 SUPPORT_ON = os.environ.get("PITWALL_SUPPORT", "1") == "1"   # PITWALL_SUPPORT=0: the non-qualifiers sit out
@@ -107,6 +107,7 @@ F3_PROC, F3_VIEWERS, F3_LIVE = [None], [0], {}
 SUPPORT_PROC = [None]
 SUPPORT_VIEWERS = [0]
 RB_LIVE = {}            # race server: Race B's latest state (polled from its server; rb_poll)
+QUALI_JOBS = {}         # race server: tier -> id of the qualifying job it is running
 
 PHYS_HZ = 120
 CTRL_HZ = 20
@@ -379,7 +380,7 @@ class BotHost:
                 "mem": {str(w.car.id): self.memory.get("mem", {}).get(w.car.name, {}) for w in ws},
                 "team": self.memory.get("team", {})}
         d = SIM.director
-        if d is not None and d.phase in ("break", "overnight") and d.setup_ctx():
+        if d is not None and d.setup_open(self.owner) and d.setup_ctx():
             init["setup_ctx"] = d.setup_ctx()
         elif PRACTICE:   # practice: API v2 bots choose a setup for the practice track, like in a race weekend's break
             init["setup_ctx"] = practice_ctx()
@@ -698,6 +699,8 @@ class Car:
         self.pen_left = 0.0      # s still to serve in the box right now (the crew can't touch the car until 0)
         self.pen_served = 0.0    # s of penalties served in the pits this race
         self.track_limits = 0    # track limits penalties this race (all four wheels off)
+        self.lap_log = []        # this race's laps: {"lap", "time"} (telemetry page; time None when the lap had no timed start)
+        self.viol_log = []       # this race's penalties with a place on the map (telemetry page), newest last
         self.off_track = False   # all four wheels past the white line right now
         self.tl_armed = True     # the next four-wheels-off counts
         self.tl_on_t = 0.0       # s with a wheel back on track since the last penalty
@@ -964,6 +967,15 @@ class Car:
             event("pit", "%s has served the penalty: the crew goes to work" % self.name, car=self.id)
         return True
 
+    def log_violation(self, kind, pen):
+        """Remember where on the map a penalty was given (race only, last 100 per car)."""
+        if SIM.rules != "race" or SIM.phase != "race":
+            return
+        t0 = SIM.director.race_t0 if SIM.director is not None else None
+        self.viol_log.append({"kind": kind, "pen": pen, "lap": self.laps + 1, "t": round(SIM.t - (t0 or 0.0), 1),
+                              "s": round(self.s), "x": round(self.x, 1), "y": round(self.y, 1)})
+        del self.viol_log[:-100]
+
     def owed_note(self):
         """Tail for a penalty event: where it will be paid."""
         return ", to serve at the next stop" if SIM.rules == "race" else ""
@@ -1094,6 +1106,7 @@ class Car:
                 self.box_idle = 0.0
                 if rel is True and SIM.lane_busy(self, 1.5, behind=30.0):
                     self.penalty += V2["unsafe_release_penalty_s"]
+                    self.log_violation("unsafe release", V2["unsafe_release_penalty_s"])
                     event("penalty", "%s: unsafe release, +%.0f s%s" % (self.name, V2["unsafe_release_penalty_s"], self.owed_note()), car=self.id)
                 self.status = "pit_out"
             return
@@ -1161,6 +1174,7 @@ class Car:
                 pen += V2["pit_speeding_bad_penalty_s"]
             self.speeding_tier = tier
             self.penalty += pen
+            self.log_violation("pit lane speeding", pen)
             event("penalty", "%s: speeding in the pit lane (%.0f km/h), +%.0f s%s" % (self.name, self.pit_v * 3.6, pen,
                   ", to serve at this stop" if self.status == "pit_in" and SIM.rules == "race" else self.owed_note()), car=self.id)
 
@@ -1255,8 +1269,12 @@ class Car:
                 if best:
                     self.best_lap = lt
                 event("lap", "%s lap %d — %s%s" % (self.name, self.laps, fmt_time(lt), " (PB)" if best else ""), car=self.id)
+                if SIM.rules == "race" and SIM.phase == "race":
+                    self.lap_log.append({"lap": self.laps, "time": round(lt, 3)})
             elif all(self.cp):
                 self.laps += 1
+                if SIM.rules == "race" and SIM.phase == "race":
+                    self.lap_log.append({"lap": self.laps, "time": None})
                 event("lap", "%s lap %d" % (self.name, self.laps), car=self.id)
             self.lap_start = now
             self.deploy_lap = 0.0                  # ERS: a fresh 4 MJ allowance every lap
@@ -1610,6 +1628,7 @@ class Sim:
         c.laps = 0
         c.tyre_laps0 = 0
         c.last_lap = c.best_lap = None
+        c.lap_log, c.viol_log = [], []
         c.lap_start = None
         c.pit_stops = 0
         c.collisions = 0
@@ -1881,6 +1900,7 @@ class Sim:
                     since = sc["pass"].setdefault(c.id, self.t)
                     if self.t - since > 10.0:
                         c.penalty += 5.0
+                        c.log_violation("overtaking under the safety car", 5.0)
                         event("penalty", "%s: overtook under the safety car, +5 s%s" % (c.name, c.owed_note()), car=c.id)
                         sc["order"] = [x.id for x in order]
                         sc["pass"] = {}
@@ -2162,6 +2182,7 @@ class Sim:
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
                 c.penalty += pen
+                c.log_violation("track limits", pen)
                 event("penalty", "%s: track limits, all four wheels off at %d m, +%.0f s%s" % (c.name, c.s, pen, c.owed_note()), car=c.id)
 
     def rank(self):
@@ -2207,7 +2228,7 @@ class Sim:
                     "glat": round(c.a_lat / 9.81, 2), "glong": round(c.a_long / 9.81, 2),
                     "err": bool(err), "ms": round(ms, 2), "alive": alive,
                     "temps": [round(t) for t in c.temps] if self.adaptive else None,
-                    "battery_temp": round(c.battery_temp), "wake": round(c.wake, 2),
+                    "battery_temp": round(c.battery_temp), "ers_limit": round(c.ers_limit, 3), "wake": round(c.wake, 2),
                     "api": c.api, "bat": round(c.soc / c.ers_cap, 3) if c.ers_cap else None, "ers": round(c.ers_now / 1e3, 1),
                     "age": c.laps - c.tyre_laps0, "pen": round(c.penalty, 2), "psv": round(c.pen_left, 2), "psd": round(c.pen_served, 1), "tl": c.track_limits, "liv": (ACCOUNTS.get(c.owner) or {}).get("livery"), "setup": c.setup, "mass": round(c.mass, 1),
                     "gap": (lambda g: round(g, 3) if g is not None else None)(nb.get(c.id, (None, None))[1]),
@@ -2222,7 +2243,7 @@ class Sim:
                     "track_id": getattr(track, "id", "classic"),
                     "track_name": track.meta.get("name") or "Classic",
                     "race_b": {k: RB_LIVE.get(k) for k in ("race_id", "phase", "lineup", "lap", "laps_total", "flag", "leader")}
-                    if RB_LIVE.get("phase") in ("grid", "race", "results") else None}
+                    if RB_LIVE.get("phase") in ("quali", "grid", "race", "results") else None}
 
     def stop_workers(self):
         # Removing one car marks its team for a restart. Keep the sim from
@@ -2505,6 +2526,7 @@ def bot_path(user):
 # ---------------- liveries: a PNG painted onto the car body (see static/js/three/livery.js for the layout)
 LIVERY_DIR = os.path.join(DATA_DIR, "liveries")
 LIVERY_MAX = 256 * 1024
+DISCARD_MAX = 8 * 1024 * 1024    # an upload over the limit is read and thrown away up to this size, so its 413 arrives
 LIVERY_SIZES = ((1024, 1024), (512, 512))
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 LIVERY_LAST = {}
@@ -2577,7 +2599,7 @@ def clean_png(raw, sizes=LIVERY_SIZES):
 # (markets/engine.py: trades, wallets, settlement; markets/winprob.py: the model, also run in the browser).
 # Per race: "Who wins?" (every car) opens at the track reveal and closes at the chequered flag; "Who takes
 # pole?" (each team's #1 car) opens at the reveal and closes when qualifying ends.
-from markets import engine as MKE, winprob as WP
+from markets import boxes as MKB, engine as MKE, winprob as WP
 import analytics as ANL
 import livery_design as LDS          # the editable design behind a livery PNG
 ANALYTICS = ANL.Analytics(os.path.join(DATA_DIR, "analytics"))   # what people do on the site (static/js/track.js)
@@ -2806,7 +2828,7 @@ def mk_list(user):
             "next": {"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "reveal_at": nxt.get("reveal_at"),
                      "type": nxt.get("type"), "name": (meta or {}).get("name")} if nxt else None,
             "phase": d.phase if d is not None else None, "now": SIM.clock(),
-            "start": MKE.START, "reset_to": MKE.RESET_TO, "liquidity": MKE.LIQUIDITY}
+            "start": MKE.START, "reset_to": MKE.RESET_TO, "liquidity": MKE.LIQUIDITY, "boxes": MKB.catalog()}
 
 
 def mk_trade(user, data):
@@ -3563,16 +3585,40 @@ def support_store(f3=False):
     return Store(F3_DIR if f3 else SUPPORT_DIR)
 
 
-def rb_start(out, cars):
+def rb_start(out, cars, stage="grid"):
+    """Race server: hand F2 and F3 their teams, for the grid (`out` in qualifying order) or for their own qualifying."""
     if not SUPPORT_ON:
         return
+    QUALI_JOBS.clear()
     for tier in (2, 3):
-        owners = [name for name in out if SIM.director.levels[name] == tier]
+        owners = [name for name in out if SIM.director.levels.get(name, 3) == tier]
         if owners:
-            start_division(owners, [c for c in cars if c.owner in owners], tier)
+            jid = start_division(owners, [c for c in cars if c.owner in owners], tier, stage)
+            if stage == "quali" and jid:
+                QUALI_JOBS[tier] = jid
 
 
-def start_division(out, cars, tier):
+def rb_quali(out, cars):
+    rb_start(out, cars, "quali")
+
+
+def divisions_racing():
+    """Is the last F2 or F3 race still on? (A server that went quiet doesn't count.)"""
+    return any(live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) < 30 for live in (RB_LIVE, F3_LIVE))
+
+
+def division_times():
+    """F2's and F3's qualifying times, or None while one of them is still running its last laps."""
+    times = {}
+    for tier, jid in QUALI_JOBS.items():
+        live = F3_LIVE if tier == 3 else RB_LIVE
+        if live.get("job") != jid or not live.get("quali_done"):
+            return None
+        times.update(live.get("quali") or {})
+    return times
+
+
+def start_division(out, cars, tier, stage="grid"):
     directory, bots, live = (F3_DIR, F3_BOTS, F3_LIVE) if tier == 3 else (SUPPORT_DIR, SUPPORT_BOTS, RB_LIVE)
     from race import support as RB
     d = SIM.director
@@ -3595,21 +3641,22 @@ def start_division(out, cars, tier):
         return
     wx = SIM.weather
     meta = {k: v for k, v in (getattr(d, "meta", None) or {}).items() if k != "outline"}
-    job = {"id": "%s-%d" % (d.slot["race_id"], int(time.time())), "slot": d.slot, "laps": d.laps_total,
-           "start_at": SIM.start_at, "lineup": lineup, "meta": meta,
+    job = {"id": "%s-%s-%d" % (d.slot["race_id"], stage, int(time.time())), "stage": stage, "slot": d.slot, "laps": d.laps_total,
+           "start_at": SIM.start_at, "t_phase": d.t_phase, "quali_s": d.quali_s, "lineup": lineup, "meta": meta,
            "quali": {k: v for k, v in d.quali.items() if k.split("#")[0] in lineup},
            "setups": {c.name: c.setup for c in cars if c.setup},
            "weather": {"seed": wx.seed, "cells": wx.cells, "t": wx.t, "w": wx.w} if wx is not None else None,
            "created": time.time()}
     save_json(os.path.join(directory, RB.JOB), job)
-    live.update(race_id=d.slot["race_id"], lineup=lineup, phase="grid", at=time.time())
-    event("info", "F%d grid — %s" % (tier, ", ".join(lineup)))
+    live.update(race_id=d.slot["race_id"], lineup=lineup, phase=stage, at=time.time())
+    event("info", "F%d %s — %s" % (tier, "qualifying" if stage == "quali" else "grid", ", ".join(lineup)))
+    return job["id"]
 
 
 def rb_teams(live=None):
-    """Teams racing Race B right now (their uploads go there)."""
+    """Teams in a Race B session right now (their uploads go there)."""
     live = RB_LIVE if live is None else live
-    if live.get("phase") in ("grid", "race"):
+    if live.get("phase") in ("quali", "grid", "race"):
         return set(live.get("lineup") or ())
     return set()
 
@@ -3623,7 +3670,7 @@ def rb_poll(f3=False):
             if got and got[0] == 200:
                 st = json.loads(got[2])
                 live.update(st, at=time.time())
-            elif live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) > 120:
+            elif live.get("phase") in ("quali", "grid", "race") and time.time() - live.get("at", 0) > 120:
                 live["phase"] = "break"
         except Exception:
             traceback.print_exc()
@@ -3646,10 +3693,10 @@ def scan_support():
             job = load_json(os.path.join(DATA_DIR, RB.JOB), None)
             if job and job.get("id") != (d.job or {}).get("id") and time.time() - job.get("created", 0) < 1800:
                 if d.phase == "race":          # still racing the last one (it ran long): classify it as it stands
-                    event("flag", "CHEQUERED FLAG: Race B is called, the next grid is forming")
+                    event("flag", "CHEQUERED FLAG: Race B is called, the next session is starting")
                     d.results()
                 d.start_job(job)
-            if d.phase in ("grid", "race"):
+            if d.phase in ("quali", "grid", "race"):
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
                     path = bot_path(owner)
                     if not os.path.exists(path):
@@ -3855,6 +3902,7 @@ class Handler(BaseHTTPRequestHandler):
             dd = SIM.director
             snap = dd.snapshot()
             return self._send(200, {"race_id": snap.get("race_id"), "phase": dd.phase, "lineup": list(dd.lineup),
+                                    "job": (dd.job or {}).get("id"), "quali": dd.quali, "quali_done": dd.phase == "quali" and dd.quali_done,
                                     "lap": snap.get("lap"), "laps_total": snap.get("laps_total"), "flag": snap.get("flag"),
                                     "lights_out_at": snap.get("lights_out_at"), "cars": len(SIM.cars),
                                     "leader": next((c.name for c in SIM.rank()[:1]), None) if dd.phase == "race" else None})
@@ -4054,6 +4102,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/template":
             with open(TEMPLATE_FILE) as f:
                 return self._send(200, {"code": f.read()})
+        if path.startswith("/api/telemetry/"):   # one team's cars this race: lap times and where the penalties happened
+            return self._send(200, telemetry(unquote(path[len("/api/telemetry/"):])))
         if path.startswith("/api/team/"):
             owner = path[len("/api/team/"):]
             account = ACCOUNTS.get(owner)
@@ -4248,6 +4298,22 @@ class Handler(BaseHTTPRequestHandler):
         print("import: %d files written, restarting" % len(ok), flush=True)
         threading.Timer(0.5, lambda: os._exit(3)).start()   # the host restarts us and we load the new data
 
+    def _too_large(self, n, error):
+        """Refuse an n-byte body with a 413. Closing while the client is still sending resets the connection, and it can
+        lose the reply (always on Windows), so read the body first and drop it."""
+        self.close_connection = True
+        self.connection.settimeout(10)
+        left = min(n, DISCARD_MAX)
+        try:
+            while left > 0:
+                got = len(self.rfile.read(min(left, 65536)))
+                if not got:
+                    break
+                left -= got
+        except OSError:          # too slow, or gone
+            pass
+        return self._send(413, {"error": error})
+
     def _livery(self):
         """POST a PNG body (Content-Type: image/png) to paint your cars. Any time, races included: it's only paint."""
         user = session_user(self)
@@ -4255,8 +4321,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LIVERY_MAX:
-            self.close_connection = True
-            return self._send(413, {"error": "image too large (256 KB max)"})
+            return self._too_large(n, "image too large (256 KB max)")
         raw = self.rfile.read(n) if n > 0 else b""
         now = time.time()
         if now - LIVERY_LAST.get(user, 0) < 3:
@@ -4276,8 +4341,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "log in first"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n > LDS.MAX_BODY:
-            self.close_connection = True
-            return self._send(413, {"error": "design too large"})
+            return self._too_large(n, "design too large")
         try:
             body = json.loads(self.rfile.read(n) if n > 0 else b"{}")
         except ValueError:
@@ -4611,6 +4675,18 @@ class Handler(BaseHTTPRequestHandler):
             except MKE.TradeError as e:
                 return self._send(e.status, {"error": str(e)})
             return self._send(200, {"ok": True, "wallet": MARKETS.portfolio(user)})
+        if path == "/api/boxes/open":      # {kind: daily | premium}: a random map theme
+            try:
+                rec = MARKETS.open_box(user, str(data.get("kind", "")))
+            except MKE.TradeError as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(200, {"ok": True, "box": rec, "wallet": MARKETS.portfolio(user)})
+        if path == "/api/boxes/equip":     # {item: theme id | null}: the map theme you see
+            try:
+                theme = MARKETS.equip(user, data.get("item") or None)
+            except MKE.TradeError as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(200, {"ok": True, "theme": theme})
         if path == "/api/my/livery/remove":
             set_livery(user, None)
             return self._send(200, {"ok": True, "livery": None})
@@ -5011,6 +5087,18 @@ def slow_frame(last_ev, z=None, plan=None):
     return b"\x04" + z.compress(body) + z.flush(zlib.Z_SYNC_FLUSH), last_ev
 
 
+def telemetry(owner):
+    """A team's laps and penalties for the current (or just finished) race, plus the track to draw them on.
+    Additive: nothing else reads this."""
+    d = SIM.director
+    with SIM.lock:
+        cars = [{"name": c.name, "num": c.num, "laps": list(c.lap_log), "violations": list(c.viol_log)} for c in SIM.team(owner)]
+    cl = (GEOM or {}).get("centerline") or []
+    return {"race_id": d.slot["race_id"] if d is not None and d.slot else None, "laps_total": d.laps_total if d is not None else None,
+            "fastest": {"car": d.fastest[0], "time": round(d.fastest[1], 3) if d.fastest[0] else None} if d is not None else None,
+            "centerline": cl[::max(1, len(cl) // 240)], "cars": cars}
+
+
 def live_payload(last_ev):
     snap = SIM.snapshot()
     with EV_LOCK:
@@ -5108,6 +5196,10 @@ def main():
         SIM.director.division = "F1"
         SIM.director.divisions = SUPPORT_ON
         SIM.director.on_dnq = rb_start
+        if SUPPORT_ON:
+            SIM.director.on_quali = rb_quali
+            SIM.director.on_divisions_racing = divisions_racing
+            SIM.director.on_division_times = division_times
         from trackgen import track_name
         renamed = SIM.director.store.rename_tracks(track_name)   # venue names changed 2026-12-03: past races too
         if renamed:

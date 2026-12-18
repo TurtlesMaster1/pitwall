@@ -88,17 +88,21 @@ export function sparkline(values, opts = {}) {
     + "</svg>";
 }
 
-/** SVG path for a track centreline ([[x,y],...]) fitted into w x h with padding; y is flipped (sim y is up). */
-export function trackPath(cl, w = 160, h = 100, pad = 8) {
-  if (!cl || cl.length < 3) return "";
+/** Fit a track centreline ([[x,y],...]) into w x h with padding; y is flipped (sim y is up). pt(x, y) is where a world point lands. */
+export function trackFit(cl, w = 160, h = 100, pad = 8) {
   let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
   for (const [x, y] of cl) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
   const k = Math.min((w - 2 * pad) / (maxx - minx || 1), (h - 2 * pad) / (maxy - miny || 1));
   const ox = (w - (maxx - minx) * k) / 2, oy = (h - (maxy - miny) * k) / 2;
+  const pt = (x, y) => [ox + (x - minx) * k, h - oy - (y - miny) * k];
   const step = Math.max(1, Math.floor(cl.length / 220));
   let d = "";
-  for (let i = 0; i < cl.length; i += step) d += (d ? "L" : "M") + (ox + (cl[i][0] - minx) * k).toFixed(1) + " " + (h - oy - (cl[i][1] - miny) * k).toFixed(1);
-  return d + "Z";
+  for (let i = 0; i < cl.length; i += step) { const [px, py] = pt(cl[i][0], cl[i][1]); d += (d ? "L" : "M") + px.toFixed(1) + " " + py.toFixed(1); }
+  return { pt, path: d + "Z" };
+}
+/** SVG path for a track centreline. */
+export function trackPath(cl, w = 160, h = 100, pad = 8) {
+  return !cl || cl.length < 3 ? "" : trackFit(cl, w, h, pad).path;
 }
 export function trackMap(cl, label = "Track outline") {
   return cl ? `<div class="trackmap"><svg viewBox="0 0 160 100" role="img" aria-label="${esc(label)}"><path d="${trackPath(cl)}"/></svg></div>` : "";
@@ -207,3 +211,9 @@ export const modalOpen = () => !!document.querySelector(".scrim");
 /** Car name as markup: OWNER<em>num</em> */
 export function carName(c) { const [o, n] = carParts(c); return `${esc(o)}${n ? `<em>${esc(n)}</em>` : ""}`; }
 export { lap };
+
+/** Overview / Telemetry tabs under a team's header. */
+export function teamTabs(name, on) {
+  const u = "/team/" + encodeURIComponent(name);
+  return `<nav class="tabs" aria-label="Team views"><a href="${u}"${on === "overview" ? ' class="on"' : ""}>Overview</a><a href="${u}/telemetry"${on === "telemetry" ? ' class="on"' : ""}>Telemetry</a></nav>`;
+}

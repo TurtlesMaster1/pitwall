@@ -2,7 +2,7 @@
 import { addPlayer, getProfile } from "./profile.js";
 import { api, getData } from "../../net.js";
 import * as C from "../components.js";
-import { esc, lap, cap, raceTime, carParts, raceEpoch, day } from "../../fmt.js";
+import { esc, lap, cap, raceTime, carParts, raceEpoch, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
 
 export async function mount(el, { id }) {
@@ -17,7 +17,7 @@ export async function mount(el, { id }) {
   if (!r || !r.rows) {   // qualifying is done but the race isn't: the grids, and a way to the live race
     if (!q || !q.grid) { main.innerHTML = `<div class="empty">No results for race ${esc(id)} yet.</div>`; return; }
     const pole = q.grid[0];
-    main.innerHTML = `<div class="title"><h1>${esc(raceTime(id))} · live</h1><span class="muted">${day(raceEpoch(id))} · qualifying is done${pole ? ` · <b>${esc(carParts(pole.car).join(" "))}</b> on pole${q.times && q.times[pole.car] != null ? " with " + lap(q.times[pole.car]) : ""}` : ""}</span>${sampleNote(sample)}</div>
+    main.innerHTML = `<div class="title"><h1>${esc(q.at ? at(q.at) : raceTime(id))} · live</h1><span class="muted">${day(q.at || raceEpoch(id))} · qualifying is done${pole ? ` · <b>${esc(carParts(pole.car).join(" "))}</b> on pole${q.times && q.times[pole.car] != null ? " with " + lap(q.times[pole.car]) : ""}` : ""}</span>${sampleNote(sample)}</div>
       <div class="row" style="margin-bottom:16px"><a class="btn btn--primary" href="/">Watch the race</a>${qb ? `<a class="btn" href="/race-b" data-external>Watch F2</a>` : ""}</div>
       <div class="grid2"><div class="stack">${gridCard(q, "Grid", `set by each team's #1 car${q.dnq && q.dnq.length ? " · " + q.dnq.length + " in F2 or F3" : ""}`)}</div>
       <div class="stack">${qc ? gridCard(qc, "F3 grid", "third division") : ""}${qb ? gridCard(qb, "F2 grid", "second division") : ""}
@@ -39,7 +39,7 @@ export async function mount(el, { id }) {
           <td class="l"><div class="team"><i class="tick"></i><b>${esc(o)} <span class="muted">${esc(n)}</span></b>${row.api === 1 ? C.chip("v1") : ""}${row.fastest_lap ? C.chip("fastest") : ""}${row.penalty ? C.chip("+" + row.penalty + "s", "alert") : ""}</div></td>
           <td>${row.laps}</td><td>${tOf(row)}</td><td>${lap(row.best)}</td><td>${row.stops ?? "–"}</td><td><b>${row.points || ""}</b></td></tr>`; }).join("");
   const marks = evs.filter((e) => /sc|safety|rain|weather|fastest|crash|retired|penalty|flag|start/i.test((e.kind || "") + " " + (e.text || ""))).slice(0, 40);
-  main.innerHTML = `<div class="title"><h1>${esc(cap(r.type || ""))} · ${esc(raceTime(id))}</h1><span class="muted">${day(raceEpoch(id))} · ${r.laps} laps${r.fastest && r.fastest.car ? ` · fastest lap ${esc(carParts(r.fastest.car).join(" "))} ${lap(r.fastest.time)}` : ""}</span>${sampleNote(sample)}</div>
+  main.innerHTML = `<div class="title"><h1>${esc(cap(r.type || ""))} · ${esc(r.at ? at(r.at) : raceTime(id))}</h1><span class="muted">${day(r.at || raceEpoch(id))} · ${r.laps} laps${r.fastest && r.fastest.car ? ` · fastest lap ${esc(carParts(r.fastest.car).join(" "))} ${lap(r.fastest.time)}` : ""}</span>${sampleNote(sample)}</div>
     <div class="grid2"><div class="stack">
       <section class="card"><h2 class="card__h">Results<small>${r.rows.filter((x) => x.classified).length} classified</small></h2><div class="table-wrap"><table class="tbl tbl--compact">
         <thead><tr><th class="c">POS</th><th class="l">CAR</th><th>LAPS</th><th>TIME</th><th>BEST</th><th>STOPS</th><th>PTS</th></tr></thead><tbody>

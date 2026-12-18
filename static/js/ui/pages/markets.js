@@ -2,7 +2,7 @@
 // at the model's odds, then every trade moves the price: buying a car makes it dearer, selling makes it cheaper, so
 // prices are whatever the traders make them. A share pays 1 coin if its car wins. The house backs each market with a
 // fixed pool (liquidity b), so it can never lose more than b·ln(cars) in one market (markets/engine.py, book.py).
-import { S, on } from "../../store.js";
+import { S, on, emit, local } from "../../store.js";
 import { api, want } from "../../net.js";
 import * as C from "../components.js";
 import { esc, carParts, at, until } from "../../fmt.js";
@@ -15,11 +15,12 @@ const CHART_CARS = 5;
 const fmtC = (n) => Math.round(n).toLocaleString();
 const cents = (p) => { const c = p * 100; return c < 9.95 && c > 0 ? c.toFixed(1) : String(Math.round(c)); };
 const chance = (p) => (p >= 0.995 && p < 1 ? ">99" : p > 0 && p < 0.005 ? "<1" : String(Math.round(p * 100)));
-const label = (car) => { const [o, n] = carParts(car); return `${esc(o)}${n ? ` <span class="muted">${esc(n)}</span>` : ""}`; };
+const label = (car) => { const [o, n] = carParts(car); return `<span>${esc(o)}</span>${n ? ` <span class="muted">${esc(n)}</span>` : ""}`; };
 const plain = (car) => { const [o, n] = carParts(car); return `${o}${n ? " " + n : ""}`; };
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
 const r1 = (x) => Math.round(x * 10) / 10;
 const pct = (x) => (Math.round(x * 1000) / 10) + "%";
+const STD_SW = { grass: ["#1f4a26"], asphalt: "#353941", kerb: ["#e0262f"] };   // the standard map's colours (map2d.js)
 const outc = (m, car) => m.outcomes.find((o) => o.car === car) || {};
 
 // LMSR maths for one car at price pi with liquidity b (mirrors markets/book.py). Prices of the other cars scale
@@ -35,7 +36,7 @@ const sellValue = (m, pi, sh) => (m.liquidity && m.status === "open" ? -lmsr.cos
 export async function mount(el) {
   const release = want();               // the live state (the race moves on; prices come from the server)
   const main = page(el, `<div class="empty"><div class="skeleton" style="height:16px;width:200px;margin:0 auto"></div></div>`);
-  let d = null, book = null, slip = null, howOpen = localStorage.getItem("pw_mk_how") !== "seen";
+  let d = null, book = null, slip = null, won = null, howOpen = localStorage.getItem("pw_mk_how") !== "seen";
   const hist = new Map();               // market id -> {t: [], p: {car: []}} (server history + live points)
   const showAll = new Set();
   const subs = [];
@@ -48,6 +49,7 @@ export async function mount(el) {
       try { const full = await api("/api/markets/" + encodeURIComponent(m.id)); hist.set(m.id, full.hist || { t: [], p: {} }); }
       catch { hist.set(m.id, { t: [], p: {} }); }
     }));
+    syncTheme();
     render();
   }
 
@@ -72,6 +74,7 @@ export async function mount(el) {
         <aside class="stack mk-side">
           ${me ? `<section class="card"><h2 class="card__h">Your bets<small>${w && w.open.length ? w.open.length + " open" : ""}</small></h2><div data-mine>${mine()}</div></section>` : ""}
           <section class="card"><h2 class="card__h">Leaderboard<small>net worth</small></h2>${board()}</section>
+          ${me && w && d.boxes ? `<section class="card"><h2 class="card__h">Boxes<small>map themes</small></h2>${boxes(w)}</section>` : ""}
           ${me && w ? `<section class="card"><h2 class="card__h">Send coins<small>to another player</small></h2>${send()}</section>` : ""}
           ${book && book.hall && book.hall.length ? `<section class="card"><h2 class="card__h">Hall of fame<small>season ${book.hall[0].season}</small></h2>${hall()}</section>` : ""}
           <section class="card"><h2 class="card__h">Latest trades</h2>${trades()}</section>
@@ -263,6 +266,45 @@ export async function mount(el) {
     } catch (x) { C.toastErr(x); }
   }
 
+  // ---------------------------------------------------------------- boxes (markets/boxes.py): cosmetic map themes
+  const theme = (id) => d.boxes.themes.find((t) => t.id === id);
+  const swatch = (t) => `<span class="mk-box__sw" style="background:linear-gradient(135deg,${t.grass[0]} 0 40%,${t.asphalt} 40% 70%,${t.kerb[0]} 70%)"></span>`;
+  function boxes(w) {
+    const odds = (k) => Object.entries(d.boxes.odds[k]).map(([r, p]) => `${p}% ${r}`).join(" · ");
+    const got = won && theme(won.item);
+    const owned = w.items.map(theme).filter(Boolean);
+    return `<div class="mk-maker mk-send">
+      <div class="row"><button class="btn btn--sm" data-box="daily" ${w.daily_box ? "" : "disabled"}>${w.daily_box ? "Open daily box" : "Daily box opened"}</button>
+        <button class="btn btn--primary btn--sm" data-box="premium" ${w.cash >= d.boxes.price ? "" : "disabled"}>Buy a box · ${fmtC(d.boxes.price)} coins</button></div>
+      <p class="muted mk-note">Daily: ${odds("daily")}<br>Bought: ${odds("premium")}</p>
+      ${got ? `<p class="mk-box__won">${swatch(got)}<span>${won.duplicate ? "Already yours" : "New"}: <b>${esc(got.name)}</b> <span class="muted">${esc(got.rarity)}</span></span></p>` : ""}
+      ${owned.length ? `<ul class="mk-board">${[{ id: "", name: "Standard", rarity: "", ...STD_SW }, ...owned].map((t) => `<li class="${(w.theme || "") === t.id ? "own" : ""}">${swatch(t)}
+        <span>${esc(t.name)} <span class="muted">${esc(t.rarity)}</span></span>
+        ${(w.theme || "") === t.id ? `<small class="muted">on</small>` : `<button class="btn btn--ghost btn--sm" data-equip="${esc(t.id)}">Use</button>`}</li>`).join("")}</ul>` : ""}
+      <p class="muted" style="font-size:12px;margin:0">Themes recolour your Map view. Cosmetic only.</p></div>`;
+  }
+
+  /** Keep this browser's map theme (map2d.js) in step with the one equipped on the account. */
+  function syncTheme() {
+    if (!d.boxes) return;
+    const t = d.wallet && theme(d.wallet.theme), v = t ? JSON.stringify(t) : null;
+    if (local.get("pw_map_theme") !== v) { local.set("pw_map_theme", v); emit("maptheme"); }
+  }
+
+  async function openBox(kind) {
+    try {
+      const r = await api("/api/boxes/open", { kind });
+      won = r.box; d.wallet = r.wallet;
+      const t = theme(won.item);
+      C.toast(`${won.duplicate ? "Already had" : "Unboxed"} ${t ? t.name : won.item}`);
+      await load();
+    } catch (x) { C.toastErr(x); }
+  }
+
+  async function equip(item) {
+    try { await api("/api/boxes/equip", { item: item || null }); await load(); } catch (x) { C.toastErr(x); }
+  }
+
   // ---------------------------------------------------------------- bet slip
   const host = document.createElement("div");
   host.className = "mk-slip glass";
@@ -370,6 +412,8 @@ export async function mount(el) {
     const s = e.target.closest("[data-sell]"); if (s) return openSlip(s.dataset.mid, s.dataset.sell, "sell");
     const more = e.target.closest("[data-more]");
     if (more) { showAll.has(more.dataset.more) ? showAll.delete(more.dataset.more) : showAll.add(more.dataset.more); return live(); }
+    const bx = e.target.closest("[data-box]"); if (bx) return openBox(bx.dataset.box);
+    const eq = e.target.closest("[data-equip]"); if (eq) return equip(eq.dataset.equip);
     const a = e.target.closest("[data-a]"); if (!a) return;
     if (a.dataset.a === "how") { howOpen = !howOpen; localStorage.setItem("pw_mk_how", "seen"); return render(); }
     if (a.dataset.a === "send") return sendCoins();

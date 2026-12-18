@@ -79,3 +79,24 @@ def test_bot_state_shows_track_limits():
     me = x2["cars"][str(car.id)] if "cars" in x2 else x2[str(car.id)]
     assert me["track_limits"] == 1 and me["off_track"] is True and me["penalty_s"] == 5.0
     assert S.V2["track_limits_penalty_s"] == 5.0          # v2 bots see the number in state["rules"]
+
+
+def test_telemetry_records_where_the_penalty_was_and_the_laps():
+    car = _car_on_track()
+    car.lap_log, car.viol_log = [], []
+    _place(car, -9.2)
+    _tick(car)
+    (v,) = car.viol_log
+    assert v["kind"] == "track limits" and v["pen"] == 5.0 and v["lap"] == car.laps + 1
+    assert math.isclose(v["x"], car.x, abs_tol=0.1) and math.isclose(v["y"], car.y, abs_tol=0.1)
+    car.cp, car.lap_start, car.s = [True] * 3, S.SIM.t - 80.0, 0.9 * S.L
+    car.after_move(0.95 * S.L)           # across the line: a timed lap
+    car.s = 0.05 * S.L
+    car.after_move(0.95 * S.L)
+    assert car.lap_log and car.lap_log[-1]["time"] is not None
+    t = S.telemetry(car.owner)
+    mine = [c for c in t["cars"] if c["name"] == car.name][0]
+    assert mine["laps"] == car.lap_log and mine["violations"] == car.viol_log
+    assert len(t["centerline"]) > 2 and "fastest" in t
+    S.SIM._reset_car(car)                # the next race starts clean
+    assert car.lap_log == [] and car.viol_log == []

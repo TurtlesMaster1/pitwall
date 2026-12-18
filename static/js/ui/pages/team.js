@@ -3,7 +3,7 @@ import { mountProfile } from "./profile.js";
 import { S } from "../../store.js";
 import { getData } from "../../net.js";
 import * as C from "../components.js";
-import { esc, seasonName, carParts, raceTime, lap, tyreName, pct } from "../../fmt.js";
+import { esc, seasonName, carParts, raceTime, lap, tyreName, pct, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
 export async function mount(el, { name }) {
@@ -26,7 +26,7 @@ export async function mount(el, { name }) {
         <div><h1>${esc(name)}</h1><div class="muted">${teamApi(name) || "Team"} · ${esc(seasonName(data.season))}${sampleNote(sample) ? " · " + sampleNote(sample) : ""}</div></div>
         <span class="sp"></span>
         ${t ? `<div class="stat"><b>P${t.pos}</b><small>in the championship</small></div><div class="stat"><b>${t.points}</b><small>${leader && leader.name !== name ? (leader.points - t.points) + " behind " + esc(leader.name) : "points, leading"}</small></div><div class="stat"><b>${t.wins}</b><small>wins</small></div><div class="stat"><b>${t.podiums}</b><small>podiums</small></div>` : ""}
-      </div>`;
+      </div>${C.teamTabs(name, "overview")}`;
     stats.innerHTML = `
       ${!t && !live.length ? `<div class="empty">${esc(name)} hasn’t raced this season yet.</div>` : ""}
       ${t ? `<section class="card card--pad" style="${C.teamStyle(color)}"><div class="row-between"><span class="label">Points this season</span><span class="muted">${(t.history || []).length} races</span></div>${C.sparkline((t.history || []).map((h) => h.total), { w: 1100, h: 120, dot: true, mid: true, label: `${name}: points after each race` }).replace('class="spark"', 'class="spark spark--wide"')}</section>` : ""}
@@ -37,7 +37,7 @@ export async function mount(el, { name }) {
           ${lc ? `<div class="kv"><span class="kv__k">NOW</span><span>P${lc.pos ?? "–"} · lap ${lc.laps ?? 0}</span><span class="kv__v">${C.tyre(lc.tyre)} ${pct(lc.wear)}%</span></div>${lc.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(lc.bat)}%"></i></span><span class="kv__v">${pct(lc.bat)}%</span></div>` : ""}<div class="kv"><span class="kv__k">BEST</span><span>${lap(lc.best)}</span><span></span></div>` : ""}
         </section>`; }).join("")}</div>
       ${t && t.history && t.history.length ? `<section class="card"><h2 class="card__h">Results<small>latest first</small></h2><div class="table-wrap"><table class="tbl tbl--compact"><thead><tr><th class="l">RACE</th><th>POINTS</th><th>TOTAL</th></tr></thead><tbody>
-        ${t.history.slice().reverse().map((h) => `<tr><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.race_id.slice(0, 10))} · ${esc(raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+        ${t.history.slice().reverse().map((h) => `<tr><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.at ? day(h.at) + " · " + at(h.at) : h.race_id.slice(0, 10) + " · " + raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
   };
   render();
   const cleanup = S.sample ? null : mountProfile(intro, name);

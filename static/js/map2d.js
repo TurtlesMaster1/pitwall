@@ -1,6 +1,6 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
-import { S, on, interpCars, renderTime, select } from "./store.js";
+import { S, on, interpCars, renderTime, select, local } from "./store.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
 import { gestures } from "./gestures.js";
@@ -8,6 +8,10 @@ import { gestures } from "./gestures.js";
 const TYRE_COL = { soft: "#ff3b3b", medium: "#ffd43b", hard: "#f1f1f1", inter: "#38c96b", wet: "#3d8bff" };
 const HIT_COL = { e: "#3ee6ff", w: "#ffa53e", c: "#ff4fd8", "-": "rgba(255,255,255,0.10)" };
 const CAR_L = 5.6, CAR_W = 2.0;
+// Map theme: a box item (markets/boxes.py) the markets page saves under pw_map_theme. Missing keys: the standard look.
+const STD = { bg: "#0c120e", grass: ["#1f4a26", "#235229"], barrier: "#cfd5de", kerb: ["#e0262f", "#f4f4f4"], asphalt: "#353941", line: "#f3f5f8" };
+const theme = () => { try { return { ...STD, ...JSON.parse(local.get("pw_map_theme")) }; } catch { return STD; } };
+let pal = theme();
 let T = S.track, paths = null, skids = [], sparks = [], active = false;
 let frameId = null, backdrop = null;
 const view = { cx: 0, cy: 0, z: 1, fitted: false };
@@ -23,6 +27,7 @@ on("snap", (s) => {
     sparks.push({ x: sp.x, y: sp.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life });
   }
 });
+on("maptheme", () => { pal = theme(); paths = null; });
 on("select", ({ id }) => { if (active) setLidarCar(S.opts.lidar ? id : null); });
 
 export function setMap(onoff) {
@@ -101,8 +106,8 @@ function buildPaths() {
   // grass pattern
   const pc = document.createElement("canvas"); pc.width = pc.height = 64;
   const g = pc.getContext("2d");
-  g.fillStyle = "#1f4a26"; g.fillRect(0, 0, 64, 64);
-  g.fillStyle = "#235229"; g.fillRect(0, 0, 32, 64);
+  g.fillStyle = pal.grass[0]; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = pal.grass[1]; g.fillRect(0, 0, 32, 64);
   paths.grass = ctx.createPattern(pc, "repeat");
   paths.grass.setTransform(new DOMMatrix().rotate(35).scale(0.55));
   // bounds
@@ -128,7 +133,7 @@ function drawTrack(ctx, z) {
   ctx.strokeStyle = "#2c3038"; ctx.lineWidth = 9; ctx.stroke(paths.boxLane);
   ctx.strokeStyle = "#1c2027"; ctx.lineWidth = 8; ctx.stroke(paths.garage);
   // barrier then grass
-  ctx.strokeStyle = "#cfd5de"; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
+  ctx.strokeStyle = pal.barrier; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = "#7c2a2a"; ctx.lineWidth = 2 * T.wall + Math.max(0.5, 0.8 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = paths.grass; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
   // runoff tarmac strip next to the kerbs
@@ -140,14 +145,14 @@ function drawTrack(ctx, z) {
   ctx.strokeStyle = "#d8dde5"; ctx.lineWidth = Math.max(0.8, 1.5 * px); ctx.stroke(paths.pitWall);
   // kerbs
   ctx.lineCap = "butt";
-  ctx.strokeStyle = "#e0262f"; ctx.lineWidth = T.kerb; ctx.stroke(paths.kerbs);
-  ctx.strokeStyle = "#f4f4f4"; ctx.setLineDash([2.2, 2.2]); ctx.stroke(paths.kerbs); ctx.setLineDash([]);
+  ctx.strokeStyle = pal.kerb[0]; ctx.lineWidth = T.kerb; ctx.stroke(paths.kerbs);
+  ctx.strokeStyle = pal.kerb[1]; ctx.setLineDash([2.2, 2.2]); ctx.stroke(paths.kerbs); ctx.setLineDash([]);
   ctx.lineCap = "round";
   // asphalt
-  ctx.strokeStyle = "#353941"; ctx.lineWidth = 2 * T.half_width; ctx.stroke(paths.center);
+  ctx.strokeStyle = pal.asphalt; ctx.lineWidth = 2 * T.half_width; ctx.stroke(paths.center);
   ctx.strokeStyle = "rgba(0,0,0,0.12)"; ctx.lineWidth = 5.5; ctx.stroke(paths.center); // rubbered-in line
   // white edges
-  ctx.strokeStyle = "#f3f5f8"; ctx.lineWidth = Math.max(0.3, 0.9 * px);
+  ctx.strokeStyle = pal.line; ctx.lineWidth = Math.max(0.3, 0.9 * px);
   ctx.stroke(paths.left); ctx.stroke(paths.right);
   // start / finish chequers
   const c0 = T.centerline[0], h0 = T.heading[0];
@@ -180,7 +185,7 @@ function drawBackdrop({ w, h, dpr }) {
     if (layer.height !== canvas.height) layer.height = canvas.height;
     const g = layer.getContext("2d", { alpha: false });
     g.resetTransform();
-    g.fillStyle = "#0c120e"; g.fillRect(0, 0, layer.width, layer.height);
+    g.fillStyle = pal.bg; g.fillRect(0, 0, layer.width, layer.height);
     setWorldTransform(g, dpr, w, h, cx, cy, z);
     drawTrack(g, z);
     backdrop = { layer, paths, w, h, dpr, cx, cy, z };

@@ -21,6 +21,22 @@ export function navigate(path, { replace = false } = {}) {
 export function currentRoute() { return curPath; }
 
 async function render() {
+  const token = {};
+  render.token = token;
+  try {
+    await showRoute(token);
+  } catch (error) {
+    if (render.token !== token) return;
+    console.error(error);
+    current?.();
+    current = null;
+    document.body.dataset.route = "error";
+    outlet.innerHTML = '<main class="empty" role="alert">Couldn’t load this view. <button class="btn">Retry</button> <a href="/">Watch live</a></main>';
+    outlet.querySelector("button").onclick = render;
+  }
+}
+
+async function showRoute(token) {
   const path = location.pathname;
   if (feedOf(path) !== bootFeed) { location.reload(); return; }
   let hit = null, params = {};
@@ -29,8 +45,6 @@ async function render() {
     if (m) { hit = r; r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); }); break; }
   }
   if (!hit) hit = routes.find((r) => r.opts.notFound);
-  const token = {};
-  render.token = token;
   const mod = await hit.load();
   if (render.token !== token) return;
   if (current) { try { current(); } catch (e) { console.error(e); } current = null; }
@@ -38,7 +52,9 @@ async function render() {
   curPath = path;
   document.body.dataset.route = hit.opts.name || "page";
   window.scrollTo(0, 0);
-  current = (await mod.mount(outlet, params, new URLSearchParams(location.search))) || null;
+  const cleanup = (await mod.mount(outlet, params, new URLSearchParams(location.search))) || null;
+  if (render.token !== token) { cleanup?.(); return; }
+  current = cleanup;
   window.dispatchEvent(new CustomEvent("pw:route", { detail: { path, name: hit.opts.name } }));
 }
 

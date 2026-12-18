@@ -16,6 +16,7 @@ route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
 if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
 route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
+for (const path of ["/garage", "/test"]) route(path, () => import("./lab/garage.js"), { name: "garage" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
@@ -32,8 +33,8 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
-const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
+const NAV = [["/", "Watch"], ["/garage", "Garage"], ["/test", "Test"], ["/schedule", "Compete"], ["/garage?team", "My Team"]];
+const MORE = [["/", "F1 live"], ["/race-b", "F2 live"], ["/f3", "F3 live"], ["/practice", "Practice"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
@@ -45,9 +46,12 @@ bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WA
 const navLinks = [...bar.querySelectorAll(".topbar__nav a")];
 function markNav() {
   const p = location.pathname;
+  navLinks[4].href = S.auth.user ? "/team/" + encodeURIComponent(S.auth.user) : "/garage?team";
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = h.includes("?") ? p + location.search === h :
+      (h === "/" ? a === navLinks[0] && ["/", "/race-b", "/f3"].includes(p) : p.startsWith(h) && !(h === "/garage" && location.search === "?team")) ||
+      (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
@@ -163,13 +167,17 @@ document.addEventListener("click", e => {
   if (!acct.contains(e.target) || e.target.closest("a")) closeAccount();
 });
 on("auth", paintAcct);
+on("auth", markNav);
 on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct._colored = true; paintAcct(); } });
 
 // ---------------------------------------------------------------- boot
 paintAcct();
 lockPageZoom();
 startRouter(document.getElementById("view"));
-const ready = start().then(refreshMe);
+let initialized;
+const ready = new Promise(resolve => { initialized = resolve; }).then(refreshMe);
+S.accountReady = ready;
+start(initialized).catch(initialized);
 ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)

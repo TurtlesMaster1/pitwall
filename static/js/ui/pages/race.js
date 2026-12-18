@@ -1,3 +1,5 @@
+import { S } from "../../store.js";
+import { debrief } from "../../lab/debrief.js";
 // /race/:id : results, qualifying grid, safety-car and weather timeline.
 import { addPlayer, getProfile } from "./profile.js";
 import { api, getData } from "../../net.js";
@@ -60,6 +62,9 @@ export async function mount(el, { id }) {
         ${qc ? gridCard(qc, "F3 grid", "third division") : ""}
         ${rb && qb ? gridCard(qb, "F2 grid", "second division") : ""}
       </div></div>`;
+  await S.accountReady;
+  if (!sample) main.querySelector(".title").insertAdjacentHTML("afterend",
+    debrief(S.auth.user, [[r,q],[rb,qb],[rc,qc]]));
   const podium = main.querySelector("[data-anthems]");
   if (!sample) [r, rb, rc].forEach((result, i) => {
     const winner = result?.rows?.[0];

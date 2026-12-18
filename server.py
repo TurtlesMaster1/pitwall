@@ -2577,7 +2577,7 @@ def clean_png(raw, sizes=LIVERY_SIZES):
 # (markets/engine.py: trades, wallets, settlement; markets/winprob.py: the model, also run in the browser).
 # Per race: "Who wins?" (every car) opens at the track reveal and closes at the chequered flag; "Who takes
 # pole?" (each team's #1 car) opens at the reveal and closes when qualifying ends.
-from markets import engine as MKE, winprob as WP
+from markets import boxes as MKB, engine as MKE, winprob as WP
 import analytics as ANL
 import livery_design as LDS          # the editable design behind a livery PNG
 ANALYTICS = ANL.Analytics(os.path.join(DATA_DIR, "analytics"))   # what people do on the site (static/js/track.js)
@@ -2806,7 +2806,7 @@ def mk_list(user):
             "next": {"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "reveal_at": nxt.get("reveal_at"),
                      "type": nxt.get("type"), "name": (meta or {}).get("name")} if nxt else None,
             "phase": d.phase if d is not None else None, "now": SIM.clock(),
-            "start": MKE.START, "reset_to": MKE.RESET_TO, "liquidity": MKE.LIQUIDITY}
+            "start": MKE.START, "reset_to": MKE.RESET_TO, "liquidity": MKE.LIQUIDITY, "boxes": MKB.catalog()}
 
 
 def mk_trade(user, data):
@@ -4611,6 +4611,18 @@ class Handler(BaseHTTPRequestHandler):
             except MKE.TradeError as e:
                 return self._send(e.status, {"error": str(e)})
             return self._send(200, {"ok": True, "wallet": MARKETS.portfolio(user)})
+        if path == "/api/boxes/open":      # {kind: daily | premium}: a random map theme
+            try:
+                rec = MARKETS.open_box(user, str(data.get("kind", "")))
+            except MKE.TradeError as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(200, {"ok": True, "box": rec, "wallet": MARKETS.portfolio(user)})
+        if path == "/api/boxes/equip":     # {item: theme id | null}: the map theme you see
+            try:
+                theme = MARKETS.equip(user, data.get("item") or None)
+            except MKE.TradeError as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(200, {"ok": True, "theme": theme})
         if path == "/api/my/livery/remove":
             set_livery(user, None)
             return self._send(200, {"ok": True, "livery": None})

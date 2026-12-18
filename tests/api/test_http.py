@@ -328,6 +328,21 @@ def test_markets_api(server):
         assert get(base, "/api/markets/" + m["id"])["hist"]["t"]
     with pytest.raises(urllib.error.HTTPError):
         get(base, "/api/bets")                                  # the v1 pool is gone
+    # boxes: a free one a day, or 500 coins for a better one; themes you own can go on your map
+    assert lst["boxes"]["price"] == 500 and lst["boxes"]["themes"]
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"})
+    assert code == 401
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"}, tok)
+    assert code == 200 and r["wallet"]["items"] == [r["box"]["item"]] and not r["wallet"]["daily_box"], r
+    item, cash = r["box"]["item"], r["wallet"]["cash"]
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"}, tok)
+    assert code == 409, r                                       # one free box a day
+    code, r = post(base, "/api/boxes/open", {"kind": "premium"}, tok)
+    assert code == 200 and r["wallet"]["cash"] == cash - 500, r
+    code, r = post(base, "/api/boxes/equip", {"item": "not-a-theme"}, tok)
+    assert code == 404, r
+    code, r = post(base, "/api/boxes/equip", {"item": item}, tok)
+    assert code == 200 and r["theme"] == item, r
 
 
 def test_wallet_transfer_api(server):

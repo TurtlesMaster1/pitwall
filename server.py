@@ -698,6 +698,8 @@ class Car:
         self.pen_left = 0.0      # s still to serve in the box right now (the crew can't touch the car until 0)
         self.pen_served = 0.0    # s of penalties served in the pits this race
         self.track_limits = 0    # track limits penalties this race (all four wheels off)
+        self.lap_log = []        # this race's laps: {"lap", "time"} (telemetry page; time None when the lap had no timed start)
+        self.viol_log = []       # this race's penalties with a place on the map (telemetry page), newest last
         self.off_track = False   # all four wheels past the white line right now
         self.tl_armed = True     # the next four-wheels-off counts
         self.tl_on_t = 0.0       # s with a wheel back on track since the last penalty
@@ -964,6 +966,15 @@ class Car:
             event("pit", "%s has served the penalty: the crew goes to work" % self.name, car=self.id)
         return True
 
+    def log_violation(self, kind, pen):
+        """Remember where on the map a penalty was given (race only, last 100 per car)."""
+        if SIM.rules != "race" or SIM.phase != "race":
+            return
+        t0 = SIM.director.race_t0 if SIM.director is not None else None
+        self.viol_log.append({"kind": kind, "pen": pen, "lap": self.laps + 1, "t": round(SIM.t - (t0 or 0.0), 1),
+                              "s": round(self.s), "x": round(self.x, 1), "y": round(self.y, 1)})
+        del self.viol_log[:-100]
+
     def owed_note(self):
         """Tail for a penalty event: where it will be paid."""
         return ", to serve at the next stop" if SIM.rules == "race" else ""
@@ -1094,6 +1105,7 @@ class Car:
                 self.box_idle = 0.0
                 if rel is True and SIM.lane_busy(self, 1.5, behind=30.0):
                     self.penalty += V2["unsafe_release_penalty_s"]
+                    self.log_violation("unsafe release", V2["unsafe_release_penalty_s"])
                     event("penalty", "%s: unsafe release, +%.0f s%s" % (self.name, V2["unsafe_release_penalty_s"], self.owed_note()), car=self.id)
                 self.status = "pit_out"
             return
@@ -1161,6 +1173,7 @@ class Car:
                 pen += V2["pit_speeding_bad_penalty_s"]
             self.speeding_tier = tier
             self.penalty += pen
+            self.log_violation("pit lane speeding", pen)
             event("penalty", "%s: speeding in the pit lane (%.0f km/h), +%.0f s%s" % (self.name, self.pit_v * 3.6, pen,
                   ", to serve at this stop" if self.status == "pit_in" and SIM.rules == "race" else self.owed_note()), car=self.id)
 
@@ -1255,8 +1268,12 @@ class Car:
                 if best:
                     self.best_lap = lt
                 event("lap", "%s lap %d — %s%s" % (self.name, self.laps, fmt_time(lt), " (PB)" if best else ""), car=self.id)
+                if SIM.rules == "race" and SIM.phase == "race":
+                    self.lap_log.append({"lap": self.laps, "time": round(lt, 3)})
             elif all(self.cp):
                 self.laps += 1
+                if SIM.rules == "race" and SIM.phase == "race":
+                    self.lap_log.append({"lap": self.laps, "time": None})
                 event("lap", "%s lap %d" % (self.name, self.laps), car=self.id)
             self.lap_start = now
             self.deploy_lap = 0.0                  # ERS: a fresh 4 MJ allowance every lap
@@ -1610,6 +1627,7 @@ class Sim:
         c.laps = 0
         c.tyre_laps0 = 0
         c.last_lap = c.best_lap = None
+        c.lap_log, c.viol_log = [], []
         c.lap_start = None
         c.pit_stops = 0
         c.collisions = 0
@@ -1881,6 +1899,7 @@ class Sim:
                     since = sc["pass"].setdefault(c.id, self.t)
                     if self.t - since > 10.0:
                         c.penalty += 5.0
+                        c.log_violation("overtaking under the safety car", 5.0)
                         event("penalty", "%s: overtook under the safety car, +5 s%s" % (c.name, c.owed_note()), car=c.id)
                         sc["order"] = [x.id for x in order]
                         sc["pass"] = {}
@@ -2162,6 +2181,7 @@ class Sim:
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
                 c.penalty += pen
+                c.log_violation("track limits", pen)
                 event("penalty", "%s: track limits, all four wheels off at %d m, +%.0f s%s" % (c.name, c.s, pen, c.owed_note()), car=c.id)
 
     def rank(self):
@@ -4054,6 +4074,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/template":
             with open(TEMPLATE_FILE) as f:
                 return self._send(200, {"code": f.read()})
+        if path.startswith("/api/telemetry/"):   # one team's cars this race: lap times and where the penalties happened
+            return self._send(200, telemetry(unquote(path[len("/api/telemetry/"):])))
         if path.startswith("/api/team/"):
             owner = path[len("/api/team/"):]
             account = ACCOUNTS.get(owner)
@@ -5021,6 +5043,18 @@ def slow_frame(last_ev, z=None, plan=None):
         snap["cars"] = [{k: v for k, v in c.items() if k not in FAST_KEYS} for c in snap["cars"]]
     body = json.dumps(snap, separators=(",", ":")).encode() + b"\n"
     return b"\x04" + z.compress(body) + z.flush(zlib.Z_SYNC_FLUSH), last_ev
+
+
+def telemetry(owner):
+    """A team's laps and penalties for the current (or just finished) race, plus the track to draw them on.
+    Additive: nothing else reads this."""
+    d = SIM.director
+    with SIM.lock:
+        cars = [{"name": c.name, "num": c.num, "laps": list(c.lap_log), "violations": list(c.viol_log)} for c in SIM.team(owner)]
+    cl = (GEOM or {}).get("centerline") or []
+    return {"race_id": d.slot["race_id"] if d is not None and d.slot else None, "laps_total": d.laps_total if d is not None else None,
+            "fastest": {"car": d.fastest[0], "time": round(d.fastest[1], 3) if d.fastest[0] else None} if d is not None else None,
+            "centerline": cl[::max(1, len(cl) // 240)], "cars": cars}
 
 
 def live_payload(last_ev):

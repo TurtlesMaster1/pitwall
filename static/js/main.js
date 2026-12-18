@@ -19,6 +19,7 @@ if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
+route("/team/:name/telemetry", () => import("./ui/pages/telemetry.js"), { name: "team" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
 route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer

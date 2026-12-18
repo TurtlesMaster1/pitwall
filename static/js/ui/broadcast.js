@@ -2,6 +2,7 @@
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones the top-3 strip plus a bottom sheet.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
@@ -99,7 +100,7 @@ export async function mount(el) {
   subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); upgrade3d(); }));
   // sound (js/sound): engines, battery, effects and music while this page is open; the button opens its mixer
   const sndBtn = camBar.querySelector("[data-snd]");
-  const detachSound = attachSound(v3);
+  const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample ? Promise.resolve({}) : getProfile(name));
   subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
   // graphics settings (js/graphics.js): resolution, shadows, ambient occlusion, bloom - independent of stream quality

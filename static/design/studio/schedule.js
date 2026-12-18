@@ -91,7 +91,7 @@ export function timetable(schedule, fixture, team) {
       .querySelectorAll('[data-slot]')
       .forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.slot === i)));
     const target = page.querySelector('.preview');
-    target.innerHTML = `<div class="trackTitle"><div><small>Round ${pad(i + 1)} / ${pad(races.length)} · ${where(i)}</small><h2>${r.name}</h2></div>
+    target.innerHTML = `<div class="trackTitle"><div><h2>${r.name}</h2><small>Round ${pad(i + 1)} / ${pad(races.length)} · ${where(i)}</small></div>
       <div class="arrows"><button data-step="-1" aria-label="Previous circuit">${icon('arrow')}</button><button data-step="1" aria-label="Next circuit">${icon('arrow')}</button></div>
       </div><div class="trackArt">${trace(r.race_id, true)}</div>
       <div class="distance"><span><b>${r.length_km.toFixed(2)}</b> km</span><span><b>${r.turns}</b> turns</span><span><b>50</b> laps</span></div>

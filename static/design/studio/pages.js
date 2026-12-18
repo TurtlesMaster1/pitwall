@@ -90,11 +90,12 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
     const { results } = await calendar.get(id);
     sheet(
       calendar.venue(id) + ' results',
-      `${back ? `<button class="back" data-profile="${back}">${icon('arrow')} ${back}</button>` : ''}${trace(id)}<p>${clock(id)} PST · ${results.laps} laps · ${results.type} circuit</p>` +
+      `${back ? `<button class="back" data-profile="${back}">${icon('arrow')} ${back}</button>` : ''}${trace(id)}<p>${clock(id)} PST · ${results.laps} laps · ${results.type} circuit</p>
+      <div class="result heading"><span>Pos</span><span>Driver</span><span>Best lap</span><span>Points</span></div>` +
         results.rows
           .map(
             (r) =>
-              `<div class="result"><span>${r.pos}</span>${team(r.car)}<span>${time(r.best)}</span><b>${r.points} pts</b></div>`,
+              `<div class="result"><span>${r.pos}</span>${team(r.car)}<span>${time(r.best)}</span><b>${r.points}</b></div>`,
           )
           .join(''),
     );
@@ -204,7 +205,7 @@ export function setupPages({ fixture, standings, allTime, schedule, colors, team
           )
           .join('')}
       </div>
-      <div class="workFoot"><div><b class="draftState" role="status"></b><p>Saved in this browser only. The simulation stays unchanged.</p></div><button class="primary" data-action="save">Save draft ${icon('check')}</button></div>
+      <div class="workFoot"><div><b class="draftState" role="status"></b><p>Save draft to keep changes in this browser. The simulation stays unchanged.</p></div><button class="primary" data-action="save">Save draft ${icon('check')}</button></div>
     </div>`,
     );
     const root = document.querySelector('.workshop'),

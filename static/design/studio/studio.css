@@ -54,7 +54,7 @@ nav [aria-current],nav a:hover,.tabs button[aria-pressed=true],.tabs button:hove
 .zoomed:active { cursor:grabbing }
 .model canvas { position:absolute; left:-1000px;top:-575px;width:2000px;height:1150px;pointer-events:none }
 .pin { position:absolute;width:32px;height:32px;left:-16px;top:-16px;border-radius:50%;background:none!important; will-change:transform }
-.pin b { background:var(--team);color:white; font-weight:700; font-size:14px; display:grid;place-items:center;width:27px;height:27px;border-radius:50%;
+.pin b { background:var(--team);color:#000; font-weight:700; font-size:14px; display:grid;place-items:center;width:27px;height:27px;border-radius:50%;
   box-shadow:0 2px 6px #090a1e50,0 0 0 2px white;transition:transform .28s }
 .pin span { position:absolute;bottom:calc(100% + 10px);background:#151516f2;color:white; border-radius:9px; padding:6px 12px; font-weight:600; font-size:14px;
   opacity:0;transform:translateY(6px);transition:.2s;pointer-events:none;box-shadow:0 4px 10px #0002 }
@@ -169,7 +169,8 @@ dialog::backdrop { background:#10131738;backdrop-filter:blur(3px);-webkit-backdr
 .sheetTitle { margin-bottom:22px }
 .option { width:100%;padding:0 8px }
 .option b { margin-left:auto }
-.result { grid-template-columns:32px 1fr 22% 19%;padding:0;height:48px;font-size:14px }
+.result { grid-template-columns:32px 1fr 22% 19%;gap:8px;padding:0;height:48px;font-size:14px }
+.result.heading { color:var(--dim);border-top:0;height:38px }
 .facts { gap:18px }
 .facts b { display:block;color:var(--ink);font-size:21px;letter-spacing:-.04em }
 textarea,input { display:block;border:none; background:var(--wash);width:100%;border-radius:8px;padding:14px;margin:8px 0;color:var(--ink);accent-color:var(--ink) }
@@ -274,7 +275,7 @@ textarea { height:42vh; resize:vertical;font:15px/1.65 ui-monospace,Menlo,monosp
 @keyframes lap { to { stroke-dashoffset:-100 } }
 .trackTitle,.chartTop,.marketBar { display:flex;align-items:center;justify-content:space-between;gap:8px }
 .trackTitle { margin:0 0 8px }
-.trackTitle h2 { margin-top:4px;font-size:34px }
+.trackTitle h2 { margin-bottom:4px;font-size:34px }
 .trackTitle span,.marketBar span { color:var(--dim);font-size:14px }
 .preview p { margin:7px 0 18px }
 .splitDetails>div { display:flex;gap:16px;align-items:center;padding:11px 0;border-top:1px solid var(--edge);color:var(--dim);font-size:14px }
@@ -591,5 +592,6 @@ dialog:has(.workshop) { width:min(1150px,100%) }
   .workHead small { font-size:14px }
   #sheet .tabs { margin-bottom:12px }
   .sheetTitle { margin-bottom:12px;padding-bottom:12px }
-  #sheet .result { grid-template-columns:22px 1fr auto auto;gap:5px }
+  #sheet .result { grid-template-columns:25px minmax(0,1fr) 65px 53px;gap:6px }
+  .result .team { gap:5px }
 }

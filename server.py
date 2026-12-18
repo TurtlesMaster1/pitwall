@@ -2224,6 +2224,13 @@ class Sim:
                     "race_b": {k: RB_LIVE.get(k) for k in ("race_id", "phase", "lineup", "lap", "laps_total", "flag", "leader")}
                     if RB_LIVE.get("phase") in ("grid", "race", "results") else None}
 
+    def stop_workers(self):
+        # Removing one car marks its team for a restart. Keep the sim from
+        # respawning that host halfway through removing the rest of the team.
+        with self.lock:
+            for car in list(self.cars.values()):
+                car.worker.stop()
+
     def run(self):
         """Fixed-step physics at PHYS_HZ, run self.speed times faster than real time when the CPU allows.
         self.rate is the speed actually achieved (shown in the UI when it falls short)."""
@@ -2247,7 +2254,8 @@ class Sim:
                 except Exception:
                     traceback.print_exc()
                 if d.idle():
-                    spawn_dirty_hosts()
+                    with self.lock:
+                        spawn_dirty_hosts()
                     last = time.perf_counter()
                     time.sleep(0.05)
                     continue
@@ -3690,8 +3698,7 @@ def support_main():
         save_stats()
         save_live()
         SIM.director.save()
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 # ---------------- HTTP ----------------
@@ -5053,8 +5060,7 @@ def practice_main():
         pass
     finally:
         save_stats()
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 def main():
@@ -5158,8 +5164,7 @@ def main():
                     pr.wait(5)
                 except Exception:
                     pass
-        for c in list(SIM.cars.values()):
-            c.worker.stop()
+        SIM.stop_workers()
 
 
 if __name__ == "__main__":

@@ -44,13 +44,13 @@ const zlib = require('zlib');
       canvas.height = H * 3;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const frames = [];
-      const angles = 144;
-      for (let i = 0; i < angles + 3; i++) {
-        const yaw = i === angles + 2 ? 0 : i >= angles ? Math.PI / 2 : 0.94 + (i * 2 * Math.PI) / angles;
-        const elev = i === angles ? 0.025 : i === angles + 1 ? 1.5705 : i === angles + 2 ? 0.14 : 0.45;
-        const radius = i === angles + 2 ? 7.6 : 10.2;
+      const angles = 576;
+      const elev = 0.45,
+        radius = 10.2;
+      for (let i = 0; i < angles; i++) {
+        const yaw = 0.94 + (i * 2 * Math.PI) / angles;
         // Shift the composition up as the nose turns toward the viewer.
-        const shift = i < angles ? 8 * Math.max(0, Math.cos(yaw)) ** 2 : 0;
+        const shift = 8 * Math.max(0, Math.cos(yaw)) ** 2;
         cam.setViewOffset(W, H, 0, shift, W, H);
         cam.aspect = W / (H * 1.12);
         cam.updateProjectionMatrix();
@@ -59,7 +59,7 @@ const zlib = require('zlib');
           radius * Math.sin(elev) + 0.47,
           -radius * Math.sin(yaw) * Math.cos(elev),
         );
-        cam.lookAt(i === angles + 1 ? 0 : -0.13, 0.41, 0);
+        cam.lookAt(-0.13, 0.41, 0);
         cam.updateMatrixWorld();
         renderer.render(scene, cam);
         ctx.clearRect(0, 0, W * 3, H * 3);

@@ -1,10 +1,28 @@
-// NOVA turntable. Each byte indexes a character density and a livery mask.
-// Keeping the light samples instead of bitmaps lets us draw real type at any DPI.
+// Each sample from bake_nova.cjs encodes density in five bits and livery in the next bit.
 const cols = 200,
   rows = 106,
-  angles = 144;
+  cells = cols * rows;
 const ramp = '  .,:;=-+x*~7o0OXSZ8%#&@@';
-const fixed = { Perspective: 0, Side: angles, Top: angles + 1, Front: angles + 2 };
+const turnMs = 24_000;
+
+// Typeset once per size. Each frame only copies the glyphs needed for that angle.
+function makeGlyphs(size) {
+  const atlas = document.createElement('canvas');
+  atlas.width = size * 64;
+  atlas.height = size * 2;
+  const ctx = atlas.getContext('2d');
+  ctx.font = '500 ' + size * 1.46 + 'px Plex';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < 64; i++) {
+    const tone = i % 32;
+    if (!ramp[tone]) continue;
+    ctx.fillStyle = i >= 32 ? '#f5300d' : '#030405';
+    ctx.globalAlpha = Math.min(1, 0.47 + tone * 0.063);
+    ctx.fillText(ramp[tone], (i + 0.5) * size, size);
+  }
+  return atlas;
+}
 
 export async function showroom() {
   const canvas = document.querySelector('#nova');
@@ -16,106 +34,53 @@ export async function showroom() {
     document.fonts.load('500 12px Plex'),
   ]);
   const data = new Uint8Array(buffer);
-  const controls = document.querySelector('#angles');
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let angle = 0,
-    selected = 'Perspective',
-    start,
-    spin = false,
-    clock;
-  const frames = new Map();
-  let drawn;
-  function paint() {
-    const index = fixed[selected] || ((Math.round(angle) % angles) + angles) % angles;
-    const w = canvas.width,
-      h = canvas.height;
-    if (!w || !h || drawn === index) return;
-    drawn = index;
-    if (!frames.has(index)) {
-      const plate = document.createElement('canvas');
-      plate.width = w;
-      plate.height = h;
-      const ctx = plate.getContext('2d');
-      const unit = Math.min(w / 197, h / 103);
-      ctx.font = '500 ' + unit * 1.48 + 'px Plex';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const offset = index * cols * rows;
-      for (let i = 0; i < cols * rows; i++) {
-        const value = data[offset + i];
-        if (value === 32) continue;
-        const tone = value % 32;
-        const x = i % cols,
-          y = Math.floor(i / cols);
-        ctx.fillStyle = value > 63 ? '#f5300d' : '#030405';
-        ctx.globalAlpha = Math.min(1, 0.47 + tone * 0.063);
-        ctx.fillText(ramp[tone], w / 2 + (x - 100) * unit, h / 2 + (y - 53) * unit);
+  const count = data.length / cells;
+  if (!Number.isInteger(count) || !count) throw Error('Incomplete NOVA animation');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let atlas, size, request, previous, drawn;
+  let elapsed = 0,
+    visible = false;
+  function paint(frame) {
+    if (frame === drawn) return;
+    drawn = frame;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    let offset = frame * cells;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const glyph = data[offset++] - 32;
+        if (glyph < 2) continue;
+        context.drawImage(atlas, glyph * size, 0, size, size * 2, x * size, y * size, size, size * 2);
       }
-      if (frames.size >= 5) frames.delete(frames.keys().next().value);
-      frames.set(index, plate);
     }
-    context.clearRect(0, 0, w, h);
-    context.drawImage(frames.get(index), 0, 0);
   }
-  function change(view, rotation = 0) {
-    angle = rotation;
-    if (selected !== view) {
-      selected = view;
-      for (const b of controls.querySelectorAll('button'))
-        b.setAttribute('aria-pressed', String(b.textContent === view));
-    }
-    paint();
+  function tick(now) {
+    if (previous != null) elapsed = (elapsed + now - previous) % turnMs;
+    previous = now;
+    paint(Math.floor((elapsed * count) / turnMs));
+    request = requestAnimationFrame(tick);
   }
-  function rotate(on) {
-    spin = on;
-    const button = document.querySelector('#spin');
-    button.setAttribute('aria-pressed', String(on));
-    button.textContent = on ? 'Pause' : 'Rotate';
-    clearInterval(clock);
-    if (on)
-      clock = setInterval(() => {
-        if (document.hidden || document.querySelector('dialog[open]')) return;
-        change('Perspective', angle + 1);
-      }, 45);
+  function update() {
+    cancelAnimationFrame(request);
+    previous = null;
+    if (!visible || document.hidden || !atlas) return;
+    if (reduced.matches) paint(0);
+    else request = requestAnimationFrame(tick);
   }
   new ResizeObserver(() => {
-    const scale = Math.min(2.5, Math.max(1.5, devicePixelRatio));
-    canvas.width = Math.round(canvas.clientWidth * scale);
-    canvas.height = Math.round(canvas.clientHeight * scale);
-    frames.clear();
+    if (!canvas.clientWidth) return;
+    const unit = Math.min(14, Math.max(5, Math.ceil((canvas.clientWidth * devicePixelRatio) / cols)));
+    if (unit === size) return;
+    size = unit;
+    canvas.width = cols * size;
+    canvas.height = rows * size;
+    atlas = makeGlyphs(size);
     drawn = undefined;
-    paint();
+    update();
   }).observe(canvas);
-  canvas.onpointerdown = (e) => {
-    rotate(false);
-    canvas.setPointerCapture(e.pointerId);
-    start = { x: e.clientX, angle };
-  };
-  canvas.onlostpointercapture = () => (start = null);
-  canvas.onpointermove = (e) => {
-    if (!start) return;
-    change('Perspective', start.angle + ((e.clientX - start.x) * angles) / canvas.clientWidth);
-  };
-  canvas.onkeydown = (e) => {
-    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    e.preventDefault();
-    rotate(false);
-    change('Perspective', angle + (e.key === 'ArrowRight' ? 1 : -1));
-  };
-  controls.onclick = (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    rotate(false);
-    change(b.textContent);
-  };
-  document.querySelector('#spin').onclick = () => rotate(!spin);
-  window.addEventListener('hashchange', () => rotate(false));
-  if (!reduce.matches)
-    canvas.animate(
-      [
-        { opacity: 0, transform: 'translateX(3%)' },
-        { opacity: 1, transform: 'none' },
-      ],
-      { duration: 320, easing: 'ease-out' },
-    );
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    update();
+  }).observe(canvas);
+  document.addEventListener('visibilitychange', update);
+  reduced.addEventListener('change', update);
 }

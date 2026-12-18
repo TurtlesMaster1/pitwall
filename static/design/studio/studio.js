@@ -430,7 +430,10 @@ function route() {
   $('#home').hidden = !home;
   if (home && !showroomReady) {
     showroomReady = true;
-    showroom().catch(() => notify('Car view could not load. Refresh to try again.'));
+    showroom().catch(() => {
+      showroomReady = false;
+      notify('Car view could not load. Refresh to try again.');
+    });
   }
   if (document.body.classList.contains('focus')) focusMode();
   toggleSession(false);
@@ -441,7 +444,7 @@ function route() {
   document.title = 'Pitwall — ' + link.textContent;
   if (race && !camera) switchCamera(requested);
   else if (camera && camera !== 'map') view?.set3d(race);
-  if (home) document.title = 'Pitwall — Python racing league';
+  if (home) document.title = 'Pitwall — Race your code';
   else if (race) paint();
   else {
     pages.show(link.hash.slice(1));

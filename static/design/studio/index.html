@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <title>Pitwall — Race room</title>
+  <title>Pitwall — Race your code</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3h19l-3 7H10L5 21H0z'/%3E%3C/svg%3E">
   <link rel="preload" href="./vendor/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./vendor/ui.css">
@@ -36,26 +36,16 @@
   <main id="home">
     <div class="intro">
       <div class="copy">
-        <div class="eyebrow"><span class="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Python racing league</div>
-        <h1>Your code.<br>On the grid<span>.</span></h1>
-        <p>Write a Python bot to drive two cars. Follow each lap in 3D and tune your strategy for the next race.</p>
+        <h1>Race your<br>own code<span>.</span></h1>
+        <p>Write a Python bot to drive two cars. Watch every lap in 3D and refine your strategy.</p>
         <div class="actions">
           <wa-button id="join">Start a team <svg slot="end" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></wa-button>
           <a href="#race"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Watch race</a>
         </div>
       </div>
-      <figure>
-        <canvas id="nova" tabindex="0" role="img" aria-label="NOVA Formula car rendered in ASCII. Drag or use left and right arrow keys to rotate."></canvas>
-        <figcaption>
-          <div id="angles" role="group" aria-label="Car angle">
-            <button aria-pressed="true">Perspective</button><button aria-pressed="false">Side</button><button aria-pressed="false">Top</button><button aria-pressed="false">Front</button>
-          </div>
-          <button id="spin" aria-pressed="false">Rotate</button>
-          <wa-tooltip for="spin">Start or pause the turntable</wa-tooltip>
-        </figcaption>
-      </figure>
+      <canvas id="nova" role="img" aria-label="A red NOVA Formula car drawn in ASCII"></canvas>
     </div>
-    <footer><a class="now" href="#race"><span class="flagMark"></span><strong>Classic Circuit</strong><span id="ticker"></span></a><button id="guide">How it works <span>↗</span></button></footer>
+    <footer><a class="now" href="#race"><span class="flagMark"></span><strong>Classic Circuit</strong><span id="ticker"></span></a><button id="guide">How it works <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg></button></footer>
   </main>
   <main id="race" hidden>
     <section class="screen loading" aria-label="Race broadcast">

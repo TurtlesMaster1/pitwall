@@ -2,9 +2,9 @@
 import { S, on, phase, serverNow, myCars, local } from "./store.js";
 import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
-import { refreshMe, openLogin, openScript, openSetup, openLivery, openPractice, openVerify, logout } from "./ui/account.js";
+import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
-import { at, until, esc, hhmm, countdown, cap, pct } from "./fmt.js";
+import { at, until, esc, cap, pct } from "./fmt.js";
 import { icon, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
@@ -19,6 +19,7 @@ if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
+route("/team/:name/telemetry", () => import("./ui/pages/telemetry.js"), { name: "team" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
 route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
@@ -46,7 +47,7 @@ function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race")) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
@@ -88,8 +89,8 @@ function paintRaceBar() {
     const w = s.weather, wet = w.wetness > 0.05;
     parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
-  if (!S.feed && s.race_b && (s.race_b.phase === "grid" || s.race_b.phase === "race"))
-    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : "Grid"}</a></div>`);
+  if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
+    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
   if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
   if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);
@@ -106,7 +107,7 @@ const acct = bar.querySelector("#acct");
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
@@ -148,7 +149,8 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 paintAcct();
 lockPageZoom();
 startRouter(document.getElementById("view"));
-start().then(refreshMe).then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
+const ready = start().then(refreshMe);
+ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
 let verifyBy = null;
@@ -176,6 +178,11 @@ vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-x]")) { local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3)); paintVerify(); }
 });
 on("auth", paintVerify);
-if (new URLSearchParams(location.search).has("signup")) { history.replaceState(null, "", location.pathname); openLogin(true); }
+if (new URLSearchParams(location.search).has("signup")) {
+  const url = new URL(location.href);
+  url.searchParams.delete("signup");
+  history.replaceState(null, "", url);
+  ready.then(() => S.auth.user ? openScript() : openLogin(true));
+}
 if (location.pathname === "/rules/" ) navigate("/rules", { replace: true });
 if (location.pathname === "/bets") navigate("/markets", { replace: true });

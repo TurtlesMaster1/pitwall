@@ -7,7 +7,7 @@
 // Asphalt rubber + brake marks (assets/rubber.png) are baked from 30 h of recorded race telemetry.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { CopyShader } from "three/addons/shaders/CopyShader.js";
 import { clone as skClone } from "three/addons/utils/SkeletonUtils.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -135,13 +135,32 @@ function canvasTex(w, h, draw, repeat = true) {
 }
 let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-function noise(x, w, h, base, spread, n, a = 0.5, size = 1) {
-  x.fillStyle = base; x.fillRect(0, 0, w, h);
-  for (let i = 0; i < n; i++) {
-    const v = (Math.random() - 0.5) * spread;
-    x.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${v > 0 ? 255 : 0},${Math.abs(v) * a})`;
-    x.fillRect(Math.random() * w, Math.random() * h, size, size);
-  }
+// Blend the fine grit in one pixel buffer instead of submitting 240,000
+// tiny canvas draws and parsing a different CSS colour for every speck.
+function scatter(ctx, w, h, draw) {
+  const image = ctx.getImageData(0, 0, w, h), d = image.data;
+  draw((width, height, r, g, b, alpha) => {
+    const x = Math.floor(Math.random() * w), y = Math.floor(Math.random() * h);
+    for (let j = y; j < y + height && j < h; j++) {
+      for (let i = x; i < x + width && i < w; i++) {
+        const k = (j * w + i) * 4;
+        d[k] += (r - d[k]) * alpha;
+        d[k + 1] += (g - d[k + 1]) * alpha;
+        d[k + 2] += (b - d[k + 2]) * alpha;
+      }
+    }
+  });
+  ctx.putImageData(image, 0, 0);
+}
+
+function gravel(ctx, w, h) {
+  ctx.fillStyle = "#9c8c70"; ctx.fillRect(0, 0, w, h);
+  scatter(ctx, w, h, dot => {
+    for (let i = 0; i < 40000; i++) {
+      const v = Math.random() - 0.5, c = v > 0 ? 255 : 0;
+      dot(2, 2, c, c, c, Math.abs(v) * 0.45);
+    }
+  });
 }
 
 // ---------------------------------------------------------- geometry helpers
@@ -249,6 +268,7 @@ function buildLighting() {
   renderer.toneMapping = PHOTO ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;   // AgX keeps saturated highlights from clipping to cartoon colours
   renderer.toneMappingExposure = PHOTO ? 0.72 : 0.66;
   scene = new THREE.Scene();
+  scene.matrixAutoUpdate = false;   // fixed origin: avoid forcing every descendant dirty on every pass
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   v3.camera = camera;   // the sound's listener (js/sound/index.js)
 
@@ -298,6 +318,7 @@ function buildLighting() {
   envScene.add(sky2);
   if (PHOTO) envScene.add(PH.groundBounceMesh());   // sunlit grass bouncing light back up into every downward-facing surface
   scene.environment = pmrem.fromScene(envScene, 0, 0.1, 1000).texture;
+  pmrem.dispose();
   const hemi = new THREE.HemisphereLight(0xa9c6ff, 0x3a4628, PHOTO ? 0.3 : 0.6);
   scene.add(hemi);
   WX.hemi = hemi; hemi.userData.base = hemi.intensity;
@@ -359,11 +380,12 @@ function buildCircuit() {
   // ground: one huge grass plane; the shader breaks up tiling (macro colour, dry patches, mowing stripes up close)
   const grassTex = PHOTO ? null : canvasTex(512, 512, (x, w, h) => {
     x.fillStyle = "#56813a"; x.fillRect(0, 0, w, h);
-    for (let i = 0; i < 60000; i++) {
-      const g = 60 + Math.random() * 90;
-      x.fillStyle = `rgba(${g * 0.5 | 0},${g | 0},${g * 0.28 | 0},${0.18 + Math.random() * 0.2})`;
-      x.fillRect(Math.random() * w, Math.random() * h, 1, 1 + Math.random() * 3);
-    }
+    scatter(x, w, h, dot => {
+      for (let i = 0; i < 60000; i++) {
+        const g = 60 + Math.random() * 90;
+        dot(1, Math.round(1 + Math.random() * 3), g * 0.5, g, g * 0.28, 0.18 + Math.random() * 0.2);
+      }
+    });
   });
   const grassMat = PHOTO ? PH.grassMaterial() : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
@@ -390,10 +412,12 @@ function buildCircuit() {
       g.addColorStop(0, lt ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.05)"); g.addColorStop(1, "rgba(0,0,0,0)");
       x.fillStyle = g; x.fillRect(px - r, py - r, r * 2, r * 2);
     }
-    for (let i = 0; i < 140000; i++) {   // aggregate
-      const v = (Math.random() - 0.5) * 30 + 62 | 0;
-      x.fillStyle = `rgba(${v},${v},${v + 2},0.45)`; x.fillRect(Math.random() * w | 0, Math.random() * h | 0, 1 + (Math.random() < 0.15), 1 + (Math.random() < 0.15));
-    }
+    scatter(x, w, h, dot => {
+      for (let i = 0; i < 140000; i++) {
+        const v = (Math.random() - 0.5) * 30 + 62;
+        dot(1 + (Math.random() < 0.15), 1 + (Math.random() < 0.15), v, v, v + 2, 0.45);
+      }
+    });
   });
   const aspNrm = PHOTO ? null : (() => {   // gentle bump from blurred noise (no per-texel sparkle)
     const N = 256, hgt = new Float32Array(N * N);
@@ -464,7 +488,7 @@ function buildCircuit() {
   // run-off: gravel on the outside of corners, a strip of tarmac everywhere so the track reads cleanly
   {
     const tarm = layer(PHOTO ? PH.asphaltMaterial(null, { tint: 0.9 }) : std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial() : worldShader(std({ map: canvasTex(256, 256, (x, w, h) => noise(x, w, h, "#9c8c70", 1, 40000, 0.45, 2)), roughness: 1 }),
+    const grav = layer(PHOTO ? PH.gravelMaterial() : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     if (PHOTO) WX.mats.push([tarm, 0.9, 0.5, 0.55, 0.45]);
@@ -755,8 +779,16 @@ function buildCircuit() {
         for (let t = 0; t < len; t += 0.68) pts.push([a[0] + (b[0] - a[0]) * t / len + ix, a[1] + (b[1] - a[1]) * t / len + iy]);
       }
     }
-    if (pts.length) {
-      const tw = new THREE.InstancedMesh(stack, std({ map: tyreTex, roughness: 0.9 }), pts.length), m4 = new THREE.Matrix4();
+    // Keep one bend's stacks from pulling the entire circuit into both camera and shadow draws.
+    const chunks = new Map();
+    for (const pt of pts) {
+      const key = Math.floor(pt[0] / 100) + "," + Math.floor(pt[1] / 100);
+      if (!chunks.has(key)) chunks.set(key, []);
+      chunks.get(key).push(pt);
+    }
+    const tyreMat = std({ map: tyreTex, roughness: 0.9 });
+    for (const pts of chunks.values()) {
+      const tw = new THREE.InstancedMesh(stack, tyreMat, pts.length), m4 = new THREE.Matrix4();
       pts.forEach(([x, y], i) => tw.setMatrixAt(i, m4.makeTranslation(x, 0, -y)));
       tw.castShadow = tw.receiveShadow = true; tw.computeBoundingSphere(); scene.add(tw);
     }
@@ -831,25 +863,68 @@ function buildCircuit() {
   }
 
   circuit = scene.children.slice(first);
+  // Scenery stays put until the next reveal. Flags, weather and skids animate via
+  // shader uniforms, attributes and instance matrices, not object transforms.
+  for (const root of circuit) {
+    root.updateMatrixWorld(true);
+    root.traverse(o => { o.matrixAutoUpdate = false; });
+  }
 }
 
-function build() {
-  buildLighting();
-  buildCircuit();
-
-  // post: MSAA render target + gentle bloom for lights
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Math.min(4, renderer.capabilities.maxSamples || 4) });
-  composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  if (!MOBILE) {   // ambient occlusion: soft contact darkening where things meet (cars on track, trees, garages)
-    const ao = new GTAOPass(scene, camera, 1, 1);
+// Only geometry needs multisampling. Resolve once here instead of allocating
+// two multisampled HDR targets and resolving again after every full-screen pass.
+class RacePass extends RenderPass {
+  constructor() {
+    super(scene, camera);
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType, samples: Math.min(4, renderer.capabilities.maxSamples || 4),
+    });
+    this.copy = new ShaderPass(CopyShader);
+    if (MOBILE) return;
+    const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
     ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, distanceFallOff: 0.8, scale: 1.0, samples: 16 });
     ao.updatePdMaterial({ lumaPhi: 8, depthPhi: 2.5, normalPhi: 4, radius: 9, rings: 3, samples: 20 });
     ao.blendIntensity = 0.75;
-    const ov = ao.overrideVisibility.bind(ao);
-    ao.overrideVisibility = () => { ov(); scene.traverse((o) => { if (o.isSprite || o.isPoints || o.userData.noAO) o.visible = false; }); };
-    composer.addPass(ao); v3.ao = ao;
+    if (!PHOTO && renderer.capabilities.isWebGL2) {
+      // Reconstruct normals from the resolved depth rather than rendering every
+      // object and shadow a second time for contact shading.
+      this.target.depthTexture = new THREE.DepthTexture(1, 1);
+      ao.setGBuffer(this.target.depthTexture);
+    } else {
+      // Photo's grass and leaf cards need a separate, foliage-free normal pass.
+      const hidden = [];
+      ao.overrideVisibility = () => scene.traverseVisible(o => {
+        if (o.isSprite || o.isPoints || o.isLine || o.userData.noAO) {
+          hidden.push(o);
+          o.visible = false;
+        }
+      });
+      ao.restoreVisibility = () => {
+        for (const o of hidden) o.visible = true;
+        hidden.length = 0;
+      };
+    }
   }
+  setSize(w, h) {
+    this.target.setSize(w, h);
+    const scale = this.target.depthTexture ? 0.5 : 1;
+    v3.ao?.setSize(Math.ceil(w * scale), Math.ceil(h * scale));
+  }
+  render(renderer, write, read) {
+    super.render(renderer, write, this.target);
+    // RenderPass writes to the composer's read buffer (no swap).
+    const pass = v3.ao?.enabled ? v3.ao : this.copy;
+    pass.render(renderer, read, this.target);
+  }
+}
+
+function build() {
+  loadCar();
+  buildLighting();
+  buildCircuit();
+
+  composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
+  composer.addPass(new RacePass());
   v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
@@ -887,7 +962,6 @@ function build() {
   v3.gfx = { renderer, scene, camera, composer };   // for debugging from the console
   applyQuality();
   onResize();
-  loadCar();
 }
 // photo ?mb=1: an unlit depth-only render into mbRT, then the previous frame's view-projection for the blur pass to
 // reproject against. A camera cut (a jump in position or angle) is not motion, so it resets instead of smearing.
@@ -1076,6 +1150,8 @@ function updateFx(cars, dt) {
     } else fx.rear.set(c.id, { x: rx, y: ry });
   }
   const step = (pool, grav, drag, grow, fade) => {
+    pool.pts.visible = pool.list.length > 0;
+    if (!pool.pts.visible) return;
     const P = pool.pts.geometry.attributes.position.array, A = pool.pts.geometry.attributes.a.array, S = pool.pts.geometry.attributes.sz.array;
     let n = 0;
     for (const p of pool.list) {
@@ -1102,7 +1178,7 @@ function loadCar() {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  });
+  }, MOBILE ? 1 : 0);   // phones never select the 1 MB close-up model
 }
 function buildCarMeshes(m, color) { buildNova(m, color, m.livTex); }
 let blobTex = null;
@@ -1170,9 +1246,11 @@ function syncCars(cars, dt) {
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
       m.discMat.emissiveIntensity = m.heat * m.heat * 24;
     }
-    const tag = `${c.pos ?? ""}|${c.name}|${isSel}`;
-    if (tag !== m.tag) { m.tag = tag; drawTag(m, c, isSel); }
     m.label.visible = !c.victory && S.opts.labels && !(isSel && ["cockpit", "tcam", "wheel"].includes(curShot()));
+    if (m.label.visible) {
+      const tag = `${c.pos ?? ""}|${c.name}|${isSel}`;
+      if (tag !== m.tag) { m.tag = tag; drawTag(m, c, isSel); }
+    }
   }
   for (const [id, m] of v3.cars) if (!seen.has(id)) {
     // The rest of the field is still present on the server. Reuse its painted models after the lap.
@@ -1279,7 +1357,12 @@ for (const x of ["L", "R"]) Object.assign(BN, { ["thigh" + x]: `Bip01 ${x} Thigh
   ["toe" + x]: `Bip01 ${x} Toe0`, ["upper" + x]: `Bip01 ${x} UpperArm`, ["fore" + x]: `Bip01 ${x} Forearm`, ["hand" + x]: `Bip01 ${x} Hand` });
 const bk = (n) => n.replace(/[.\s_]/g, "");   // GLTFLoader rewrites node names ("Bip01 L Thigh" -> "Bip01_L_Thigh")
 let manTex = null;
-new GLTFLoader().load("/assets/mechanic.glb", (g) => { manProto = prepMan(g.scene); }, undefined, (e) => console.warn("crew model failed to load", e));
+let loadingCrew = false;
+function loadCrew() {
+  if (loadingCrew) return;
+  loadingCrew = true;
+  new GLTFLoader().load("/assets/mechanic.glb", (g) => { manProto = prepMan(g.scene); }, undefined, (e) => console.warn("crew model failed to load", e));
+}
 function findBones(o) {
   const b = { __meshes: [] };
   o.traverse((x) => { if (x.isBone) b[bk(x.name)] = x; if (x.isSkinnedMesh) b.__meshes.push(x); });
@@ -1308,20 +1391,19 @@ function prepMan(root) {
     hipH: W("hips").y - floor, ankle: W("footL").y - floor,
     thigh: len("thighL", "shinL"), shin: len("shinL", "footL"), upper: len("upperL", "foreL"), fore: len("foreL", "handL") + 0.07 };
 }
-function ensureMen() {
-  if (men.length || !manProto) return;
-  for (let j = 0; j < CREW_MAX; j++) manMats.push({
+function ensureMen(count) {
+  for (let j = manMats.length; j < count; j++) manMats.push({
     body: new THREE.MeshStandardMaterial({ color: 0xffffff, map: manTex.shade, normalMap: manTex.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.78 }),
     head: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
     set(c) { this.body.color.set(c); this.head.color.set(c); },
   });
-  for (let i = 0; i < CREW_MAX * ROLES.length; i++) {
+  for (let i = men.length; i < count * ROLES.length; i++) {
     const o = skClone(manProto.root), b = findBones(o), mm = manMats[Math.floor(i / ROLES.length)];
     for (const m of b.__meshes) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
       m.castShadow = true; m.frustumCulled = false;
     }
-    o.visible = false; scene.add(o); o.updateMatrixWorld(true);
+    o.visible = false; o.updateMatrixWorld(true);
     men.push({ o, b });
   }
 }
@@ -1452,8 +1534,7 @@ function drawCrew(cr, now, slot) {
   if (manMats[slot]) manMats[slot].set(cr.color);
   const suit = _c.set(cr.color), legs = _dark.copy(suit).multiplyScalar(0.035).add(_tc.setRGB(0.012, 0.013, 0.016));
   const s = cr.stopT, D = cr.dur, rel = cr.relT;
-  const lift = LIFT * (s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
-  cr.lift = lift;
+  const lift = cr.lift;
   ROLES.forEach(([role, k], i) => {
     const P0 = crewPose(role, k, s, D, rel, lift);
     let f = P0.fig, dx = 0, dz = 0;
@@ -1473,7 +1554,7 @@ function drawCrew(cr, now, slot) {
     const sh = V(dx, 0, dz);
     if (f.hands) f.hands = f.hands.map((h) => h && h.clone().add(sh));
     const man = men[slot * ROLES.length + i];
-    const hands = man ? poseMan(man, f, suit) : [V(f.x, 1, f.z), V(f.x, 1, f.z)];
+    const hands = poseMan(man, f, suit);
     const mid = hands[0].clone().add(hands[1]).multiplyScalar(0.5);
     if (P0.gun) {
       const g = P0.gun, p = w < 1 ? hands[0].clone() : g.p.clone();
@@ -1504,7 +1585,6 @@ function drawCrew(cr, now, slot) {
 
 function updateCrews(cars, dt, now) {
   if (!T || !T.pit || !T.pit.boxes) return;
-  if (!crewGfx) buildCrewGfx();
   const srvNow = Date.now() / 1000 + (S.race.skew || 0);
   // only the grid waits for lights out. In quali S.race.at is when the session ENDS, so it's always ahead: holding on it
   // froze every crew for the whole session (cars parked, nobody moved)
@@ -1516,6 +1596,7 @@ function updateCrews(cars, dt, now) {
     const d = Math.hypot(c.x - b.x, c.y - b.y), v = c.v || 0;
     let cr = crews.get(c.id);
     const inPit = c.st === "pit_in" || c.st === "boxed";
+    if (inPit || c.pitreq) loadCrew();
     if (!cr) {
       if (!(c.st === "boxed" || (c.st === "pit_in" && d < 160))) continue;
       cr = { id: c.id, frame: { x: b.x, y: b.y, h: b.heading }, outT: c.st === "boxed" && d < 2 ? 99 : 0, stopT: 0, relT: -1, backT: -1,
@@ -1549,7 +1630,11 @@ function updateCrews(cars, dt, now) {
       if (cr.relT > 2.2 && cr.backT < 0) cr.backT = 0;
     }
     if (cr.backT >= 0) { cr.backT += dt; if (cr.backT > WALK_T + 1.6) { crews.delete(c.id); continue; } }
+    // A viewer can join mid-stop. Keep time, but leave the wheels on until the crew loads.
+    if (!manProto) continue;
     // the car itself: up on the jacks, wheels off while the tyres are swapped
+    const { stopT: s, dur: D, relT: rel } = cr;
+    cr.lift = LIFT * (s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
     const m = v3.cars.get(c.id);
     if (m && cr.stopT > 0 && cr.relT < 0) {
       m.g.position.y += cr.lift;
@@ -1563,14 +1648,36 @@ function updateCrews(cars, dt, now) {
     }
   }
   for (const [id, cr] of crews) if (!seen.has(id)) { const m = v3.cars.get(id); if (m) for (const w of m.wheels) w.spin.visible = true; crews.delete(id); }
-  // draw the nearest few
-  for (const im of crewGfx.list) im.count = 0;
+}
+
+const crewFrustum = new THREE.Frustum(), crewBounds = new THREE.Sphere(new THREE.Vector3(), 16);
+function renderCrews(now) {
+  if (!manProto || (!crews.size && !crewGfx?.active)) return;
+  // Keep stop timing running off camera, but pose only crews the current shot
+  // can see. Leave room for the walk from the garage, tools and cast shadows.
+  camera.updateMatrixWorld();
+  crewFrustum.setFromProjectionMatrix(_m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   const cam = camera.position, list = [...crews.values()].map((cr) => [cr, Math.hypot(cam.x - cr.frame.x, cam.z + cr.frame.y)])
-    .filter(([, dd]) => dd < 420).sort((a, b) => a[1] - b[1]).slice(0, v3.low ? 1 : CREW_MAX);
-  ensureMen();
+    .filter(([cr, dd]) => {
+      crewBounds.center.set(cr.frame.x, 1, -cr.frame.y);
+      return dd < 420 && crewFrustum.intersectsSphere(crewBounds);
+    }).sort((a, b) => a[1] - b[1]).slice(0, v3.low ? 1 : CREW_MAX);
+  if (!list.length && !crewGfx?.active) return;
+  if (!crewGfx) buildCrewGfx();
+  crewGfx.active = list.length > 0;
+  for (const im of crewGfx.list) im.count = 0;
+  ensureMen(list.length);
   for (const m of men) m.o.visible = false;
   list.forEach(([cr], j) => drawCrew(cr, now, j));
-  for (const im of crewGfx.list) { im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+  // Detached skeletons stay reusable without updating thousands of idle bones.
+  for (const { o } of men) {
+    if (o.visible && !o.parent) scene.add(o);
+    if (!o.visible && o.parent) scene.remove(o);
+  }
+  for (const im of crewGfx.list) {
+    im.visible = im.count > 0;
+    if (im.visible) { im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+  }
 }
 v3.crews = crews;
 
@@ -1779,9 +1886,14 @@ function updateGantry() {
 }
 
 // ---------------------------------------------------------- loop
+let drawWidth, drawHeight, drawRatio;
 function onResize() {
-  if (!renderer) return;
+  if (!renderer || !v3.on) return;
   const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const ratio = renderer.getPixelRatio();
+  if (drawWidth === r.width && drawHeight === r.height && drawRatio === ratio) return;
+  drawWidth = r.width; drawHeight = r.height; drawRatio = ratio;
   renderer.setSize(r.width, r.height, false);
   composer.setSize(r.width, r.height);
   composer.setPixelRatio(renderer.getPixelRatio());
@@ -1789,6 +1901,7 @@ function onResize() {
   if (mbRT) { const pr = renderer.getPixelRatio(); mbRT.setSize(Math.max(1, Math.round(r.width * pr)), Math.max(1, Math.round(r.height * pr))); }
 }
 window.addEventListener("resize", onResize);
+if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 
 // quality governor: scale render resolution with measured frame time (ignores throttled/background frames)
 const gov = { ema: 16, at: 0, max: MOBILE ? 1.5 : Math.min(2, window.devicePixelRatio || 1), min: MOBILE ? 0.75 : 1, aoOff: false };
@@ -1839,15 +1952,17 @@ onGraphics(applyQuality);
 // (a ?photo= in the URL overrides the preset, so it never reloads then)
 onGraphics(() => { if (!PQ.has("photo") && (gfx.preset === "photo") !== PHOTO) location.reload(); });
 applyQuality();
+// Avoid running the full broadcast behind the film or a second WebGL renderer.
+const signingIn = document.getElementsByClassName("auth-form");
+const settingUp = document.getElementsByClassName("first-drive");
 function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastT) / 1000, dt = Math.min(0.1, rawDt); lastT = now;
-  if (!v3.on) return;
+  if (!v3.on || signingIn.length || settingUp.length) return;
   if (S.latest?.track_id && S.latest.track_id !== S.trackId) return;
   if (v3.built) govern(rawDt, now);
   if (!v3.built) { if (T) build(); else return; }
-  const r = stage.getBoundingClientRect();
-  if (Math.abs(canvas.width - Math.round(r.width * renderer.getPixelRatio())) > 1) onResize();
+
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
   const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001));
   if (v3.parade !== !!cars[0]?.victory) {
@@ -1863,6 +1978,7 @@ function loop(now) {
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
   place(sel, dt);
+  renderCrews(now);
   TIME.value = now / 1000;
   if (clouds) clouds.position.copy(camera.position);
   if (v3.trees) v3.trees.update(camera.position);

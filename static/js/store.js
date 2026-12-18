@@ -13,7 +13,8 @@
 import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
-export const NET_DELAY = 0.35;  // render this far (sim s) behind the newest frame; positions arrive 5x/s (v4)
+export const NET_DELAY = 0.35;  // initial interpolation buffer in wall seconds
+const STABLE_DELAY = 0.24;     // one 5 Hz position interval plus 40 ms of jitter
 const NET_DELAY_LOW = 0.9;      // ...and further on Low quality, where they arrive 2x/s and late more often
 
 export const S = {
@@ -101,7 +102,10 @@ export function ingest(s) {
   const c = S.clock;
   if (!c.init || rate !== c.rate || Math.abs(target - c.offset) > 0.4) { c.offset = target; c.rate = rate; c.init = true; }
   else c.offset += (target - c.offset) * 0.08;
-  const want = S.quality === "low" ? NET_DELAY_LOW : NET_DELAY;   // ease, so the cars never jump back or ahead
+  // Ease down only on a stable live stream. A late frame restores the extra
+  // margin for the next few seconds. Keep polling and Low's larger buffers.
+  const want = S.quality === "low" ? NET_DELAY_LOW :
+    S.conn === "live" && S.net?.steady ? STABLE_DELAY : NET_DELAY;
   S.netDelay += Math.max(-0.03, Math.min(0.03, want - S.netDelay));
   S.snaps.push(s);
   while (S.snaps.length > 2 && (S.snaps[1].t < s.t - 2 || S.snaps.length > 100)) S.snaps.shift();

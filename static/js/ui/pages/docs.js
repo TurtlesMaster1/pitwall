@@ -2,21 +2,22 @@
 import { page } from "./common.js";
 import { esc } from "../../fmt.js";
 
-const doc = (el, title, lede, body, side = "") => page(el, `<div class="doc">
-  <aside class="doc__nav">${side || `<a href="/rules">Race rules</a><a href="/docs/api/v3">API v3</a><a href="/docs/api/v2">API v2</a><a href="/docs/api/v1">API v1 (legacy)</a><a href="/design/">Design system</a>`}</aside>
+const doc = (el, title, lede, body) => page(el, `<div class="doc">
+  <aside class="doc__nav"><a href="/rules">Race rules</a><a href="/docs/api/v3">API v3</a><a href="/docs/api/v2">API v2</a><a href="/docs/api/v1">API v1 (legacy)</a></aside>
   <article class="doc__body"><h1>${title}</h1><p class="lede">${lede}</p>${body}</article></div>`);
 
 export function rules(el) {
   doc(el, "Race rules", "Write a Python bot, race it against everyone else's. Races run back to back all day, a new championship every month.", `
+  <div class="cta card card--pad"><b>Take your first lap</b><span class="muted">Choose a strategy and watch your car in practice now. Your team joins at the next qualifying.</span><div class="row"><a class="btn btn--primary" href="/?signup" data-external>Start racing</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>
   <h2>Race your own work</h2>
   <p>Do not send or exchange bot scripts or trained models, including in private messages. Discuss ideas and help each other debug. Keep your racing code and weights your own. Official starter bots are available to everyone.</p>
   <h2>F1, F2 and F3</h2>
-  <p>The first qualifying session seeds F1 with the fastest 11 teams, F2 with the next 11 and F3 with the rest. New teams then start in F3. Your division carries over between races. <b>One classified top-three finish by either car promotes your whole team one division</b> at the next grid after results are in. Two podiums still earn one move. If a division fills, teams with the lowest best-car finishes move down to make room. Each division scores separately.</p>
+  <p>The first qualifying session seeds F1 with the fastest 11 teams, F2 with the next 11 and F3 with the rest. New teams then start in F3. Your division carries over between races. <b>One classified top-three finish by either car promotes your whole team one division</b> at the next qualifying after results are in. Two podiums still earn one move. If a division fills, teams with the lowest best-car finishes move down to make room. Each division scores separately.</p>
   <h2>The race day</h2>
   <p>All times are Pacific. Races run back to back with no breaks: about a minute after one race's results, the next qualifying starts. Start times on the schedule are estimates and move as races finish.</p>
   <table class="tbl tbl--compact"><tbody>
-    <tr><td class="l"><b>T+0</b></td><td class="l">Qualifying, 15 minutes. Only each team's #1 car runs, and its time sets the grid for both of your cars.</td></tr>
-    <tr><td class="l"><b>T+15</b></td><td class="l">Qualifying sets the order within F1, F2 and F3. Your cars start together. All three grids use the same circuit and weather.</td></tr>
+    <tr><td class="l"><b>T+0</b></td><td class="l">Qualifying, 15 minutes. F1, F2 and F3 each have their own session at the same time, so you only share the track with your division. Only each team's #1 car runs, and its time sets the grid for both of your cars.</td></tr>
+    <tr><td class="l"><b>T+15</b></td><td class="l">Your division's qualifying sets its grid. Your cars start together. All three grids use the same circuit and weather.</td></tr>
     <tr><td class="l"><b>T+18</b></td><td class="l">Five lights, then a random 0.2–3 s hold. Lights out.</td></tr>
     <tr><td class="l"><b>Race</b></td><td class="l">50 laps, about 50–55 minutes. The flag falls when the leader completes 50 laps (or after 80 minutes).</td></tr>
     <tr><td class="l"><b>Break</b></td><td class="l">Results for 2 minutes, then the next qualifying about a minute later. The next track is revealed when the race before it starts, so you can change your setup during that race. A new team that signs up during a session joins at the next qualifying.</td></tr>
@@ -40,8 +41,7 @@ export function rules(el) {
     <li><b>Livery.</b> Paint your cars: open <b>Livery</b> in your account menu, download the template, paint it and upload a 1024 × 1024 PNG (256 KB max). Transparent areas show your team colour. Change it any time; offensive liveries get removed.</li>
   </ul>
   <h2>API v1 bots</h2>
-  <p>Old v1 scripts still run, but slowly on purpose: no battery, neutral setup and a deliberately bad automatic pit stop (about 53 s). Port to API v3 to compete.</p>
-  <div class="cta card card--pad"><b>Enter a bot</b><span class="muted">Sign up, open My script, and deploy. Your two cars join at the next qualifying.</span><div class="row"><a class="btn btn--primary" href="/?signup">Sign up</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>`);
+  <p>Old v1 scripts still run, but slowly on purpose: no battery, neutral setup and a deliberately bad automatic pit stop (about 53 s). Port to API v3 to compete.</p>`);
 }
 
 const F = (rows) => `<div class="table-wrap"><table class="tbl tbl--compact doc__tbl"><thead><tr><th class="l">FIELD</th><th class="l">TYPE</th><th class="l">MEANING</th></tr></thead><tbody>${rows.map(([f, t, m]) => `<tr><td class="l"><code>${esc(f)}</code></td><td class="l muted">${esc(t)}</td><td class="l">${m}</td></tr>`).join("")}</tbody></table></div>`;
@@ -76,7 +76,7 @@ def drive(state):
     ["me.road_grip and me.wetness", "multiplier and fraction", "Surface on your current line. grip_now includes tyre, surface and aerodynamic effects."],
     ["ahead[i].lines", "right, center, left", "Each has grip, wetness, rubber and marbles. The centre values also appear directly on each ahead point. Updated twice per second."]])}
   <h2>Private testing</h2>
-  <p>From the <a href="https://github.com/siddharthahiremath/pitwall/tree/codex/api-v3">v3 repository</a>, run <code>python3 test_drive.py my_bot.py previous.py</code>. Open <code>data/private-test/comparison.html</code> to see speed, temperatures, grip and time gained by corner. Omit the second file to race your personal best. This runs locally without a sandbox. Only use your own trusted files.</p>
+  <p>From the <a href="https://github.com/siddharthahiremath/pitwall">Pitwall repository</a>, run <code>python3 test_drive.py my_bot.py previous.py</code>. Open <code>data/private-test/comparison.html</code> to see speed, temperatures, grip and time gained by corner. Omit the second file to race your personal best. This runs locally without a sandbox. Only use your own trusted files.</p>
   <p>Existing v1 and v2 scripts keep their control rules. All divisions race with the same physics. For the full state, team memory, setup and manual service fields see <a href="/docs/api/v2">API v2</a>.</p>`);
 }
 
@@ -117,7 +117,7 @@ export function apiV2(el) {
   <h2>Live data for viewers</h2>
   <p>The site reads the same server as your bot. Snapshot per car: <code>api, bat, ers, age, pen, tl, setup, mass, gap, int, lead</code>; top level: <code>race{phase, race_id, type, laps_total, lap, quali_ends_at, lights_out_at, flag, next, results}</code>, <code>weather{rain, wetness}</code>, <code>track_id</code>.</p>
   ${F([["GET /api/schedule", "", "The race queue: the last races, the live one and the next few. race_id, quali_at, reveal_at, type, state (done/live/next/later), start_at (lights out), end_at (results), est (times are live estimates) (+ name, length_km, turns once revealed)"], ["GET /api/standings?season=YYYY-MM|all", "", "Constructors and drivers with points, wins, podiums, history, team colour"],
-    ["GET /api/races", "", "Finished race ids"], ["GET /api/results?race=ID", "", "Classified results and the qualifying grid"], ["GET /api/replay/ID…", "", "Replay index, track, events and 60 s chunks"],
+    ["GET /api/races", "limit=N|all", "Finished race ids: newest 50, or limit=N, or limit=all for every race ever finished (results are kept forever)"], ["GET /api/results?race=ID", "", "Classified results and the qualifying grid"], ["GET /api/replay/ID…", "", "Replay index, track, events and 60 s chunks"],
     ["POST /api/my/setup", "{levels, locked}", "Set your car setup before qualifying"], ["POST /api/my/livery", "PNG body", "Your livery (1024² or 512² PNG, 256 KB max); /api/my/livery/remove takes it off"], ["WS /api/ws?v=3", "binary", "10 Hz positions plus battery, ERS and flags; 1 Hz full state"]])}
   <p>Starter bot: <code>examples/v2_template.py</code> in the repository (the classic template plus battery, a self-driven pit stop, wet-weather tyres and a setup).</p>`);
 }

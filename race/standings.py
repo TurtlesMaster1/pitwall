@@ -50,7 +50,7 @@ def _table(results, key):
                 t["wins"] += r["pos"] == 1
                 t["podiums"] += r["pos"] <= 3
                 t["finishes"].append(r["pos"])
-            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"]})
+            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"], "at": res.get("at")})
     rows = list(tab.values())
     rows.sort(key=lambda t: (-t["points"], -t["wins"], -t["podiums"], sorted(t["finishes"]) + [999] * 50))
     for i, t in enumerate(rows):

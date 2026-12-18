@@ -12,7 +12,7 @@ def drive(state):
 
 Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes care of ERS, DRS, tyre selection and stops until you override them. Set `manual_pit=True` in the returned controls to drive the pit lane. See **API → API v3** on the site for the new sensors and controls. V1 and v2 scripts still run. Everyone races with the same evolving surface, wind, wakes, tyre and battery temperatures.
 
-The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. Qualifying then sets starting order within persistent divisions. One classified podium by either car promotes the team one level at the next grid after results are available. Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
+The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. From then on each division has its own qualifying, at the same time and on the same track, which sets its grid. One classified podium by either car promotes the team one level at the next qualifying after results are available. Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
 
 ## Private testing
 
@@ -33,15 +33,14 @@ The main server manages both support processes. F2 keeps the existing Race B fil
 
 ## Playing
 
-1. Open the race site and click **Log in** (the host gives you your username and password).
-2. Click **My script**. It opens a working starter bot ([`examples/v3_template.py`](examples/v3_template.py)).
-   Tweak it, then hit **Deploy** (or ⌘S). Or use **Upload .py** to send a file from your computer.
-3. Your 2 cars leave the pits on your first deploy. Every deploy after that hot-swaps the code on all of
+1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.
+2. Choose a car setup and when to pull out for a pass. Click **Start my team & watch** to follow one car in live practice and enter your team for the next qualifying. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
+3. To code directly, choose **Write my own script** instead. **My script** opens the first-lap setup if you have no race script yet. Otherwise it opens your saved race bot. Edit it, then hit **Deploy** (or ⌘S), or use **Upload .py**. A new team's cars join at the next qualifying. Every deploy after that hot-swaps the code on all of
    them, in qualifying and mid-race too; laps, positions, tyres, battery and API v2 memory carry over. The new
    script first loads in its own sandbox and drives one tick of the live race: if it fails to load, crashes,
    or takes over 8 s, the deploy is rejected with the error and your old script keeps driving. `state["me"]["car_number"]` (1–2) lets one script give each
    car a different job, and `teammate` marks your other cars in `state["cars"]`.
-4. Click your car to see its telemetry, onboard camera, lidar and your `print()` output.
+4. Click your car to see its speed, tyre wear, onboard camera, lidar and your `print()` output.
    Only you can see your own logs and code.
 
 ## Direct controls

@@ -463,7 +463,7 @@ class Director:
             self.store.save_race(self.slot["race_id"], "quali", {
                 "race_id": self.slot["race_id"], "times": self.quali,
                 "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)],
-                "dnq": out, "divisions": getattr(self, "levels", {})})
+                "dnq": out, "divisions": getattr(self, "levels", {}), "at": round(self.t_phase)})
         if out:
             if getattr(self, "divisions", False):
                 self.S.event("quali", "F1, F2 and F3 grids set by qualifying within each division")
@@ -492,7 +492,8 @@ class Director:
         meta = getattr(self, "meta", None) or self.store.load_race(rid, "meta") or {}
         res = {"race_id": rid, "type": self.slot["type"], "laps": self.laps_total, "rows": rows,
                "name": meta.get("name"), "length_km": meta.get("length_km"), "turns": meta.get("turns"),
-               "fastest": {"car": self.fastest[0], "time": self.fastest[1] if self.fastest[0] else None}}
+               "fastest": {"car": self.fastest[0], "time": self.fastest[1] if self.fastest[0] else None},
+               "at": round(sim.clock())}   # when it really ran: back to back, races run ahead of their id's slot time
         if getattr(self, "division", None):
             res["division"] = self.division
         self.store.save_race(rid, "results", res)
@@ -603,7 +604,7 @@ class Director:
             fst = st.get("fastest") or [None, None]
             res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "name": meta.get("name"),
                    "length_km": meta.get("length_km"), "turns": meta.get("turns"),
-                   "fastest": {"car": fst[0], "time": fst[1] if fst[0] else None}, "after_restart": True}
+                   "fastest": {"car": fst[0], "time": fst[1] if fst[0] else None}, "after_restart": True, "at": round(now)}
             if getattr(self, "division", None):
                 res["division"] = self.division
             self.store.save_race(rid, "results", res)
@@ -661,9 +662,9 @@ class Director:
             lead = max((o["laps"] for o in order), default=0)
             if st.get("phase") == "race" and lead >= 0.75 * self.laps_total and order:
                 rows = ST.classify([dict(o, time=None) for o in order], fastest=(st.get("fastest") or [None])[0])
-                res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "abandoned": True}
+                res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "abandoned": True, "at": round(now)}
             else:
-                res = {"race_id": rid, "type": slot["type"], "rows": [], "void": True}
+                res = {"race_id": rid, "type": slot["type"], "rows": [], "void": True, "at": round(now)}
             if getattr(self, "division", None):
                 res["division"] = self.division
             self.store.save_race(rid, "results", res)

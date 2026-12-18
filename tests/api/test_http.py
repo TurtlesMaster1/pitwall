@@ -63,6 +63,16 @@ def post(base, path, body, token=None):
         return e.code, json.loads(e.read() or b"{}")
 
 
+def test_music_is_cacheable_audio(server):
+    base, _ = server
+    req = urllib.request.Request(base + "/assets/music/never-miss.mp3", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.headers.get_content_type() == "audio/mpeg"
+        assert "max-age" in r.headers["Cache-Control"]
+        assert "Content-Encoding" not in r.headers
+        assert r.read().startswith(b"ID3")
+
+
 def test_v2_endpoints(server):
     base, _ = server
     sched = get(base, "/api/schedule")

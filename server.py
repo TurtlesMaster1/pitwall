@@ -3709,7 +3709,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
             body = body.encode()
-        gz = len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
+        gz = ctype != "audio/mpeg" and len(body) > 1200 and "gzip" in self.headers.get("Accept-Encoding", "")
         if gz:
             body = gzip.compress(body, 6)
         self.send_response(code)
@@ -3718,7 +3718,7 @@ class Handler(BaseHTTPRequestHandler):
         if gz:
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "public, max-age=86400" if ctype == "audio/mpeg" else "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -4095,7 +4095,7 @@ class Handler(BaseHTTPRequestHandler):
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",
-                     "webp": "image/webp"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
+                     "webp": "image/webp", "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
             with open(fp, "rb") as f:
                 return self._send(200, f.read(), ctype + ("; charset=utf-8" if ctype.startswith(("text", "application/j")) else ""))
         self._send(404, {"error": "not found"})

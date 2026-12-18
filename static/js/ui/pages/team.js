@@ -26,7 +26,7 @@ export async function mount(el, { name }) {
         <div><h1>${esc(name)}</h1><div class="muted">${teamApi(name) || "Team"} · ${esc(seasonName(data.season))}${sampleNote(sample) ? " · " + sampleNote(sample) : ""}</div></div>
         <span class="sp"></span>
         ${t ? `<div class="stat"><b>P${t.pos}</b><small>in the championship</small></div><div class="stat"><b>${t.points}</b><small>${leader && leader.name !== name ? (leader.points - t.points) + " behind " + esc(leader.name) : "points, leading"}</small></div><div class="stat"><b>${t.wins}</b><small>wins</small></div><div class="stat"><b>${t.podiums}</b><small>podiums</small></div>` : ""}
-      </div>`;
+      </div>${C.teamTabs(name, "overview")}`;
     stats.innerHTML = `
       ${!t && !live.length ? `<div class="empty">${esc(name)} hasn’t raced this season yet.</div>` : ""}
       ${t ? `<section class="card card--pad" style="${C.teamStyle(color)}"><div class="row-between"><span class="label">Points this season</span><span class="muted">${(t.history || []).length} races</span></div>${C.sparkline((t.history || []).map((h) => h.total), { w: 1100, h: 120, dot: true, mid: true, label: `${name}: points after each race` }).replace('class="spark"', 'class="spark spark--wide"')}</section>` : ""}

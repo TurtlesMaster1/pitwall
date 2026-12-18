@@ -3669,20 +3669,21 @@ def support_main():
     if time.time() - live.get("saved_at", 0) < 600:
         LIVE.update(live.get("cars", {}))
         SIM.start_at = float(live.get("start_at", 0) or 0)
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     SIM.director = RB.SupportDirector(sys.modules[__name__], DATA_DIR, os.environ.get("PITWALL_MAIN_DATA") or DATA_DIR,
                                       laps_total=int(os.environ.get("PITWALL_LAPS", "50")),
                                       results_s=float(os.environ.get("PITWALL_RESULTS_S", "120")))
     SIM.phase = "break"
     SIM.director.restore(load_json(os.path.join(DATA_DIR, "director.json"), {}), load_json(os.path.join(DATA_DIR, RB.JOB), None))
-    threading.Thread(target=SIM.run, daemon=True).start()
-    threading.Thread(target=scan_support, daemon=True).start()
-    threading.Thread(target=stats_saver, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    srv.daemon_threads = True
-    print("PITWALL %s server on 127.0.0.1:%d" % (RB.NAME, PORT), flush=True)
+    # Only save a fully restored director. Cover termination during startup too.
     try:
-        srv.serve_forever()
+        signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        threading.Thread(target=SIM.run, daemon=True).start()
+        threading.Thread(target=scan_support, daemon=True).start()
+        threading.Thread(target=stats_saver, daemon=True).start()
+        with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as srv:
+            srv.daemon_threads = True
+            print("PITWALL %s server on 127.0.0.1:%d" % (RB.NAME, PORT), flush=True)
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
@@ -5036,9 +5037,9 @@ def practice_main():
     ACCOUNTS.update(load_json(ACCOUNTS_FILE, {}))
     STATS.update(load_json(STATS_FILE, {}))
     SLOTS.update(load_json(SLOTS_FILE, {}))
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     # A short-lived race server can stop practice while it is still binding.
     try:
+        signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
         threading.Thread(target=SIM.run, daemon=True).start()
         threading.Thread(target=scan_practice, daemon=True).start()
         threading.Thread(target=stats_saver, daemon=True).start()

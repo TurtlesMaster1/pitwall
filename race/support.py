@@ -3,10 +3,14 @@
 It runs in its own process (server.py in support mode, started and watched by the race server, like practice),
 on the same track, with the same weather, at the same time as the Grand Prix: lights out on the same second.
 
-    race server, form_grid: writes DATA_DIR/support/job.json (the line-up in qualifying order, their setups,
-        lights-out time, weather) and copies each team's script to DATA_DIR/support/bots/<team>.py
-    support server: sees the new job, loads the track, puts the teams on the grid, races, classifies,
-        then empties the track and waits for the next job.
+    race server, start_quali: writes DATA_DIR/support/job.json with stage "quali" (the division's teams, their
+        setups, when the session started, weather) and copies each team's script to DATA_DIR/support/bots/<team>.py
+    support server: sees the new job, loads the track and runs the division's own qualifying. The flag falls with
+        the Grand Prix's. The race server reads the times when both are done (server.py division_times).
+    race server, form_grid: writes the next job (the line-up in qualifying order, lights-out time)
+    support server: puts the same cars on the grid, races, classifies, then empties the track and waits.
+
+The first weekend has no divisions yet: one shared qualifying seeds them, and the first job is the grid.
 
 Results and standings go to DATA_DIR/support/{races,seasons,history}, the same files as the Grand Prix's, so the
 race server serves them with a plain Store. A quick restart of either server mid-race carries on (live.json +
@@ -14,11 +18,12 @@ director.json, as for the Grand Prix).
 """
 import os
 
-from race.director import Director, LIGHTS_S
+from race.director import DIVISION_QUALI_WAIT_S, LIGHTS_S, QUALI_RUNOFF_S, Director
 
 NAME = os.environ.get("PITWALL_TIER", "F2")
 SERIES = "f3" if NAME == "F3" else "race_b"
 JOB = "job.json"
+QUALI_JOB_MAX_S = QUALI_RUNOFF_S + DIVISION_QUALI_WAIT_S + 60.0   # after the flag: give up waiting for the grid
 
 
 class NoSchedule:
@@ -41,6 +46,8 @@ class SupportDirector(Director):
         self.phase = "break"
         self.job = None                    # the race we are running (or ran last)
         self.lineup = []                   # teams in qualifying order
+        self.quali_done = False            # no lap that counts is running any more
+        self.no_setup = set()              # cars the race server had no setup for: their bot's setup() answers here
 
     # tracks and setups are the race server's
     def track_dir(self):
@@ -48,45 +55,67 @@ class SupportDirector(Director):
 
     def can_join(self, owner=None):
         return owner is not None and (owner in self.lineup or owner in getattr(self, "rejoin", ())) \
-            and self.phase in ("grid", "race")
+            and self.phase in ("quali", "grid", "race")
 
     def apply_setup(self, c):
-        """The setup the car qualified with in the Grand Prix session (setups are locked from qualifying on)."""
+        """The setup the race server sent (setups are locked from qualifying on). A team whose bot wasn't up there yet,
+        e.g. a new one, has none: use its locked manual setup or what its bot's setup() answers here."""
         from race import setup as SETUP
         if c.api < 2:
             return
         want = ((self.job or {}).get("setups") or {}).get(c.name)
-        lv, err = SETUP.validate(want) if want is not None else (None, "none")
+        if want is None:
+            return super().apply_setup(c)
+        lv, err = SETUP.validate(want)
         c.apply_setup(lv or SETUP.NEUTRAL)
+
+    def setup_open(self, owner):
+        return self.phase == "quali" and any(name.split("#")[0] == owner for name in self.no_setup)
+
+    def late_setups(self):
+        """Apply each missing setup once, when that bot's answer arrives."""
+        for name in list(self.no_setup):
+            c = self.S.SIM.cars.get(name) or self.garage.get(name)
+            if c is not None and c.api >= 2 and (getattr(getattr(c.worker, "host", None), "setups", None) or {}).get(name):
+                self.apply_setup(c)
+                self.no_setup.discard(name)
 
     def wake_bots(self):
         pass
 
-    # ---------------- a new race ----------------
-    def start_job(self, job):
-        """The race server formed its grid: race the teams that didn't make it, now, on the same track."""
+    # ---------------- a new job ----------------
+    def load_job(self, job, phase):
+        """Take the race server's job: its line-up, track and weather. Cars that just qualified here stay, with
+        their bots running, as they do in the Grand Prix; anything else on track goes."""
         S, sim = self.S, self.S.SIM
-        now = sim.clock()
+        slot = dict(job["slot"])
+        stay = self.phase == "quali" and phase == "grid" and self.slot and self.slot["race_id"] == slot["race_id"]
         self.job = job
         self.lineup = list(job["lineup"])
-        slot = dict(job["slot"])
         self.slot = slot
         self.revealed = self.announced = slot["race_id"]
         self.laps_total = int(job.get("laps") or self.laps_total)
         self.meta = dict(job.get("meta") or {})
         self.store.save_race(slot["race_id"], "meta", self.meta)
-        trk = self.make_track(slot)
+        trk = None if stay else self.make_track(slot)
         with sim.lock:
-            for c in list(sim.cars.values()):       # anything left from before
+            sim.cars.update(self.garage)
+            self.garage = {}
+            for c in list(sim.cars.values()):
+                if stay and c.owner in self.lineup:
+                    continue
                 sim.cars.pop(c.name, None)
                 try:
                     c.worker.stop()
                 except Exception:
                     pass
-            S.set_world(trk)
-            sim.timing = S.Timing(S.L)
+            if trk is not None:
+                S.set_world(trk)
+                sim.timing = S.Timing(S.L)
             sim.rules = "race"
-            sim.phase = "grid"
+            # before sim.phase: the sim turns the lights out as soon as it sees a grid whose start time has passed
+            sim.start_at = 0.0 if phase == "quali" else self.lights_out(job)
+            sim.phase = phase
             wx = job.get("weather")
             sim.weather = None
             if wx:
@@ -95,25 +124,50 @@ class SupportDirector(Director):
                 sim.weather.t, sim.weather.w = wx["t"], wx["w"]
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
             self.quali = dict(job.get("quali") or {})
-            self.garage = {}
-            self.phase = "grid"
-            self.t_phase = now
+            self.lap_bad, self.quali_end, self.quali_done = {}, None, False
+            self.no_setup = {"%s#%d" % (owner, n + 1) for owner in self.lineup for n in range(S.CARS_PER_PLAYER)} \
+                - set(job.get("setups") or {}) if phase == "quali" else set()
+            self.phase = phase
+            self.t_phase = sim.clock()
             self.finish, self.finish_laps, self.flag_t, self.race_t0 = {}, {}, None, None
             self.fastest = (None, 1e9)
-        added = []
         for owner in self.lineup:
             path = os.path.join(S.BOT_DIR, owner + ".py")
             if os.path.exists(path):
-                added += S.SIM.add_team(owner, path)
+                sim.add_team(owner, path)
+
+    def lights_out(self, job):
+        """With the Grand Prix; a late start, e.g. after a restart, still gets a proper grid."""
+        return max(float(job.get("start_at") or 0), self.S.SIM.clock() + 20.0 + LIGHTS_S)
+
+    def start_quali_job(self, job):
+        """This division's own qualifying, over the same 15 minutes as the Grand Prix's."""
+        S, sim = self.S, self.S.SIM
+        self.load_job(job, "quali")
+        with sim.lock:
+            self.t_phase = float(job["t_phase"])       # the flag falls at the same moment in every division
+            self.quali_s = float(job["quali_s"])
+            self.line_up_quali()
+        S.event("quali", "%s QUALIFYING %s: %d teams, each team's #1 car sets its team's grid slot" % (
+            NAME, self.slot["race_id"], len(self.lineup)))
+        self.save()
+
+    def start_job(self, job):
+        """The race server formed its grid: race this division's teams, now, on the same track."""
+        if job.get("stage") == "quali":
+            return self.start_quali_job(job)
+        S, sim = self.S, self.S.SIM
+        self.load_job(job, "grid")
+        slot = self.slot
         with sim.lock:
             order = []
             for owner in self.lineup:
                 order += sim.team(owner)
             for c in order:
-                self.apply_setup(c)
+                if not c.setup:                # the cars that qualified here keep theirs
+                    self.apply_setup(c)
             sim.form_grid(order, order=order, times=self.quali)
-            # lights out with the Grand Prix (a late start, e.g. after a restart, still gets a proper grid)
-            sim.start_at = max(float(job.get("start_at") or 0), now + 20.0 + LIGHTS_S)
+            sim.start_at = self.lights_out(job)
             for c in order:
                 c.soc = c.ers_cap
                 c.penalty = c.pen_left = c.pen_served = 0.0
@@ -133,6 +187,11 @@ class SupportDirector(Director):
             return
         for c in cars:
             self.apply_setup(c)
+        if self.phase == "quali":
+            with sim.lock:
+                for c in cars:
+                    if c.num != 1:
+                        self.garage[c.name] = sim.cars.pop(c.name)
         if self.phase == "grid":
             with sim.lock:
                 order = sorted(sim.cars.values(), key=lambda c: (self.lineup.index(c.owner) if c.owner in self.lineup else 99, c.num))
@@ -147,11 +206,18 @@ class SupportDirector(Director):
     def update(self):
         S, sim = self.S, self.S.SIM
         now = sim.clock()
-        if self.phase in ("grid", "race"):
+        if self.phase in ("quali", "grid", "race"):
             for c in list(sim.cars.values()):
                 if c.ers_cap <= 0.0 and c.api >= 2:
                     self.apply_setup(c)
-        if self.phase == "grid":
+        if self.phase == "quali":
+            self.late_setups()
+            self.quali_done = self.quali_over()       # the race server collects the times, then sends the grid
+            if not self.quali_done:
+                return
+            if now - self.t_phase > self.quali_s + QUALI_JOB_MAX_S:
+                self.to_break()                       # no grid came: the race server restarted or called it off
+        elif self.phase == "grid":
             if sim.phase == "race":
                 self.phase = "race"
                 self.race_t0 = sim.t
@@ -224,8 +290,10 @@ class SupportDirector(Director):
         self.job = job
         self.lineup = list(job.get("lineup") or [])
         self.meta = dict(job.get("meta") or {})
-        if st.get("phase") == "grid":
-            self.start_job(job)             # the grid again, lights out with the Grand Prix if it still can
+        if st.get("phase") in ("quali", "grid"):
+            self.start_job(job)             # the same session again, flag or lights out with the Grand Prix if it still can
+            if st["phase"] == "quali":
+                self.quali = dict(st.get("quali") or {})
             return
         super().restore(st)
         if self.phase != "race":            # abandoned or classified: nothing more to run for this job

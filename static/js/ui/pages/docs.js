@@ -12,12 +12,12 @@ export function rules(el) {
   <h2>Race your own work</h2>
   <p>Do not send or exchange bot scripts or trained models, including in private messages. Discuss ideas and help each other debug. Keep your racing code and weights your own. Official starter bots are available to everyone.</p>
   <h2>F1, F2 and F3</h2>
-  <p>The first qualifying session seeds F1 with the fastest 11 teams, F2 with the next 11 and F3 with the rest. New teams then start in F3. Your division carries over between races. <b>One classified top-three finish by either car promotes your whole team one division</b> at the next grid after results are in. Two podiums still earn one move. If a division fills, teams with the lowest best-car finishes move down to make room. Each division scores separately.</p>
+  <p>The first qualifying session seeds F1 with the fastest 11 teams, F2 with the next 11 and F3 with the rest. New teams then start in F3. Your division carries over between races. <b>One classified top-three finish by either car promotes your whole team one division</b> at the next qualifying after results are in. Two podiums still earn one move. If a division fills, teams with the lowest best-car finishes move down to make room. Each division scores separately.</p>
   <h2>The race day</h2>
   <p>All times are Pacific. Races run back to back with no breaks: about a minute after one race's results, the next qualifying starts. Start times on the schedule are estimates and move as races finish.</p>
   <table class="tbl tbl--compact"><tbody>
-    <tr><td class="l"><b>T+0</b></td><td class="l">Qualifying, 15 minutes. Only each team's #1 car runs, and its time sets the grid for both of your cars.</td></tr>
-    <tr><td class="l"><b>T+15</b></td><td class="l">Qualifying sets the order within F1, F2 and F3. Your cars start together. All three grids use the same circuit and weather.</td></tr>
+    <tr><td class="l"><b>T+0</b></td><td class="l">Qualifying, 15 minutes. F1, F2 and F3 each have their own session at the same time, so you only share the track with your division. Only each team's #1 car runs, and its time sets the grid for both of your cars.</td></tr>
+    <tr><td class="l"><b>T+15</b></td><td class="l">Your division's qualifying sets its grid. Your cars start together. All three grids use the same circuit and weather.</td></tr>
     <tr><td class="l"><b>T+18</b></td><td class="l">Five lights, then a random 0.2–3 s hold. Lights out.</td></tr>
     <tr><td class="l"><b>Race</b></td><td class="l">50 laps, about 50–55 minutes. The flag falls when the leader completes 50 laps (or after 80 minutes).</td></tr>
     <tr><td class="l"><b>Break</b></td><td class="l">Results for 2 minutes, then the next qualifying about a minute later. The next track is revealed when the race before it starts, so you can change your setup during that race. A new team that signs up during a session joins at the next qualifying.</td></tr>

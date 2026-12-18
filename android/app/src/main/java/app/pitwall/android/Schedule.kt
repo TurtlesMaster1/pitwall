@@ -4,11 +4,11 @@ import org.json.JSONObject
 
 /** One race slot from /api/schedule (times are epoch seconds on the server's clock). */
 data class Slot(val raceId: String, val qualiAt: Double, val revealAt: Double, val type: String, val name: String?) {
-    /** The schedule page's own estimate: qualifying 15 min, grid 3 min, then lights out. */
+    /** The schedule page's own estimate: qualifying 15 min, grid 1 min, then lights out. */
     val lightsAt: Double get() = qualiAt + LIGHTS_AFTER_QUALI_S
     val label: String get() = name ?: (type.replaceFirstChar { it.uppercase() } + " track")
 
-    companion object { const val LIGHTS_AFTER_QUALI_S = 1080.0 }
+    companion object { const val LIGHTS_AFTER_QUALI_S = 960.0 }
 }
 
 data class ScheduleInfo(val serverNow: Double, val phase: String?, val races: List<Slot>, val fetchedAtMs: Long) {

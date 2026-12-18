@@ -1,3 +1,4 @@
+import { welcome } from "../lab/welcome.js";
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones the top-3 strip plus a bottom sheet.
@@ -79,6 +80,7 @@ export async function mount(el) {
       <div class="sheet__body" id="sheetbody"></div></div>
   </div>`;
   const $ = (id) => el.querySelector("#" + id);
+  if (!S.feed) subs.push(welcome(el.querySelector(".bc")));
   const camBar = $("cam");
   camBar.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) return toggleLock();

@@ -41,7 +41,9 @@ function boot() {
       const output = py.runPython("import trial\ntrial.run(course, source)");
       send({output});
     } catch (error) {
-      send({error: String(error).slice(-1500)});
+      const message = String(error);
+      const line = message.lastIndexOf('File "driver.py"');
+      send({error: (line < 0 ? message.trim().split("\n").slice(-4).join("\n") : message.slice(line)).slice(-1500)});
     }
   };
 }
@@ -51,12 +53,15 @@ function frameMain() {
     const js = new Blob([data.files["pyodide.asm.js"], "\n", data.files["pyodide.js"], "\n", data.boot], {type:"text/javascript"});
     const worker = new Worker(URL.createObjectURL(js));
     worker.postMessage(data, [port]);
+    addEventListener("pagehide", () => worker.terminate(), {once:true});
   }, {once: true});
 }
 
 export async function runTest(course, code, signal, status) {
   status("Loading Python and Classic…");
-  const files = await load();
+  const files = await Promise.race([load(), new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), {once:true});
+  })]);
   signal.throwIfAborted();
   status("Starting isolated Python…");
   const frame = document.createElement("iframe");
@@ -81,10 +86,36 @@ export async function runTest(course, code, signal, status) {
       frame.onload = () => frame.contentWindow.postMessage({files, course, code, boot: `(${boot})();`}, "*", [port2]);
       document.body.append(frame);
     });
-    return JSON.parse(json);
+    return telemetry(json, course);
   } finally {
     clearTimeout(timer);
     port1.close();
     frame.remove();
   }
+}
+
+// Python owns its entire VM, including trial.py. Only accept bounded numeric
+// telemetry, fixed labels and plain text logs. Nothing here is race authority.
+function telemetry(json, course) {
+  const fail = () => { throw Error("Invalid simulation output. Check your driver and retry."); };
+  if (typeof json !== "string" || json.length > 1000000) fail();
+  const {rows, road, gates, start} = JSON.parse(json);
+  function vector(points, size) {
+    if (!Array.isArray(points) || points.length !== size ||
+        points.some(x => !Number.isFinite(x) || Math.abs(x)>1000000)) fail();
+  }
+  const names = course === "sprint" ? ["Apex","You","Volt","Orbit"] : ["Apex","You"];
+  vector(gates,3);
+  vector([start],1);
+  if (!Array.isArray(road) || road.length>400 || !Array.isArray(rows) || rows.length!==names.length) fail();
+  road.forEach(p=>vector(p,3));
+  for (const gate of gates) if (!road[Math.round((gate-start+25)/4)]) fail();
+  rows.forEach((r,i)=>{
+    if (r.name !== names[i] || typeof r.log !== "string" || !Number.isSafeInteger(r.collisions) ||
+        !Array.isArray(r.splits) || r.splits.length>3 || !Array.isArray(r.trace) ||
+        !r.trace.length || r.trace.length>500) fail();
+    vector(r.splits, r.splits.length);
+    r.trace.forEach(p=>vector(p,10));
+  });
+  return {rows, road, gates, start};
 }

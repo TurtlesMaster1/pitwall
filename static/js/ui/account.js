@@ -1,3 +1,4 @@
+import { navigate } from "../router.js";
 // Accounts and your bot: log in / sign up, the script editor, uploads, car setup.
 import { S, emit, local, myCars } from "../store.js";
 import { api } from "../net.js";
@@ -65,6 +66,10 @@ export function openLogin(signup = false) {
     S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified };
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
+    if (document.body.dataset.route === "garage" || (created && local.get("pw_guest_lab"))) {
+      if (created) act("signup_complete", { google: !!j.verified });
+      return navigate(created ? "/garage?import" : "/garage", {replace:true});
+    }
     if (created) {
       act("signup_complete", { google: !!j.verified });
       return openFirstDrive(() => openScript({ editor: true }));
@@ -142,6 +147,7 @@ export async function openVerify() {
 
 export async function logout() {
   await api("/api/logout", {}).catch(() => {});
+  try { sessionStorage.removeItem("pw_lab_" + S.auth.user); } catch {}
   S.auth = { token: null, user: null, admin: false, verified: false }; S.myStatus = null; local.set("pw_token", null);
   emit("auth", S.auth);
 }

@@ -334,11 +334,10 @@ function checkTrack(s) {
 
 // ---------------------------------------------------------------- boot
 /** Resolve the server, load the track and start the feed (or the fixture source with ?fixtures). */
-export async function start(apiReady = () => {}) {
+export async function start() {
   const q = new URLSearchParams(location.search);
-  if (q.has("fixtures") || local.get("pw_fixtures") === "1") { apiReady(); return startFixtures(q.get("phase") || "race"); }
+  if (q.has("fixtures") || local.get("pw_fixtures") === "1") return startFixtures(q.get("phase") || "race");
   S.api = await resolveApi();
-  apiReady();
   for (let tries = 0; ; tries++) {
     try { await loadTrack(); break; } catch {
       setConn("offline");

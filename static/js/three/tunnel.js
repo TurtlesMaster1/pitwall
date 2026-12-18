@@ -49,7 +49,7 @@ function streamlines() {
   return new T.LineSegments(geometry, material);
 }
 
-export async function tunnel(canvas, signal, reduced, setup, paint = () => "#fc203e") {
+export async function tunnel(canvas, signal, reduced, setup) {
   const host = canvas.parentElement;
   const decoder = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/");
   decoder.setWorkerLimit(1);
@@ -77,12 +77,11 @@ export async function tunnel(canvas, signal, reduced, setup, paint = () => "#fc2
     env = pm.fromScene(room, .045);
     room.dispose(); pm.dispose();
     scene.environment = env.texture;
-    const panels = new Set();
     car.traverse(o => {
       if (!o.isMesh) return;
       const m = o.material;
       if (/^(F1_Livery|LIVW_F1_Paint|F1_Paint|DRV_Suit|HLM_Livery)/.test(m.name)) {
-        panels.add(m); m.color.set(paint()); m.roughness = .27; m.metalness = .4;
+        m.color.set("#fc203e"); m.roughness = .27; m.metalness = .4;
       } else if (/F1_Rubber/.test(m.name)) {
         m.color.set("#12141b"); m.roughness = .94; m.metalness = 0; m.envMapIntensity = .28;
       } else if (/F1_Carbon/.test(m.name)) {
@@ -124,7 +123,6 @@ export async function tunnel(canvas, signal, reduced, setup, paint = () => "#fc2
     const uniforms = flow.material.uniforms;
     let speed = 1, last = 0;
     function update() {
-      for (const panel of panels) panel.color.set(paint());
       const mode = setup();
       uniforms.lift.value = { grip: .97, balanced: .52, speed: .18 }[mode];
       speed = { grip: 1.05, balanced: 1.42, speed: 1.85 }[mode];

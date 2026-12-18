@@ -14,10 +14,6 @@ Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes 
 
 The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. From then on each division has its own qualifying, at the same time and on the same track, which sets its grid. One classified podium by either car promotes the team one level at the next qualifying after results are available. Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
 
-## Garage and guest testing
-
-On the broadcast, choose **Build your first driver** for a timed challenge or **Open Python editor** to write code immediately. No account is required for private tests. Use **Test** to repeat the same scenario, compare splits and watch your previous driver as a ghost. To race online, create a team and choose **Deploy to race**. [Garage guide and validation](GARAGE.md) covers controls, storage, runtime and known limits.
-
 ## Private testing
 
 Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit with the same starting conditions for each file.

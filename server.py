@@ -5158,7 +5158,7 @@ def main():
         SIM.director = Director(sys.modules[__name__], DATA_DIR,
                                 laps_total=int(os.environ.get("PITWALL_LAPS", "5" if demo else "50")),
                                 quali_s=float(os.environ.get("PITWALL_QUALI_S", "180" if demo else "900")),
-                                grid_s=30.0 if demo else 180.0, results_s=60.0 if demo else 120.0,
+                                grid_s=30.0 if demo else 60.0, results_s=60.0 if demo else 120.0,
                                 schedule=SCHED.DemoSchedule(time.time() + 60, float(os.environ.get("PITWALL_DEMO_EVERY", "900")))
                                 if demo else (SCHED.LaunchSchedule(parse_when(os.environ["PITWALL_LAUNCH_AT"]),
                                                                     parse_when(os.environ["PITWALL_NONSTOP_UNTIL"]) if os.environ.get("PITWALL_NONSTOP_UNTIL") else None)

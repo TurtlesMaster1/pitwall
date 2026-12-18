@@ -26,7 +26,7 @@ RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # capacity of eac
 
 
 class Director:
-    def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=180.0, results_s=120.0, schedule=None,
+    def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=60.0, results_s=120.0, schedule=None,
                  weather_cells=None, rain_chance=0.35):
         self.S = S
         self.store = Store(data_dir)

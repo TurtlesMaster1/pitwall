@@ -15,7 +15,7 @@ const CHART_CARS = 5;
 const fmtC = (n) => Math.round(n).toLocaleString();
 const cents = (p) => { const c = p * 100; return c < 9.95 && c > 0 ? c.toFixed(1) : String(Math.round(c)); };
 const chance = (p) => (p >= 0.995 && p < 1 ? ">99" : p > 0 && p < 0.005 ? "<1" : String(Math.round(p * 100)));
-const label = (car) => { const [o, n] = carParts(car); return `${esc(o)}${n ? ` <span class="muted">${esc(n)}</span>` : ""}`; };
+const label = (car) => { const [o, n] = carParts(car); return `<span>${esc(o)}</span>${n ? ` <span class="muted">${esc(n)}</span>` : ""}`; };
 const plain = (car) => { const [o, n] = carParts(car); return `${o}${n ? " " + n : ""}`; };
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
 const r1 = (x) => Math.round(x * 10) / 10;

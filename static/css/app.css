@@ -324,7 +324,9 @@ a.rc:hover { border-color: var(--line-3); }
 .mk-row:last-child { border-bottom: 0; }
 .mk-row .tick { height: 28px; }
 .mk-row__n { min-width: 0; display: flex; flex-direction: column; }
-.mk-row__n b { font-size: var(--fs-16); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-row__n b { font-size: var(--fs-16); white-space: nowrap; display: flex; gap: .3em; min-width: 0; }
+.mk-row__n b > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* long names give way, the car number always shows */
+.mk-row__n b .muted { flex-shrink: 0; }
 .mk-row__n small { font-size: var(--fs-12); color: var(--text-2); }
 .mk-row__spark { color: var(--team); }
 .mk-row__spark .spark__line { stroke: var(--team); }

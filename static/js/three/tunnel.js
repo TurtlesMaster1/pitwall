@@ -6,47 +6,71 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 function streamlines() {
-  const points = [], phase = [];
-  const bell = x => Math.exp(-x * x);
-  for (let i = -8; i <= 8; i++) {
-    const z = i * .205, side = Math.abs(z);
-    for (let n = 0; n < 100; n++) {
-      for (const j of [n, n + 1]) {
-        const x = 6 - j * .12;
-        const roof = bell((x + .48) / 1.76) * bell(side / .66);
-        const wing = bell((x + 2.8) / .78) * bell(side / 1.12);
-        const tyre = bell((side - .8) / .38) * (bell((x - 1.55) / .96) + bell((x + 2) / .89));
-        points.push(x, .48 + roof * .99 + wing * .93 + tyre * .47, z * (1 + .32 * bell(x / 2.85)));
-        phase.push(i * .317);
+  // NOVA faces +X. Route the centre stream over the cockpit, the inner pair
+  // over the shoulders and the outer pair around the tyres.
+  const points = [], tangents = [], coords = [], indices = [];
+  const segments = 96;
+  for (const lane of [-2, -1, 0, 1, 2]) {
+    const side = Math.sign(lane), outer = Math.abs(lane) === 2;
+    const path = outer ? [
+      [6, .32, 1.02], [3.2, .35, 1.09], [1.5, .46, 1.32], [0, .4, 1.34],
+      [-2, .44, 1.39], [-3.2, .44, 1.36], [-6, .54, 1.18],
+    ] : [
+      [6, .52, .46], [3, .60, .47], [1.55, .91, .49], [.25, 1.22, .52],
+      [-.7, 1.33, .50], [-2.2, 1.23, .46], [-3.1, 1.31, .44], [-6, 1.5, .38],
+    ];
+    const shoulderDrop = Math.abs(lane) === 1 ? .13 : 0;
+    const curve = new T.CatmullRomCurve3(path.map(([x, y, z]) =>
+      new T.Vector3(x, y - shoulderDrop, z * side)));
+    const samples = curve.getSpacedPoints(segments);
+    for (let i = 0; i <= segments; i++) {
+      const tangent = samples[Math.min(i + 1, segments)].clone().sub(samples[Math.max(i - 1, 0)]).normalize();
+      const k = points.length / 3;
+      for (const edge of [-1, 1]) {
+        points.push(...samples[i]);
+        tangents.push(...tangent);
+        coords.push(i / segments, edge, lane * .38);
       }
+      if (i < segments) indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
     }
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
-  geometry.setAttribute("phase", new T.Float32BufferAttribute(phase, 1));
+  geometry.setAttribute("tangentDir", new T.Float32BufferAttribute(tangents, 3));
+  geometry.setAttribute("stream", new T.Float32BufferAttribute(coords, 3));
+  geometry.setIndex(indices);
   const material = new T.ShaderMaterial({
     uniforms: { time: { value: 0 }, lift: { value: 0 } },
-    transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    transparent: true, depthWrite: false, side: T.DoubleSide,
+    // Keep the livery clear even when the nearest stream is in front of it.
+    stencilWrite: true, stencilFunc: T.NotEqualStencilFunc, stencilRef: 1,
     vertexShader: `
       uniform float lift;
-      attribute float phase;
-      varying vec2 flow;
+      attribute vec3 tangentDir, stream;
+      varying vec3 flow;
       void main() {
         vec3 p = position;
-        p.y += lift * smoothstep(1.0, 4.8, -p.x) * (1.0 - smoothstep(0.45, 1.6, abs(p.z)));
-        flow = vec2(p.x, phase);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        float wake = smoothstep(2.5, 6.0, -p.x);
+        p.y += lift * wake * (1.0 - smoothstep(0.5, 1.3, abs(p.z)));
+        vec4 view = modelViewMatrix * vec4(p, 1.0);
+        vec3 across = cross(normalize(view.xyz), mat3(modelViewMatrix) * tangentDir);
+        view.xyz += across * stream.y * (0.066 + 0.075 * wake);
+        flow = stream;
+        gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `
-      varying vec2 flow;
+      varying vec3 flow;
       uniform float time;
       void main() {
-        float wave = fract(flow.x * 0.34 + flow.y + time);
-        float edge = 1.0 - smoothstep(3.3, 6.0, abs(flow.x));
-        gl_FragColor = vec4(0.38, 0.85, 1.0, edge * (0.13 + 0.76 * pow(1.0-wave, 5.0)));
+        float pulse = 0.5 + 0.5 * cos(6.283185 * (flow.x * 2.0 - time + flow.z));
+        float fade = smoothstep(0.0, 0.22, flow.x) * (1.0 - smoothstep(0.77, 1.0, flow.x));
+        float d = flow.y * flow.y;
+        float mist = 0.28 * exp(-4.5 * d) + 0.72 * exp(-44.0 * d);
+        gl_FragColor = vec4(0.76, 0.90, 1.0, fade * mist * (0.08 + 0.38 * pulse * pulse));
       }`,
   });
-  return new T.LineSegments(geometry, material);
+  material.forceSinglePass = true;
+  return new T.Mesh(geometry, material);
 }
 
 export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") {
@@ -59,7 +83,7 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
   } finally { decoder.dispose(); }
   if (signal.aborted) return;
   const scene = new T.Scene();
-  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "low-power" });
+  const renderer = new T.WebGLRenderer({ canvas, alpha: true, stencil: true, antialias: true, powerPreference: "low-power" });
   let controls, frame, observer, env;
   function dispose() {
     cancelAnimationFrame(frame);
@@ -80,6 +104,9 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
     car.traverse(o => {
       if (!o.isMesh) return;
       const m = o.material;
+      m.stencilWrite = true;
+      m.stencilRef = 1;
+      m.stencilZPass = T.ReplaceStencilOp;
       if (/^(F1_Livery|LIVW_F1_Paint|F1_Paint|DRV_Suit|HLM_Livery)/.test(m.name)) {
         m.color.set(color); m.roughness = .27; m.metalness = .4;
       } else if (/F1_Rubber/.test(m.name)) {
@@ -93,12 +120,14 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
     const rim = new T.DirectionalLight(0x7fcaff, 3.2);
     rim.position.set(-1, 2, 6);
     const grid = new T.GridHelper(24, 32, 0x73b3cc, 0x73b3cc);
-    grid.material.transparent = true; grid.material.opacity = .12;
+    grid.material.transparent = true; grid.material.opacity = .07;
     const shadow = new T.Mesh(new T.CircleGeometry(1, 64),
       new T.MeshBasicMaterial({color: 0x020509, transparent: true, opacity: .64}));
     shadow.rotation.x = -Math.PI / 2;
     shadow.scale.set(3.24, 1.28, 1); shadow.position.set(-.13, .008, 0);
+    const airToggle = host.querySelector("[data-air]");
     const flow = streamlines();
+    flow.visible = airToggle.getAttribute("aria-pressed") === "true";
     scene.add(car, grid, shadow, flow, sun, rim);
     const camera = new T.PerspectiveCamera(35, 1, .1, 40);
     controls = new OrbitControls(camera, canvas);
@@ -124,8 +153,8 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
     let speed = 1, last = 0;
     function update() {
       const mode = setup();
-      uniforms.lift.value = { grip: .97, balanced: .52, speed: .18 }[mode];
-      speed = { grip: 1.05, balanced: 1.42, speed: 1.85 }[mode];
+      uniforms.lift.value = { grip: .72, balanced: .38, speed: .10 }[mode];
+      speed = { grip: .38, balanced: .50, speed: .63 }[mode];
       draw();
     }
     function animate(now) {
@@ -138,7 +167,7 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
     }
     function restart() {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(animate);
+      if (flow.visible && !reduced) frame = requestAnimationFrame(animate);
     }
     controls.addEventListener("change", draw);
     canvas.addEventListener("keydown", e => {
@@ -153,9 +182,9 @@ export async function tunnel(canvas, signal, reduced, setup, color = "#fc203e") 
       e.preventDefault(); e.stopPropagation();
     }, {signal});
     host.querySelector("[data-reset]").addEventListener("click", reset, { signal });
-    host.querySelector("[data-air]").addEventListener("click", e => {
+    airToggle.addEventListener("click", () => {
       flow.visible = !flow.visible;
-      e.currentTarget.setAttribute("aria-pressed", String(flow.visible));
+      airToggle.setAttribute("aria-pressed", String(flow.visible));
       draw(); restart();
     }, { signal });
     document.addEventListener("visibilitychange", restart, {signal});

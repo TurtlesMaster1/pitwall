@@ -43,7 +43,7 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
         <canvas tabindex="0" role="img" aria-label="NOVA race car. Drag or use arrow keys to orbit. Home resets the view."></canvas>
         <div class="wind__label"><span class="drive-kicker">NOVA &nbsp; / &nbsp; 01</span><strong data-team></strong></div>
         <div class="wind__controls"><span data-status aria-live="polite">Loading car…</span>
-          <button type="button" data-air aria-pressed="true" aria-label="Illustrative airflow">Airflow</button>
+          <button type="button" data-air aria-pressed="false" aria-label="Illustrative airflow">Airflow</button>
           <button type="button" data-reset aria-label="Reset camera">↺</button>
         </div>
       </div>

@@ -109,7 +109,8 @@ function paintRaceBar() {
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;
-    parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
+    const rain = w.rain > 0.1, sky = !rain && (w.sky === "cloudy" || w.sky === "sunny") ? cap(w.sky) : "";
+    parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
     parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);

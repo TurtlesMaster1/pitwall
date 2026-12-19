@@ -1807,7 +1807,7 @@ class Sim:
                 self._fc = fc = (self.t, self.weather.forecast())
             out["weather"] = dict(self.weather.public(), forecast=fc[1])
         else:
-            out["weather"] = {"rain": 0.0, "wetness": 0.0, "grip": {k: WX.grip_at(k, 0.0) for k in WX.GRIP}, "forecast": []}
+            out["weather"] = {"rain": 0.0, "wetness": 0.0, "kind": "none", "sky": "fair", "grip": {k: WX.grip_at(k, 0.0) for k in WX.GRIP}, "forecast": []}
         session["sc"] = {"on": self.sc_on, "ending": bool(self.sc.get("ending")) if self.sc_on else False}
         session["drs_from_lap"] = self.drs_from_lap
         return out
@@ -2248,7 +2248,8 @@ class Sim:
             return {"t": round(self.t, 3), "paused": self.paused, "speed": self.speed, "rate": round(self.rate, 2), "start_at": self.start_at, "now": self.clock(), "phase": self.phase, "cars_per_player": CARS_PER_PLAYER,
                     "quali": self.director.quali if self.director is not None else self.quali, "cars": out, "sparks": [],
                     "race": self.director.snapshot() if self.director is not None else None,
-                    "weather": {"rain": round(self.weather.rain(self.weather.t), 2), "wetness": round(self.weather.w, 3)} if self.weather else None,
+                    "weather": {"rain": round(self.weather.rain(self.weather.t), 2), "wetness": round(self.weather.w, 3),
+                                "kind": WX.rain_kind(self.weather.rain(self.weather.t)), "sky": self.weather.sky} if self.weather else None,
                     "sc": {"on": self.sc_on, "ending": bool(self.sc.get("ending"))} if self.sc_on else None,
                     "track_id": getattr(track, "id", "classic"),
                     "track_name": track.meta.get("name") or "Classic",

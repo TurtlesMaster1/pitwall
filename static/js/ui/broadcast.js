@@ -721,8 +721,9 @@ export async function mount(el) {
       const lapTxt = demo ? "Demo" : PR ? "Practice" : ph === "race" && s.race?.lap
         ? `${RB ? "" : "<span class=lap-label>Lap </span>"}${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(ph));
       const sc = s.sc?.on, flag = s.race?.flag || ph === "results";
-      const weather = s.weather?.rain > 0.1 ? "Rain" : s.weather?.wetness > 0.05 ? "Drying" : "Dry";
-      const weatherIcon = weather === "Rain" ? C.icon.rain : weather === "Drying" ? C.icon.cloud : C.icon.sun;
+      const raining = s.weather?.rain > 0.1;
+      const weather = raining ? (s.weather.kind === "heavy" ? "Heavy rain" : "Light rain") : s.weather?.wetness > 0.05 ? "Drying" : s.weather?.sky === "cloudy" ? "Cloudy" : s.weather?.sky === "sunny" ? "Sunny" : "Dry";
+      const weatherIcon = raining ? C.icon.rain : weather === "Drying" || weather === "Cloudy" ? C.icon.cloud : C.icon.sun;
       const html = `<span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span><b>${RB ? division + " · " : ""}${lapTxt}</b>
         <span class="muted">${sc ? "SC" : `<span class="weather-label">${weather}</span><span class="weather-icon" role="img" aria-label="${weather}">${weatherIcon}</span>`}</span>`;
       if (status._h !== html) { status.innerHTML = html; status._h = html; }

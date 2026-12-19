@@ -9,6 +9,7 @@ import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { hudLayout } from "./hud-layout.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openScript, openLogin, openPractice } from "./account.js";
@@ -76,7 +77,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__hud" data-hud></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop" id="mtop">
       <div class="bc__status glass" id="mstatus"></div>
@@ -98,6 +99,7 @@ export async function mount(el) {
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
     if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
     if (e.target.closest("[data-q]")) return cycleQuality();
+    if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
     if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
     const b = e.target.closest("[data-cam]"); if (b) { closeView(); setCamMode(b.dataset.cam, true); }
   });
@@ -359,7 +361,8 @@ export async function mount(el) {
     const rc = S.latest && S.latest.race, lapTot = !PR && rc && rc.laps_total > 0 ? rc.laps_total : 0;
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
-    cardEl.style.cssText = C.teamStyle(c.color);
+    cardEl.style.setProperty("--team", c.color || "");
+    cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
     cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
@@ -371,7 +374,7 @@ export async function mount(el) {
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
         ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
-        ${c.bat != null ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
+        ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
         <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
         ${wheelTemperatures(c, heatHost)}
         ${penRow(c)}
@@ -540,6 +543,8 @@ export async function mount(el) {
   const sheet = $("sheet"), sheetBody = $("sheetbody");
   const handle = sheet.querySelector(".sheet__handle");
   let sheetTab = "standings", sheetOpen = false, startY = null, dragged = false;
+  const layout = hudLayout(el.querySelector(".bc"), MOBILE, showSheet);
+  subs.push(layout.dispose);
   function showSheet(open, tab = sheetTab) {
     if (tab !== sheetTab || !open) sheetBody.scrollTop = 0;
     sheetTab = tab;
@@ -580,6 +585,7 @@ export async function mount(el) {
     const gridOk = s && hasGrid(s);
     sheet.querySelector('[data-tab="grid"]').hidden = !gridOk;
     if (sheetTab === "grid" && !gridOk) sheetTab = "standings";
+    layout.setTab(sheetTab);
     sheet.querySelectorAll("[data-tab]").forEach(b => {
       const active = b.dataset.tab === sheetTab;
       b.classList.toggle("on", active);
@@ -708,6 +714,10 @@ export async function mount(el) {
   function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
   paintHud();
   const onKey = (e) => {
+    if (layout.editing()) {
+      if (e.key === "Escape") layout.cancel();
+      return;
+    }
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     if (e.key === "Escape" && camBar.classList.contains("is-open")) { closeView(); viewBtn.focus(); return; }
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];

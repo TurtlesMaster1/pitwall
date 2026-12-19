@@ -649,6 +649,7 @@ export async function mount(el) {
     const gridOk = s && hasGrid(s);
     sheet.querySelector('[data-tab="grid"]').hidden = !gridOk;
     if (sheetTab === "grid" && !gridOk) sheetTab = "standings";
+    sheetTab = layout.availableTab(sheetTab);
     layout.setTab(sheetTab);
     sheet.querySelectorAll("[data-tab]").forEach(b => {
       const active = b.dataset.tab === sheetTab;

@@ -25,7 +25,7 @@ def grid(S, entries, rules="practice", setup=None):
     for k, (b, owner) in enumerate(entries):
         car = S.Car(1 + k, owner, 1, bot(b), k, "#fff")
         car.worker = InProcWorker(bot(b), S, car_id=car.id, name=car.name)
-        if car.api == 2:
+        if car.api >= 2:
             lv, err = SETUP.validate(setup or SETUP.NEUTRAL)
             assert err is None, err
             car.apply_setup(lv)

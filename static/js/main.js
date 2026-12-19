@@ -2,9 +2,9 @@
 import { S, on, phase, serverNow, myCars, local } from "./store.js";
 import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
-import { refreshMe, openLogin, openScript, openSetup, openLivery, openPractice, openVerify, logout } from "./ui/account.js";
+import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
-import { at, until, esc, hhmm, countdown, cap, pct } from "./fmt.js";
+import { at, until, esc, cap, pct } from "./fmt.js";
 import { icon, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
@@ -12,40 +12,64 @@ import "./track.js";   // site analytics (what people click and watch), see anal
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
 route("/practice", () => import("./ui/broadcast.js"), { name: "live" });   // same full-screen layout as the race
 if (/^\/practice\/?$/.test(location.pathname)) S.feed = "/practice";   // this page shows the practice track's feed
-route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // Race B: the teams outside the top 11
+route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
+if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
+route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
+route("/team/:name/telemetry", () => import("./ui/pages/telemetry.js"), { name: "team" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
 route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
 route("/rules", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.rules })), { name: "rules" });
-route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
+route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
+route("/docs/api/v3", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
 route("/docs/api/v2", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
 route("/docs/api/v1", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV1 })), { name: "docs" });
 route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFound })), { name: "404", notFound: true });
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const RALLY_SITE = String(window.RALLY_SITE || "https://pitwalls-rally.vercel.app/");   // the rally: its own app and site (rally/)
-const NAV = [["/", "Live"], ["/race-b", "Race B"], ["/practice", "Practice"], [RALLY_SITE, "Rally ↗"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v2", "API"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
+const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
-  <nav class="topbar__nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></nav>
+  <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
+    <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
+      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"></div>
   <div class="topbar__race glass" id="racebar" hidden></div>
   <div class="topbar__acct" id="acct"></div>
-  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-expanded="false">${icon.menu}</button>`;
+  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>`;
 const navLinks = [...bar.querySelectorAll(".topbar__nav a")];
 function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race")) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
-  document.body.classList.remove("menu-open"); bar.querySelector("#menubtn").setAttribute("aria-expanded", "false");
+  const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
+  closeMore();
+  closeNav();
 }
+function closeNav() {
+  document.body.classList.remove("menu-open");
+  bar.querySelector("#menubtn").setAttribute("aria-expanded", "false");
+}
+document.addEventListener("pointerdown", e => {
+  if (document.body.classList.contains("menu-open") && !e.target.closest("#site-nav, #menubtn")) closeNav();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && document.body.classList.contains("menu-open")) {
+    closeNav();
+    bar.querySelector("#menubtn").focus();
+  }
+});
+function closeMore() { const l = bar.querySelector(".navmore .menu__list"); l.hidden = true; bar.querySelector(".navmore__btn").setAttribute("aria-expanded", "false"); }
+bar.querySelector(".navmore__btn").addEventListener("click", (e) => { const l = bar.querySelector(".navmore .menu__list"); l.hidden = !l.hidden; e.currentTarget.setAttribute("aria-expanded", String(!l.hidden)); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".navmore")) closeMore(); });
 window.addEventListener("pw:route", markNav);
 bar.querySelector("#menubtn").addEventListener("click", (e) => {
   const open = document.body.classList.toggle("menu-open");
@@ -65,20 +89,21 @@ function paintRaceBar() {
     if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }
     return;
   }
-  if (S.feed === "/race-b") parts.push(`<div><span class="big">Race B</span></div>`);
+  if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
+  if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
   if (ph === "race") parts.push(`<div><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
   else {
     const far = !r.next || r.next.quali_at - now > 2 * 3600;   // "Overnight" only when racing is hours away
     parts.push(`<div><span class="big">${ph === "quali" ? "Qualifying" : ph === "grid" ? "Grid" : ph === "results" ? "Results" : ph === "overnight" && far ? "Overnight" : ph === "break" || ph === "overnight" ? "Break" : cap(ph)}</span></div>`);
   }
-  const sc = s.sc && s.sc.on, flag = r.flag;
+  const sc = s.sc && s.sc.on, flag = r.flag || ph === "results";
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;
     parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
-  if (!S.feed && s.race_b && (s.race_b.phase === "grid" || s.race_b.phase === "race"))
-    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">Race B</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : "Grid"}</a></div>`);
+  if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
+    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
   if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
   if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);
@@ -92,14 +117,20 @@ setInterval(paintRaceBar, 1000);
 
 // account
 const acct = bar.querySelector("#acct");
+function closeAccount() {
+  const list = acct.querySelector(".menu__list");
+  if (!list || list.hidden) return;
+  list.hidden = true;
+  acct.querySelector('[data-a="menu"]').setAttribute("aria-expanded", "false");
+}
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
-  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i>${esc(S.auth.user)}${icon.chevronD}</button>
+  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
@@ -110,26 +141,27 @@ function paintAcct() {
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
   const list = acct.querySelector(".menu__list");
-  const close = () => { if (list) { list.hidden = true; acct.querySelector('[data-a="menu"]').setAttribute("aria-expanded", "false"); } };
+  if (b.dataset.a !== "menu") closeAccount();
   switch (b.dataset.a) {
     case "login": return openLogin(false);
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
-    case "script": close(); return openScript();
-    case "practice": close(); return openPractice();
-    case "setup": close(); return openSetup();
-    case "livery": close(); location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
-    case "verify": close(); return openVerify();
-    case "logout": close(); return logout();
-    case "pause": close(); return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
+    case "script": return openScript();
+    case "practice": return openPractice();
+    case "setup": return openSetup();
+    case "livery": location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
+    case "verify": return openVerify();
+    case "logout": return logout();
+    case "pause": return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
     case "speed": {
-      close();
       const v = Number(window.prompt ? window.prompt("Sim speed (0.1 to 50)", "1") : 1);
       if (isFinite(v) && v > 0) api("/api/control", { action: "speed", value: Math.min(50, Math.max(0.1, v)) }).then(() => api("/api/control", { action: "resume" })).catch(toastErr);
     }
   }
 });
-document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) { const l = acct.querySelector(".menu__list"); if (l) l.hidden = true; } });
+document.addEventListener("click", e => {
+  if (!acct.contains(e.target) || e.target.closest("a")) closeAccount();
+});
 on("auth", paintAcct);
 on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct._colored = true; paintAcct(); } });
 
@@ -137,7 +169,8 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 paintAcct();
 lockPageZoom();
 startRouter(document.getElementById("view"));
-start().then(refreshMe).then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
+const ready = start().then(refreshMe);
+ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
 let verifyBy = null;
@@ -165,6 +198,11 @@ vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-x]")) { local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3)); paintVerify(); }
 });
 on("auth", paintVerify);
-if (new URLSearchParams(location.search).has("signup")) { history.replaceState(null, "", location.pathname); openLogin(true); }
+if (new URLSearchParams(location.search).has("signup")) {
+  const url = new URL(location.href);
+  url.searchParams.delete("signup");
+  history.replaceState(null, "", url);
+  ready.then(() => S.auth.user ? openScript() : openLogin(true));
+}
 if (location.pathname === "/rules/" ) navigate("/rules", { replace: true });
 if (location.pathname === "/bets") navigate("/markets", { replace: true });

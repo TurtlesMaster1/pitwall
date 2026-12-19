@@ -106,12 +106,12 @@ function mergePlain(list, keepRe, isBody, coarse) {
 }
 
 /** Loads the far LOD first (the field appears quickly), then the rest; calls onReady each time a level arrives. */
-export function loadNova(onReady) {
+export function loadNova(onReady, best = 0) {
   proto = { lods: [null, null, null] };
   maskTex = new THREE.TextureLoader().load("/assets/car_nova_mask.png", (t) => { t.needsUpdate = true; });
   maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; maskTex.anisotropy = 4;
   const L = loader();
-  for (const i of [2, 1, 0]) {
+  for (let i = 2; i >= best; i--) {
     L.load(`/assets/car_nova_${LODS[i]}.glb`, (g) => { proto.lods[i] = collect(g, `L${i}_`, i); onReady(i); },
       undefined, (e) => console.warn("NOVA lod", i, "failed to load", e));
   }
@@ -261,9 +261,11 @@ function addLod(m, i) {
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
-    m.parts[part].add(mesh); m.lodMeshes[i].push(mesh);
+    mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
+    mesh.userData.part = part;
+    m.lodMeshes[i].push(mesh);
   }
-  m.lod = -1;   // re-pick next frame
+  // novaLod checks streamed levels every frame, including a newly available better match.
 }
 /** A newly arrived LOD level: give it to every built car. */
 export function novaLodArrived(cars, i) { for (const m of cars) if (m.lodMeshes) addLod(m, i); }
@@ -275,7 +277,13 @@ export function novaLod(m, k, forceHi, hideDriver = false, best = 0) {
   const have = (i) => m.lodMeshes[i].length > 0;
   if (!have(want)) want = [0, 1, 2].sort((a, b) => Math.abs(a - want) - Math.abs(b - want)).find(have) ?? -1;
   if (want === m.lod && hideDriver === m.hideDriver) return;
-  m.lodMeshes.forEach((arr, i) => { for (const x of arr) x.visible = i === want && !(hideDriver && x.userData.driver); });
+  // Three still visits invisible meshes for transforms. Keep only the active
+  // level attached to the animated pivots, swapping on LOD transitions.
+  if (want !== m.lod) {
+    for (const mesh of m.lodMeshes[m.lod] || []) mesh.removeFromParent();
+    for (const mesh of m.lodMeshes[want] || []) m.parts[mesh.userData.part].add(mesh);
+  }
+  for (const mesh of m.lodMeshes[want] || []) mesh.visible = !(hideDriver && mesh.userData.driver);
   m.lod = want; m.hideDriver = hideDriver;
 }
 

@@ -105,3 +105,14 @@ def test_a_script_that_hangs_while_loading_times_out(team, monkeypatch):
 def test_no_running_bot_means_no_swap(team):
     S, _ = team
     assert S.hot_swap("nobody_here", NEW) is False                          # the caller queues it instead
+
+
+@pytest.mark.process
+def test_swap_v1_to_v3_has_trial_sensors(team):
+    S, cars = team
+    assert S.hot_swap("swapper", """API = 3
+def drive(state):
+    assert state['api'] == 3 and state['me']['wheels']['fl']['temp'] > 0
+    return {'line': 0, 'ers': 0}
+""")
+    assert all(c.api == 3 for c in cars)

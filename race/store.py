@@ -56,6 +56,8 @@ class Store:
         seasons = {rid[:7] for rid in ids}
         seasons.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(self.dir, "seasons", "*.json")))
         for season in seasons:
+            _write(os.path.join(self.dir, "v3", season + ".json"),
+                   {"season": season, "races": [], "drivers": [], "constructors": []})
             _write(os.path.join(self.dir, "seasons", season + ".json"),
                    {"season": season, "races": [], "drivers": [], "constructors": []})
         _write(os.path.join(self.dir, "history", "alltime.json"),
@@ -69,9 +71,17 @@ class Store:
         tab = {"season": season, "races": [r["race_id"] for r in res],
                "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
         _write(os.path.join(self.dir, "seasons", season + ".json"), tab)
+        v3 = [r for r in res if r.get("division")]
+        _write(os.path.join(self.dir, "v3", season + ".json"),
+               {"season": season, "races": [r["race_id"] for r in v3],
+                "drivers": ST.drivers(v3), "constructors": ST.constructors(v3)})
         _write(os.path.join(self.dir, "history", "alltime.json"),
                {"races": len(allr), "drivers": ST.drivers(allr), "constructors": ST.constructors(allr)})
         return tab
+
+    def v3_season(self, season):
+        return _read(os.path.join(self.dir, "v3", season + ".json")) or {
+            "season": season, "races": [], "drivers": [], "constructors": []}
 
     def season(self, season):
         return _read(os.path.join(self.dir, "seasons", season + ".json")) or self.rebuild(season)

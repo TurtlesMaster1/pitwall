@@ -1,15 +1,15 @@
 // Sound for the live broadcast: every car's engine, physically modelled on the audio thread (fleet.js →
 // engine-worklet.js: firing pulses through exhaust pipes, turbo, the hybrid motor, gearbox, tyres, real Doppler and
 // distance), with the older oscillator voices (engine.js) as the fallback where AudioWorklet is missing; tyres, contact, wheel guns, DRS, battery cues for the car on screen, start beeps and lights out, the crowd,
-// rain, race-control stings and a generative score that follows the session. All synthesized with Web Audio.
+// rain, race-control stings and a playlist that gives way to the winning team’s anthem.
 // js/ui/broadcast.js attaches it while the live page is open; panel.js is the sound button's mixer.
 // Browsers only allow sound after a tap or key press, so the audio graph is built on the first one.
 import { S, on, local, phase, serverNow, renderTime, interpCars } from "../store.js";
-import { pickVoices, musicLevel, lightsLit } from "./model.js";
+import { pickVoices, lightsLit } from "./model.js";
 import { EngineVoice } from "./engine.js";
 import { createFleet } from "./fleet.js";
 import { makeShared, SFX, Ambience, placeAt, gainN } from "./synth.js";
-import { Score } from "./music.js";
+import { BroadcastMusic } from "./music.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.5 };
@@ -24,13 +24,14 @@ const notify = () => watchers.forEach((f) => { try { f(); } catch (e) { console.
 
 let A = null;      // the audio graph
 let live = null;   // the attached live page
+let hushed = false;   // the first-drive film is open over the page
 /** For debugging in the console: the audio graph (null until the first tap). */
 export const graph = () => A;
 
 /** on: the user wants sound; playing: it's actually coming out; waiting: on, but no tap/key press yet. */
 export function soundState() {
-  const playing = !!(A && live && prefs.on && A.ctx.state === "running");
-  return { on: prefs.on, playing, waiting: prefs.on && !!live && !playing };
+  const playing = !!(A && live && prefs.on && !hushed && A.ctx.state === "running");
+  return { on: prefs.on, playing, waiting: prefs.on && !!live && !hushed && !playing };
 }
 export function setPref(k, v) {
   prefs[k] = v;
@@ -39,18 +40,26 @@ export function setPref(k, v) {
   mix(); notify();
 }
 export const toggleSound = () => setPref("on", !prefs.on);
+/** Silence everything (music, engines, a team anthem) while the first-drive film and setup are open. */
+export function hushSound(on) {
+  hushed = on;
+  if (!on) resume();
+  mix(); notify();
+}
 
 function mix() {
   if (!A) return;
   const t = A.ctx.currentTime, b = A.buses;
-  A.master.gain.setTargetAtTime(prefs.on && live ? prefs.master : 0, t, 0.08);
+  const audible = prefs.on && live && !hushed;
+  if (!audible || !prefs.music || !prefs.master) live?.music?.reset();
+  A.master.gain.setTargetAtTime(audible ? prefs.master : 0, t, 0.08);
   b.engines.gain.setTargetAtTime(prefs.engines * (A.fleet ? 0.55 : 0.42), t, 0.05);   // onboard at full throttle ~0.3 RMS
   b.fx.gain.setTargetAtTime(prefs.fx * 0.9, t, 0.05);
   b.music.gain.setTargetAtTime(prefs.music * 1.25, t, 0.05);        // ~0.06 RMS racing: under the engines, still heard
-  if (!prefs.on || !live) setTimeout(() => { if (A && (!prefs.on || !live) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
+  if (!audible) setTimeout(() => { if (A && (!prefs.on || !live || hushed) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
 }
 function resume() {
-  if (A && live && prefs.on && !document.hidden && A.ctx.state !== "running") A.ctx.resume().then(notify).catch(() => {});
+  if (A && live && prefs.on && !hushed && !document.hidden && A.ctx.state !== "running") A.ctx.resume().then(notify).catch(() => {});
 }
 
 function build() {
@@ -76,7 +85,6 @@ function build() {
     .then((f) => { if (f) { A.fleet = f; mix(); } else fallback(); })
     .catch((e) => { console.warn("engine worklet unavailable, using simple engines", e); fallback(); });
   A.amb = new Ambience(A);
-  A.score = new Score(A);
   ctx.onstatechange = notify;
   mix();
 }
@@ -90,10 +98,10 @@ function cool(key, secs) {   // true at most once every `secs` per key
 }
 
 /** Start sound for the live page; v3 = the 3D view (its camera is the listener) or null. -> detach */
-export function attachSound(v3) {
-  live = { v3, t0: performance.now(), last: 0, lit: 0, outDone: false, L: null, prev: new Map(), selPrev: null, raf: 0 };
+export function attachSound(v3, host, getProfile) {
+  live = { v3, host, getProfile, t0: performance.now(), last: 0, lit: 0, outDone: false, L: null, prev: new Map(), selPrev: null, raf: 0 };
   const gesture = () => { if (prefs.on && live) { build(); resume(); mix(); notify(); } };
-  const vis = () => { if (!A) return; if (document.hidden) A.ctx.suspend().then(notify); else resume(); };
+  const vis = () => { if (!A) return; if (document.hidden) { live.music?.reset(); A.ctx.suspend().then(notify); } else resume(); };
   for (const ev of ["pointerdown", "keydown", "touchend"]) window.addEventListener(ev, gesture, true);
   document.addEventListener("visibilitychange", vis);
   const subs = [on("events", onEvents), on("snap", onSnap)];
@@ -104,6 +112,7 @@ export function attachSound(v3) {
     subs.forEach((f) => f());
     for (const ev of ["pointerdown", "keydown", "touchend"]) window.removeEventListener(ev, gesture, true);
     document.removeEventListener("visibilitychange", vis);
+    live.music?.dispose();
     live = null;
     if (A) { const t = A.ctx.currentTime; A.voices.forEach((v) => v.id != null && v.release(t)); if (A.fleet) A.fleet.silence(); mix(); }
     notify();
@@ -121,13 +130,18 @@ function frame(now) {
   const dt = live.last ? Math.min(0.1, (now - live.last) / 1000) : 0.033;
   live.last = now;
   const t = A.ctx.currentTime;
+  const s = S.latest, ph = phase(s);
+  // Music follows the feed even if the victory camera hasn't loaded or there are no cars on screen.
+  if (prefs.on && prefs.music && prefs.master && !hushed && !document.hidden) {
+    live.music ??= new BroadcastMusic(A, live.host, live.getProfile);
+    live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music);
+  }
   const cars = interpCars(renderTime(now));
   const L = listener(cars);
   if (!L) return;
   placeListener(L, t);
 
   // engines: the car on screen plus the loudest others; off in the garage between sessions
-  const s = S.latest, ph = phase(s);
   const session = ph === "quali" || ph === "grid" || ph === "race";
   const running = cars.filter((c) => session || (ph === "results" && (c.v || 0) > 1));
   if (A.fleet) A.fleet.update(running, L, dt, now / 1000, S.selected);
@@ -143,7 +157,6 @@ function frame(now) {
 
   carCues(cars, L, t);
   lights(t);
-  A.score.setLevel(musicLevel(s, serverNow()));
   const rain = s && s.weather ? Math.min(1, s.weather.rain || 0) : 0;
   A.amb.set(ph === "race" ? 0.09 : ph === "grid" ? 0.1 : ph === "quali" ? 0.05 : 0.02, rain * 0.16);
 }
@@ -223,7 +236,7 @@ function onEvents(evs) {
     else if (k === "penalty") SFX.buzz(A, t);
     else if (k === "sc" || /SAFETY CAR/i.test(tx)) { if (cool("sc", 6)) SFX.alert(A, t); }
     else if ((k === "rain" || k === "weather") && /rain/i.test(tx)) { if (cool("thunder", 30)) SFX.thunder(A, t); }
-    else if (k === "flag" || /CHEQUERED/i.test(tx)) { if (cool("flag", 90)) { SFX.fanfare(A, t); SFX.crowd(A, t, 1.5); } }
+    else if (k === "flag" || /CHEQUERED/i.test(tx)) { if (cool("flag", 90)) SFX.crowd(A, t, 1.5); }
     else if (k === "results" || k === "track") { if (cool("chime", 5)) SFX.chime(A, t, "soft"); }
   }
 }

@@ -13,6 +13,10 @@ def safe_speed(state, margin=0.92):
     """A conservative speed for the next 400 m: corner speed from curvature and grip, plus braking distance."""
     p = state["params"]
     me = state["me"]
+    if state.get("api") == 3:
+        # Earlier braking when the next corner could tip a worn tyre over the cliff.
+        margin = .76 - .15 * me.get("wake", 0.) - .16 * min(1., max(0., (me["tyre_wear"] - .67) * 10))
+        margin -= .08 * me.get("wetness", 0.)
     mu = p["mu"] * me.get("tyre_grip_factor", 1.0) * margin
     g, kd = p["g"], p["k_down"]
     brake = 0.8 * mu * g + 8.0

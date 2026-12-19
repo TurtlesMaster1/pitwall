@@ -37,6 +37,7 @@ export function hintBad() {
 
 // ---------------------------------------------------------------- measurements
 const WINDOW = 20;   // s of state latencies the delay is measured against
+let steadyFrames = 0;
 let D = 0, lastA = 0, rtt = 0, lastFrameAt = 0;
 let lags = [];       // [arrival s, arrival - server now] for the states of the last WINDOW s
 let sec = { frames: 0, late: 0, bytes: 0 };
@@ -48,6 +49,8 @@ export function noteFrame(bytes, t, interval) {
   if (t == null) return;
   const a = performance.now() / 1000;
   lastFrameAt = a;
+  steadyFrames = interval <= 0.2 && lastA && a - lastA <= 0.24 ? steadyFrames + 1 : 0;
+  S.net.steady = steadyFrames >= 15;
   sec.frames++;
   if (lastA && a - lastA > Math.max(2.2 * interval, interval + 0.5)) sec.late++;
   lastA = a;
@@ -69,7 +72,10 @@ export function notePoll(secs, bytes) {
   sec.frames++;
 }
 /** A new connection: the old one's backlog says nothing about this one. */
-export function resetQuality() { D = 0; lastA = 0; rtt = 0; lastFrameAt = 0; lags = []; }
+export function resetQuality() {
+  D = 0; lastA = 0; rtt = 0; lastFrameAt = 0; lags = [];
+  steadyFrames = 0; S.net.steady = false;
+}
 
 // ---------------------------------------------------------------- decision
 let badRun = 0, goodRun = 0, changedAt = 0, hold = MIN_HOLD_MS;
@@ -97,7 +103,7 @@ function judge() {
   function set(q) { detected = q; changedAt = now; badRun = goodRun = 0; S.net.detected = q; apply(); }
 }
 setInterval(() => { if (!document.hidden) judge(); }, 1000);
-document.addEventListener("visibilitychange", () => { lastA = 0; lastFrameAt = 0; lags = []; D = 0; });   // background tabs throttle timers
+document.addEventListener("visibilitychange", resetQuality);   // background tabs throttle timers
 if (conn && conn.addEventListener) conn.addEventListener("change", () => { if (hintBad() && detected === "high") { detected = "low"; changedAt = performance.now(); badRun = goodRun = 0; S.net.detected = "low"; apply(); } });
 
 function apply() {

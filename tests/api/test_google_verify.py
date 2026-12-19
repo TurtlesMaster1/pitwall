@@ -40,7 +40,7 @@ class FakeGoogle(BaseHTTPRequestHandler):
         if sub == "bad":
             self.send_response(400); self.end_headers(); self.wfile.write(b'{"error":"invalid_token"}'); return
         aud = "someone-else" if sub.startswith("other-") else CLIENT
-        body = json.dumps({"aud": aud, "iss": "https://accounts.google.com", "sub": sub, "email_verified": "true",
+        body = json.dumps({"aud": aud, "iss": "https://accounts.google.com", "sub": sub, "email_verified": sub != "unverified",
                            "email": None if sub == "missing" else self.emails.get(sub, sub + "@example.com"),
                            "exp": str(int(time.time()) + 600)}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
@@ -70,7 +70,7 @@ def _server(**extra):
         json.dump({"legacy": legacy, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
-               PITWALL_PRACTICE="0", PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_GOOGLE_CLIENT_ID=CLIENT, PITWALL_EXPORT_TOKEN="admintok",
+               PITWALL_PRACTICE="0", PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()), PITWALL_GOOGLE_CLIENT_ID=CLIENT, PITWALL_EXPORT_TOKEN="admintok",
                PITWALL_GOOGLE_TOKENINFO="http://127.0.0.1:%d/tokeninfo" % g.server_address[1], **extra)
     p = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     base = "http://127.0.0.1:%d" % port
@@ -118,7 +118,9 @@ def test_google_signup_login_and_one_account_each(server, monkeypatch):
     assert "@example.com" not in json.dumps(r)
     assert stored_email(server, "gina") == "111@example.com"
     assert post(base, "/api/login/google", {"credential": tok("missing")})[0] == 400
-    assert get(base, "/api/me") is not None
+    assert post(base, "/api/signup/google", {"user": "unverified", "credential": tok("unverified")})[0] == 400
+    assert "@example.com" not in json.dumps(me(base, r["token"]))
+    assert "@example.com" not in json.dumps(get(base, "/api/team/gina"))
     code, r = post(base, "/api/signup/google", {"user": "gina2", "credential": tok("111")})
     assert code == 409                                                  # same Google account: no second Pitwall account
     monkeypatch.setitem(FakeGoogle.emails, "111", "changed@example.com")

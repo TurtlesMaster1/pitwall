@@ -2,7 +2,7 @@
 so the tests run exactly the code that runs in production.
 
 A player's cars all run one script; each car gets its own copy of the script's globals ("space").
-The script's module-level `API` picks the bot API: 1 (default, today's state, frozen) or 2.
+The script's module-level `API` picks the bot API: 1 (default, today's state, frozen), 2 or 3.
 """
 import io
 import json
@@ -32,8 +32,8 @@ class BotSpaces:
             if "drive" not in g:
                 raise LoadError("your script must define a function drive(state) -> dict")
             api = g.get("API", 1)
-            if api not in (1, 2) or isinstance(api, bool):
-                raise LoadError("API must be 1 or 2 (got %r)" % (api,))
+            if api not in (1, 2, 3) or isinstance(api, bool):
+                raise LoadError("API must be 1, 2 or 3 (got %r)" % (api,))
             self.api = api
             if callable(g.get("init")):
                 g["init"](track, params)
@@ -48,7 +48,7 @@ class BotSpaces:
     def run_setup(self, ctx):
         """API v2: call each car's setup(ctx) (if the script has one) -> {car_id_str: levels dict | {"error": ...}}."""
         out = {}
-        if self.api != 2:
+        if self.api < 2:
             return out
         real_out = sys.stdout
         for cid, g in self.spaces.items():
@@ -65,12 +65,15 @@ class BotSpaces:
         return out
 
     def state_for(self, world, cid):
-        if self.api == 2:
+        if self.api >= 2:
             from botapi.v2 import build_state_v2
             st = build_state_v2(self.view, world, cid, self.mem[cid], self.team)
         else:
             st = build_state(self.view, world, cid)   # world snapshot -> this car's view of it
         if st is not None:
+            if self.api == 3:
+                from botapi.v3 import sensors
+                sensors(st, world, self.view.length)
             st["track"] = self.track
             st["params"] = self.params
             st["tyres"] = self.tyres
@@ -100,7 +103,7 @@ class BotSpaces:
                     res = {}
                 if not isinstance(res, dict):
                     raise TypeError("drive() must return a dict, got %r" % type(res).__name__)
-                if self.api == 2:
+                if self.api >= 2:
                     from botapi import autodrive
                     res = autodrive.apply(state, res)
                 ms = (time.perf_counter() - t0) * 1000
@@ -114,7 +117,7 @@ class BotSpaces:
     def mem_report(self):
         """v2 memory to hand back to the server (so it survives a restart), or None if nothing changed.
         Memory that can't be stored (not JSON, or over 64 KB) is reported as an error line instead."""
-        if self.api != 2:
+        if self.api < 2:
             return None
         mem, errs = {}, {}
         for cid, m in self.mem.items():

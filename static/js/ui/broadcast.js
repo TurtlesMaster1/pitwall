@@ -1,12 +1,16 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
-// and on phones the top-3 strip plus a bottom sheet.
+// and on phones a compact control bar and expandable live timing.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
-import { want, api, setView, getData } from "../net.js";
+import { getProfile } from "./pages/profile.js";
+import { finale } from "./finale.js";
+import { want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { hudLayout } from "./hud-layout.js";
+import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
@@ -16,34 +20,42 @@ import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel
 import { onGraphics } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
-const MOBILE = matchMedia("(max-width: 760px)");
+const MOBILE = matchMedia("(max-width: 1024px)");
 const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
 const ROW_H = 24;
 
 export async function mount(el) {
   const PR = S.feed === "/practice";   // the practice track: lap times, no race
-  const RB = S.feed === "/race-b";     // Race B: the teams outside the top 11, alongside the main race
+  const F3 = S.feed === "/f3", RB = F3 || S.feed === "/race-b", division = F3 ? "F3" : "F2";     // F2: the second division, alongside the main race
   const release = want();
   const subs = [];
   // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
-  // viewer asks for it (a camera, or the Map/3D button on phones) or the connection recovers to High
+  // viewer chooses a camera or the connection recovers to High
   const lazy3d = S.quality === "low";
-  let v3 = lazy3d ? null : await v3ready(), no3d = !lazy3d && !v3, gone = false, loading3d = false;
+  let v3 = null, no3d = false, gone = false, loading3d = false, cameraRequest = 0;
   document.getElementById("stage").hidden = false;
   let cam = "auto", last3d = "auto", userMap = false, topReady = false;   // userMap: the viewer picked the map (vs. a Low start)
   // the server sends only what this view draws (the sound adds just what the engines read: server.py feed_plan)
   const tellFeed = () => setView(cam === "map" ? "map" : "3d", soundState().playing);
   const setCamMode = async (k, byUser = false) => {
+    const request = ++cameraRequest;
     if (byUser) userMap = k === "map";
     if (k !== "map" && !v3 && !no3d) {
       loading3d = true; repaintTop();
-      v3 = await v3ready();
+      const loaded = await v3ready();
+      if (gone || request !== cameraRequest) return;
       loading3d = false;
-      if (gone) return;
-      if (v3) setSoundView(v3); else no3d = true;
-      if (byUser ? userMap : userMap || S.quality === "low") { repaintTop(); return; }   // changed its mind meanwhile
+      v3 = loaded;
+      if (v3) setSoundView(v3);
+      else {
+        no3d = true;
+        camBar.querySelectorAll('[data-cam]:not([data-cam="map"])').forEach(b => { b.disabled = true; });
+        if (byUser) C.toast("3D unavailable. Showing the map.");
+      }
+      if (!byUser && S.quality === "low") k = "map";
     }
     if (k !== "map" && !v3) k = "map";
+    if (k === "map") loading3d = false;
     if (k !== "map") last3d = k;
     if (k !== cam) act("cam", { mode: k });
     cam = k;
@@ -57,19 +69,27 @@ export async function mount(el) {
   // a Low start put this viewer on the map; once the connection is good enough for High, give it the broadcast back
   const upgrade3d = () => { if (S.quality === "high" && cam === "map" && !userMap && !no3d && !loading3d) setCamMode(last3d); };
 
-  el.innerHTML = `<div class="bc">
+  el.innerHTML = `<div class="bc bc--race">
     <div class="bc__scrim"></div>
     <div class="bc__tower glass" id="tower"></div>
     <div class="bc__top"><div class="bc__pillslot" id="pill"></div><div class="bc__banner" id="banner"></div><div class="bc__pen glass" id="penclock" role="status" hidden></div></div>
+    <div class="bc__finish glass" role="status"></div>
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
-    <div class="bc__mtop glass" id="mtop"></div>
-    <a class="bc__odds glass" id="odds" href="/markets" aria-label="Win chances: open the markets"></a>
-    <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand or collapse"></button>
-      <div class="sheet__tabs" role="tablist"><button data-tab="car" role="tab">Car</button><button data-tab="standings" role="tab">Standings</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab">Race control</button></div>
+    <div class="bc__mtop" id="mtop">
+      <div class="bc__status glass" id="mstatus"></div>
+      <div class="bc__tools glass">
+        <button data-view aria-expanded="false" aria-controls="cam">View ${C.icon.chevronD}</button>
+        <button class="bc__msnd" data-snd aria-haspopup="dialog" aria-expanded="false"></button>
+        <button class="bc__msnd" data-gfx aria-haspopup="dialog" aria-expanded="false"></button>
+      </div>
+      <button class="bc__mlock glass" data-lock aria-label="Unlock camera" hidden></button>
+    </div>
+    <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand live timing" aria-expanded="false" aria-controls="sheetbody"></button>
+      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Standings</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
       <div class="sheet__body" id="sheetbody"></div></div>
   </div>`;
   const $ = (id) => el.querySelector("#" + id);
@@ -79,7 +99,9 @@ export async function mount(el) {
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
     if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
     if (e.target.closest("[data-q]")) return cycleQuality();
-    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam, true);
+    if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
+    if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
+    const b = e.target.closest("[data-cam]"); if (b) { closeView(); setCamMode(b.dataset.cam, true); }
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames; it doesn't change how the 3D picture is drawn
   const qBtn = camBar.querySelector("[data-q]");
@@ -97,7 +119,7 @@ export async function mount(el) {
   subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); upgrade3d(); }));
   // sound (js/sound): engines, battery, effects and music while this page is open; the button opens its mixer
   const sndBtn = camBar.querySelector("[data-snd]");
-  const detachSound = attachSound(v3);
+  const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample ? Promise.resolve({}) : getProfile(name));
   subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
   // graphics settings (js/graphics.js): resolution, shadows, ambient occlusion, bloom - independent of stream quality
@@ -126,12 +148,15 @@ export async function mount(el) {
     if (lockBtn._h !== html) { lockBtn.innerHTML = html; lockBtn._h = html; }
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
-  setCamMode(v3 ? "auto" : "map");
+  // Subscribe immediately so the timing tower and controls work during the
+  // Three.js download. A later camera choice wins if the import is still pending.
+  if (!lazy3d) tellFeed();
+  setCamMode(lazy3d ? "map" : "auto");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
   const towerEl = $("tower");
-  let towerMode = "int", towerPicked = false, collapsed = MOBILE.matches ? false : localStorage.getItem("pw_tower") === "min";
+  let towerMode = "int", towerPicked = false, collapsed = localStorage.getItem("pw_tower") === "min";
   const rowEls = new Map(), flashes = new Map();
   towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
@@ -147,7 +172,7 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- qualifying grid (GRID tower mode, Grid tab)
   // Saved when the grid forms (race/director.py form_grid): /api/results?race=<id> has it as quali (main race)
-  // and race_b_quali (Race B). Until it loads, the live quali times stand in.
+  // and race_b_quali (F2). Until it loads, the live quali times stand in.
   let qg = { rid: null, data: null, at: 0 };
   function loadGrid(s) {
     const rid = s && s.race && s.race.race_id, ph = phase(s);
@@ -155,7 +180,7 @@ export async function mount(el) {
     if (qg.rid === rid && (qg.data || Date.now() - qg.at < 15000)) return;
     if (qg.rid !== rid) qg = { rid, data: null, at: 0 };
     qg.at = Date.now();
-    getData("/api/results?race=" + rid, `results/${rid}.json`).then(({ data: j }) => { const q = RB ? j.race_b_quali : j.quali; if (q && q.grid && qg.rid === rid) { qg.data = q; paint(); paintSheet(); } }).catch(() => {});
+    getData("/api/results?race=" + rid, `results/${rid}.json`).then(({ data: j }) => { const q = F3 ? j.f3_quali : RB ? j.race_b_quali : j.quali; if (q && q.grid && qg.rid === rid) { qg.data = q; paint(); paintSheet(); } }).catch(() => {});
   }
   const hasGrid = (s) => !PR && ["grid", "race", "results"].includes(phase(s)) && (!!qg.data || Object.keys(s.quali || {}).length > 0);
   /** The cars in grid order: [{car (live, may be missing), name, gpos, time}], then cars that weren't on it. */
@@ -183,12 +208,15 @@ export async function mount(el) {
   function gridFoot() {
     const dnq = qg.data && qg.data.dnq;
     if (RB || !dnq || !dnq.length) return "";
-    return `<div class="tower__foot"><span>Didn't qualify: ${dnq.map((o) => esc(String(o).toUpperCase())).join(", ")} · <a href="/race-b" data-external>racing in Race B</a></span></div>`;
+    return `<div class="tower__foot"><span>Other divisions · ${dnq.map((o) => esc(String(o).toUpperCase())).join(", ")} · <a href="/race-b" data-external>F2</a> · <a href="/f3" data-external>F3</a></span></div>`;
   }
 
+  // qualifying: the time that sets the grid (race/director.py lap_done), not the car's raw best lap, which also has
+  // laps started after the flag or deleted for track limits. Practice: the best lap.
+  const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
   function gapHTML(c, i, rows, inQ) {
     if (c.retired) return C.chip("OUT", "alert");
-    if (inQ) return c.best != null ? lap(c.best) : "";
+    if (inQ) return qBest(c) != null ? lap(qBest(c)) : "";
     if (c.inPit || (c.st && c.st !== "track")) return C.chip("pit");
     if (i === 0) return towerMode === "tyres" ? `${c.age ?? "–"} L` : "Leader";
     if (towerMode === "tyres") return `${c.age ?? "–"} L`;
@@ -211,14 +239,15 @@ export async function mount(el) {
     if (!s) { towerEl.hidden = true; return; }
     const ph = phase(s), inQ = ph === "quali" || PR;
     loadGrid(s);
+    if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
     const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-    if (inQ) rows.sort((a, b) => (a.best ?? 1e9) - (b.best ?? 1e9));
+    if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));
     const pair = battlePair(rows);
     const mine = new Set(myCars().map((c) => c.id));
-    const fastest = Math.min(...rows.map((c) => c.best ?? 1e9));
+    const fastest = Math.min(...rows.map((c) => qBest(c) ?? 1e9));
     towerEl.hidden = false;
     towerEl.classList.toggle("tower--collapsed", collapsed);
     towerEl.classList.add("tower");
@@ -228,16 +257,14 @@ export async function mount(el) {
       ? (sc ? `<span>SC</span>` : `<span class="label">${PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
       : PR ? `<span class="label">BEST LAPS</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
-    if (mode === "grid" && !collapsed && !MOBILE.matches) return paintGridTower(s, mine);
-    let list = rows;
-    if (MOBILE.matches) list = rows.filter((c, i) => i < 3 || mine.has(c.id) || c.id === S.selected);
-    twl.style.height = list.length * ROW_H + "px";
+    if (mode === "grid" && !collapsed) return paintGridTower(s, mine);
+    twl.style.height = rows.length * ROW_H + "px";
     const seen = new Set(), now = performance.now();
-    list.forEach((c, i) => {
+    rows.forEach((c, i) => {
       seen.add(c.id);
       const [o, n] = carParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
-      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", c.best === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
+      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
@@ -255,7 +282,7 @@ export async function mount(el) {
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     // team points (v1 style, live): only when players run several cars
     let foot = "";
-    if (!collapsed && !MOBILE.matches && multiCar() && rows.length) {
+    if (!collapsed && multiCar() && rows.length) {
       foot = `<div class="tower__foot"><span>${esc(s.race?.type ? cap(s.race.type) : "Classic")} · ${rows.length} cars</span><span>${s.weather && s.weather.wetness > 0.05 ? "wet " + pct(s.weather.wetness) + "%" : ""}</span></div>`;
     }
     if (twt._h !== foot) { twt.innerHTML = foot; twt._h = foot; }
@@ -308,6 +335,7 @@ export async function mount(el) {
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
   const trace = { id: null, lap: null, pts: [], prev: [] };
+  const heatHost = el.querySelector(".bc");
   function paintCard(force = false) {
     const c = selectedCar();
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
@@ -315,6 +343,8 @@ export async function mount(el) {
     if (!MOBILE.matches) cardEl.hidden = false;
     const [o, n] = carParts(c);
     const L = S.track ? S.track.length : 4734;
+    const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
+    const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
     // speed trace for this lap (vs the last one), sampled by lap distance
     if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
     if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
@@ -331,7 +361,9 @@ export async function mount(el) {
     const rc = S.latest && S.latest.race, lapTot = !PR && rc && rc.laps_total > 0 ? rc.laps_total : 0;
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
-    cardEl.style.cssText = C.teamStyle(c.color);
+    cardEl.style.setProperty("--team", c.color || "");
+    cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
+    const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
     cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
         <div class="cc__spd"><div><div class="cc__v">${kmh(c.v)}</div><div class="label">KM/H</div></div>
@@ -341,7 +373,10 @@ export async function mount(el) {
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
+        ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
+        ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
         <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
+        ${wheelTemperatures(c, heatHost)}
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
@@ -351,6 +386,7 @@ export async function mount(el) {
             <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
+    if (scroll) cardEl.querySelector(".cc__bd").scrollTop = scroll;
   }
   cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
   // the card is redrawn several times a second, so a click can land on a replaced button: act on the press
@@ -443,24 +479,37 @@ export async function mount(el) {
   function pushRC(e) { rc.unshift(e); if (rc.length > 60) rc.length = 60; if (sheetTab === "rc") paintSheet(); }
 
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
+  const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "";
-    if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? "Race B server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    if (finish.paint()) return;
+    if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
       const btn = S.auth.user ? `<button class="btn btn--sm btn--primary" data-act="practice">${mine ? "My practice script" : "Run my bot here"}</button>` : `<button class="btn btn--sm btn--primary" data-act="login">Enter a bot</button>`;
       pill = `<div class="bc__pill glass"><span class="chip">PRACTICE</span><b>${esc(s.track_name || "Classic")}</b><span class="muted hide-sm">${s.cars.length} car${s.cars.length === 1 ? "" : "s"} · runs all day · not scored</span>${btn}</div>`;
       if (!s.cars.length) html = `<div class="bc__panel glass bc__next"><span class="label">Practice · ${esc(s.track_name || "Classic")}</span><b>Nobody is practising right now</b><span class="muted">Put your bot on the practice track any time, even during a race. Nothing here counts, and your race script isn't touched.</span><div class="row">${btn}<a class="btn btn--sm" href="/">Watch the race</a></div></div>`;
     }
-    else if (RB && (ph === "break" || ph === "overnight" || ph === "results")) {
+    else if (ph === "race" && s.race?.flag) {
+      pill = `<div class="bc__pill glass"><span class="flag flag--chequered"></span><b>Chequered flag</b><span class="muted">Awaiting results</span></div>`;
+    }
+    else if (ph === "results") {
+      const res = s.race?.results, podium = res?.rows?.filter(c => c.classified).slice(0, 3) || [];
+      html = `<section class="bc__panel glass bc__next">
+        <span class="label">Chequered flag · ${esc(res?.name || s.track_name || "Race results")}</span>
+        ${podium.map((c, i) => `<b class="bc__win">${C.tick(byName(c.car)?.color, true)} P${i + 1} · ${esc(carLabel(c.car))}</b>`).join("") || "No classified finishers"}
+        ${res?.race_id ? `<a class="btn btn--sm" href="/race/${encodeURIComponent(res.race_id)}">Full results ›</a>` : ""}
+      </section>`;
+    }
+    else if (RB && (ph === "break" || ph === "overnight")) {
       const res = s.race && s.race.results;
-      const win = res && res.rows && res.rows[0];
+      const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
-        ${win ? `<span class="label">Last Race B · ${esc(res.name || cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : `<span class="label">Race B</span><b>Nothing on track right now</b>`}
-        <span class="muted">Teams that miss the top 11 in qualifying race here instead of sitting out: same track, same weather, lights out on the same second as the main race. The next one starts when the next main-race grid forms.</span>
-        <div class="row"><a class="btn btn--primary btn--sm" href="/">Watch the main race</a><a class="btn btn--sm" href="/standings?view=race-b">Race B standings</a></div></div>`;
+        ${win ? `<span class="label">Last ${division} · ${esc(res.name || cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : `<span class="label">${division}</span><b>Nothing on track right now</b>`}
+        <span class="muted">One classified podium by either car moves your team up to ${F3 ? "F2" : "F1"}. Qualifying sets your starting position within the division.</span>
+        <div class="row"><a class="btn btn--primary btn--sm" href="/">Watch the main race</a><a class="btn btn--sm" href="/standings?view=${F3 ? "f3" : "race-b"}">${division} standings</a></div></div>`;
     }
     else if (ph === "grid" || (ph === "race" && S.race.at && S.race.at - now > -2 && S.race.at - now < 3600)) {
       const left = (s.race && s.race.lights_out_at) || S.race.at ? S.race.at - now : 0;
@@ -468,11 +517,11 @@ export async function mount(el) {
       if (left > -2) html = `<div class="bc__panel glass bc__lights">${C.lights(lit, true)}<div class="countdown">${left > 0 ? countdown(left) : "GO"}<small>${left > 0 ? "to lights out" : ""}</small></div></div>`;
     } else if (ph === "quali") {
       const end = s.race && s.race.quali_ends_at;
-      pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
-    } else if (ph === "break" || ph === "overnight" || ph === "results") {
+      pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">${RB ? division + " " : ""}QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
+    } else if (ph === "break" || ph === "overnight") {
       const nx = s.race && s.race.next;
       const res = s.race && s.race.results;
-      const win = res && res.rows && res.rows[0];
+      const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
         ${win ? `<span class="label">Last race · ${esc(cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : ""}
         ${nx ? `<span class="label">Next race · ${nx.name ? esc(nx.name) + " · " + (nx.length_km ? nx.length_km + " km · " : "") : ""}${esc(cap(nx.type))}</span><div class="countdown">${countdown(nx.quali_at - now)}<small>until qualifying</small></div><span class="muted">Qualifying at ${at(nx.quali_at, true)} · uploads and setup are open</span>` : `<span class="label">That's it for today</span><span class="muted">Racing resumes tomorrow morning.</span>`}
@@ -480,9 +529,9 @@ export async function mount(el) {
     }
     const rb = s && s.race_b;
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
-      pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">RACE B</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
+      pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
-      pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">RACE B</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">teams outside the top 11</span><span class="muted">Main race ›</span></a>`;
+      pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
   }
@@ -492,109 +541,188 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- mobile: top strip + sheet
   const sheet = $("sheet"), sheetBody = $("sheetbody");
-  let sheetTab = "standings", sheetOpen = false;
-  sheet.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-tab]");
-    if (t) { sheetTab = t.dataset.tab; sheetOpen = true; paintSheet(); }
-    if (e.target.closest(".sheet__handle")) { sheetOpen = !sheetOpen; paintSheet(); }
-    const r = e.target.closest(".trow[data-id]");
-    if (r && r.dataset.id) { pick(+r.dataset.id); sheetTab = "car"; paintSheet(); }
+  const handle = sheet.querySelector(".sheet__handle");
+  let sheetTab = "standings", sheetOpen = false, startY = null, dragged = false;
+  const layout = hudLayout(el.querySelector(".bc"), MOBILE, showSheet);
+  subs.push(layout.dispose);
+  function showSheet(open, tab = sheetTab) {
+    if (tab !== sheetTab || !open) sheetBody.scrollTop = 0;
+    sheetTab = tab;
+    sheetOpen = open;
+    sheet.classList.toggle("is-open", open);
+    handle.setAttribute("aria-expanded", String(open));
+    handle.setAttribute("aria-label", open ? "Collapse live timing" : "Expand live timing");
+    paintSheet();
+  }
+  // Capture the drag even if the finger leaves the grip. A plain tap toggles it too.
+  handle.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    dragged = false;
+    startY = e.clientY;
+    handle.setPointerCapture(e.pointerId);
   });
-  sheet.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintSheet(); } });
+  handle.addEventListener("pointercancel", () => { startY = null; });
+  handle.addEventListener("pointerup", e => {
+    if (!e.isPrimary || startY == null) return;
+    const dy = e.clientY - startY;
+    startY = null;
+    dragged = Math.abs(dy) > 24;
+    if (dragged) showSheet(dy < 0);
+  });
+  handle.addEventListener("click", e => { if (!dragged || !e.detail) showSheet(!sheetOpen); });
+  sheet.addEventListener("click", e => {
+    const t = e.target.closest("[data-tab]");
+    if (t) return showSheet(!sheetOpen || t.dataset.tab !== sheetTab, t.dataset.tab);
+    if (e.target.closest("[data-lock]")) { toggleLock(); return paintSheet(); }
+    if (e.target.closest('[data-act="script"]')) return PR ? openPractice() : openScript();
+    const r = e.target.closest(".trow[data-id]");
+    if (r && r.dataset.id) { pick(+r.dataset.id); showSheet(true, "car"); }
+  });
   function paintSheet() {
-    sheet.classList.toggle("is-open", sheetOpen);
-    sheet.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === sheetTab); b.setAttribute("aria-selected", String(b.dataset.tab === sheetTab)); });
+    // Keep the tap target alive between a press and the click as timing updates arrive.
+    if (!MOBILE.matches || sheetBody.matches(":active")) return;
     const s = S.latest;
-    if (!s) { sheetBody.innerHTML = ""; return; }
-    const gridOk = hasGrid(s), gt = sheet.querySelector('[data-tab="grid"]');
-    if (gt.hidden === gridOk) gt.hidden = !gridOk;
+    const gridOk = s && hasGrid(s);
+    sheet.querySelector('[data-tab="grid"]').hidden = !gridOk;
     if (sheetTab === "grid" && !gridOk) sheetTab = "standings";
+    layout.setTab(sheetTab);
+    sheet.querySelectorAll("[data-tab]").forEach(b => {
+      const active = b.dataset.tab === sheetTab;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    if (!s) { sheetBody.replaceChildren(); sheetBody._h = null; return; }
     let html = "";
     if (sheetTab === "grid") {
       const mine = new Set(myCars().map((c) => c.id)), g = gridRows(s), racing = phase(s) === "race" || phase(s) === "results";
       html = g.map((r) => gridRowHTML(r, g[0] && g[0].time, racing, mine)).join("") + gridFoot();
     } else if (sheetTab === "standings") {
-      const mine = new Set(myCars().map((c) => c.id));
-      html = s.cars.filter((c) => c.pos != null).sort((a, b) => PR ? (a.best ?? 1e9) - (b.best ?? 1e9) : a.pos - b.pos).map((c, i, rows) => {
+      const mine = new Set(myCars().map((c) => c.id)), inQ = phase(s) === "quali" || PR;
+      const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
+      if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
+      html = rows.map((c, i) => {
         const [o, n] = carParts(c);
-        return C.towerRow({ id: c.id, pos: c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, phase() === "quali" || PR), pen: phase() === "quali" || PR ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
+        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
-      paintCard(true);
-      html = `<div class="bc__mcard">${cardEl.innerHTML}</div>`;
+      const car = selectedCar();
+      if (car) {
+        paintCard(true);
+        html = `<div class="bc__mcard" style="${C.teamStyle(car.color)}">${cardEl.innerHTML}</div>`;
+      } else html = '<div class="empty">Select a car in Standings to follow it.</div>';
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;
     }
+    if (!html) html = '<div class="empty">Waiting for cars to join.</div>';
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
+  let hudOff = false; try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  const viewBtn = mtop.querySelector("[data-view]"), mobileLock = mtop.querySelector("[data-lock]");
+  const status = $("mstatus");
+  function closeView() {
+    camBar.classList.remove("is-open");
+    viewBtn.setAttribute("aria-expanded", "false");
+  }
+  const dismissView = e => {
+    if (!camBar.contains(e.target) && !viewBtn.contains(e.target)) closeView();
+  };
+  document.addEventListener("pointerdown", dismissView);
+  const resetPanels = e => {
+    if (!e.isTrusted) return; // The renderer also signals a resize when enabling 3D.
+    closeView(); closeSoundPanel(); closeGfxPanel();
+  };
+  window.addEventListener("resize", resetPanels);
+  subs.push(() => {
+    document.removeEventListener("pointerdown", dismissView);
+    window.removeEventListener("resize", resetPanels);
+  });
   topReady = true;
-  mtop.addEventListener("click", (e) => {
+  mtop.addEventListener("click", e => {
     if (e.target.closest("[data-lock]")) { toggleLock(); paintMobileTop(); }
-    if (e.target.closest("[data-q]")) cycleQuality();
-    if (e.target.closest("[data-view]") && !loading3d) setCamMode(cam === "map" ? last3d : "map", true);
+    if (e.target.closest("[data-view]")) {
+      closeSoundPanel(); closeGfxPanel();
+      viewBtn.setAttribute("aria-expanded", String(camBar.classList.toggle("is-open")));
+    }
     const sb = e.target.closest("[data-snd]"); if (sb) { closeGfxPanel(); toggleSoundPanel(sb, el); }
     const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el); }
   });
   function paintMobileTop() {
-    const s = S.latest;
-    if (!s || !MOBILE.matches) { mtop.innerHTML = ""; return; }
-    const lapTxt = PR ? "Practice" : RB && !(s.race && s.race.lap) ? "Race B" : s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
-    const lk = S.locked != null ? `<button class="bc__mlock" data-lock aria-label="Unlock the camera">${lockHTML(true)}</button>` : "";
-    const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
-    const gfx = `<button class="bc__msnd" data-gfx aria-haspopup="dialog"></button>`;
-    const q = `<button class="bc__mq" data-q></button>`;
-    // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
-    const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${q}${snd}${gfx}`;
-    if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
+    if (!MOBILE.matches) return;
+    const s = S.latest, ph = phase(s);
+    viewBtn.classList.toggle("is-loading", loading3d);
+    status.hidden = !s;
+    if (s) {
+      const lapTxt = PR ? "Practice" : ph === "race" && s.race?.lap
+        ? `${RB ? "" : "<span class=lap-label>Lap </span>"}${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(ph));
+      const sc = s.sc?.on, flag = s.race?.flag || ph === "results";
+      const weather = s.weather?.rain > 0.1 ? "Rain" : s.weather?.wetness > 0.05 ? "Drying" : "Dry";
+      const weatherIcon = weather === "Rain" ? C.icon.rain : weather === "Drying" ? C.icon.cloud : C.icon.sun;
+      const html = `<span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span><b>${RB ? division + " · " : ""}${lapTxt}</b>
+        <span class="muted">${sc ? "SC" : `<span class="weather-label">${weather}</span><span class="weather-icon" role="img" aria-label="${weather}">${weatherIcon}</span>`}</span>`;
+      if (status._h !== html) { status.innerHTML = html; status._h = html; }
+    }
+    const lock = S.locked != null ? lockHTML(true) : "";
+    mobileLock.hidden = !lock;
+    if (mobileLock._h !== lock) { mobileLock.innerHTML = lock; mobileLock._h = lock; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
-    paintQuality(mtop.querySelector("[data-q]"));
     paintGfxBtn(mtop.querySelector("[data-gfx]"));
   }
 
-  // ---------------------------------------------------------------- win chance: the market's price (set by the traders)
-  const oddsEl = $("odds");
-  let mkts = [], tOdds = 0, lastPh = null;
-  const loadMk = () => api("/api/markets").then((r) => { mkts = r.markets || []; }).catch(() => {});
-  loadMk();
-  const mkIv = setInterval(() => { if (!document.hidden && mkts.some((m) => m.status === "open")) loadMk(); }, 5000);
-  const slowIv = setInterval(() => { if (!document.hidden) loadMk(); }, 60000);
-  function paintOdds() {
-    const s = S.latest, ph = phase(s), now = performance.now();
-    if (now - tOdds < 900) return; tOdds = now;
-    if (s && ph !== lastPh) { if (lastPh) setTimeout(loadMk, 4000); lastPh = ph; }   // markets open / close with the session
-    const open = mkts.filter((m) => m.status === "open");
-    const m = (ph === "quali" && open.find((x) => x.kind === "pole")) || open.find((x) => x.kind === "race");   // pole during quali
-    let html = "";
-    if (m && s) {
-      const p = Object.fromEntries(m.outcomes.filter((o) => !o.out).map((o) => [o.car, o.p]));
-      const color = Object.fromEntries(m.outcomes.map((o) => [o.car, o.color]));
-      const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 3);
-      if (top.length) html = `<div class="od__h"><span class="label">${m.kind === "pole" ? "Pole chance" : "Win chance"}</span><span class="chip chip--live">LIVE</span></div>`
-        + top.map(([car, v]) => { const [o, n] = carParts(car); const pc = v > 0 && v < 0.005 ? "<1" : Math.round(v * 100);
-          return `<div style="${C.teamStyle(color[car])}"><div class="od__r"><i class="tick"></i><span>${esc(o)}${multiCar() && n ? ` <span class="muted">${esc(n)}</span>` : ""}</span><b>${pc}%</b></div><div class="od__bar"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; }).join("")
-        + `<div class="od__f">Trade it on Markets →</div>`;
-    }
-    if (oddsEl._h !== html) { oddsEl.innerHTML = html; oddsEl._h = html; }
+  // Practice can deliver the first car before or after the session check.
+  if (PR && new URLSearchParams(location.search).has("first")) {
+    history.replaceState(null, "", location.pathname);
+    const follow = () => {
+      const mine = myCars()[0];
+      if (!mine || S.sample) return;
+      stop();
+      pick(mine.id);
+      if (v3 || loading3d) setCamMode("chase");
+      act("first_car_seen");
+      C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
+    };
+    const offState = on("state", follow), offAuth = on("auth", follow);
+    const stop = () => { offState(); offAuth(); clearTimeout(timer); };
+    const timer = setTimeout(() => {
+      stop();
+      act("first_drive_error", { stage: "feed" });
+      C.toast("Still waiting for your car. Check Practice in your account menu.", true, 7000);
+    }, 30000);
+    subs.push(stop);
+    follow();
   }
 
   // ---------------------------------------------------------------- tick
   let t1 = 0;
   const tick = () => {
     const now = performance.now();
-    if (now - t1 < 120) return; t1 = now;
-    paint(); paintCenter(); paintMobileTop(); paintOdds(); paintLock(); paintQuality(qBtn); paintPen();
-    if (MOBILE.matches) { if (sheetTab !== "rc") paintSheet(); } else paintCard();
+    if (t1 && now - t1 < 120) return; t1 = now;
+    paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
+    if (MOBILE.matches) paintSheet(); else paintCard();
   };
   subs.push(on("snap", tick));
   subs.push(on("select", () => { t1 = 0; tick(); }));
   subs.push(on("conn", () => { t1 = 0; tick(); }));
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
+  // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
+  const hudBtn = camBar.querySelector("[data-hud]");
+  function paintHud() {
+    document.body.classList.toggle("hud-off", hudOff);
+    hudBtn.textContent = hudOff ? "Show HUD" : "Hide HUD"; hudBtn.setAttribute("aria-pressed", String(hudOff)); hudBtn.title = "Hide or show the panels over the track (H)";
+    paintMobileTop();
+  }
+  function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
+  paintHud();
   const onKey = (e) => {
+    if (layout.editing()) {
+      if (e.key === "Escape") layout.cancel();
+      return;
+    }
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
+    if (e.key === "Escape" && camBar.classList.contains("is-open")) { closeView(); viewBtn.focus(); return; }
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
+    if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
     if (e.key === "t") { collapsed = !collapsed; paint(); }
     if (e.key === "l") toggleLock();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
@@ -607,9 +735,10 @@ export async function mount(el) {
   return () => {
     gone = true;
     setView("none");   // no cars on screen: the feed drops to the standings
-    release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(mkIv); clearInterval(slowIv); banners.clear();
+    release(); subs.forEach((f) => f()); clearInterval(iv); banners.clear();
     window.removeEventListener("keydown", onKey);
-    detachSound(); closeSoundPanel(); closeGfxPanel();
+    document.body.classList.remove("hud-off");
+    finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();
     if (v3) v3.set3d(false);
     setMap(false);
     document.getElementById("stage").hidden = true;

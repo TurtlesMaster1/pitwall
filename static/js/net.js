@@ -169,7 +169,14 @@ function onState(s, sock) {
   onFull(s);
   slow = s; slowMap = new Map(s.cars.map((c) => [c.id, c]));
   if (s.events && s.events.length) pendEv.push(...s.events);
-  if (sock) sock.pwState = true;
+  sock.pwState = true;
+  // The first positions can arrive while the initial state is inflating.
+  // Pair them now instead of waiting another 200–1000 ms for the next frame.
+  if (sock.firstPositions) {
+    const buf = sock.firstPositions;
+    sock.firstPositions = null;
+    onBinary(buf, sock);
+  }
 }
 
 function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 frame)
@@ -182,7 +189,7 @@ function onBinary(buf, sock) {
   const dv = new DataView(buf), type = dv.getUint8(0);
   const at = performance.now() / 1000;   // when the state arrived, before any decoding: the feed's latency (quality.js)
   if (type === 2) {
-    slowQ = slowQ.then(() => inflateJSON(buf.slice(1))).then((s) => { noteState(at, s.now); onState(s, sock); }).catch(() => {});
+    slowQ = slowQ.then(() => inflateJSON(buf.slice(1))).then((s) => { if (ws === sock) { noteState(at, s.now); onState(s, sock); } }).catch(() => {});
     return;
   }
   if (type === 4) {
@@ -191,7 +198,8 @@ function onBinary(buf, sock) {
     slowQ = slowQ.then(() => inflate(buf.slice(1))).then((s) => { if (ws === sock) { noteState(at, s.now); onState(s, sock); } }).catch(() => {});
     return;
   }
-  if ((type !== 1 && type !== 3 && type !== 5) || !slow) return;
+  if (type !== 1 && type !== 3 && type !== 5) return;
+  if (!sock.pwState) { sock.firstPositions = buf; return; }
   const rec = type === 3 ? 22 : type === 5 ? 13 : 19;
   let o = 1;
   const t = dv.getFloat64(o, true), n = dv.getUint16(o + 8, true); o += 10;
@@ -305,19 +313,21 @@ async function startPolling() {
 }
 
 // ---------------------------------------------------------------- track
-let trackLoading = null;
+let trackLoading = null, requestedTrack = null;
 async function loadTrack(id) {
   if (trackLoading) return trackLoading;
   trackLoading = (async () => {
     const geom = S.sample ? await (await fetch("/fixtures/track.json")).json() : await api(S.feed + "/api/track");
-    setTrack(geom, id);
+    // A reveal can overtake the request. Never label old geometry with the requested id.
+    if (id && (geom.id || geom.track_id || "classic") !== id) return;
+    if (!id || requestedTrack === id) setTrack(geom, id);
   })().finally(() => { trackLoading = null; });
   return trackLoading;
 }
 function checkTrack(s) {
   const id = s.track_id || null;
+  requestedTrack = id;
   if (id && S.track && S.trackId !== id && !trackLoading) {
-    S.trackId = id;   // don't refetch on every frame while it loads
     loadTrack(id).catch(() => {});
   }
 }

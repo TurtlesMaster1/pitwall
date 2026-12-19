@@ -20,6 +20,7 @@ import threading
 import time
 
 from markets import book as B
+from markets import boxes as BX
 
 START = 10000.0         # coins everyone starts with (season 2 on: the season reset put everyone here)
 SEASON = 2              # bump to reset every wallet to START (the old balances go to the hall of fame)
@@ -31,6 +32,7 @@ SEND_MIN_AGE = 3 * 86400  # an account can send coins once it's this old (stops 
 SEND_DAY_CAP = 2000.0     # coins a player can send in any 24 hours
 HIST_EVERY = 10.0       # seconds between price-history points
 KEEP = 40               # markets kept in markets.json (older ones are archived to their own file)
+COSMETIC = ("items", "theme", "box_day")   # wallet keys from boxes (markets/boxes.py): kept across seasons
 LIQUIDITY = 1000.0      # LMSR b: bigger = prices move less per coin. The house can lose at most b ln(cars) a market
                         # (~3,100 with 22 cars). PR #1 used 400 for 1,000-coin wallets; wallets are 10,000 now.
 
@@ -146,7 +148,8 @@ class Markets:
                     self.hall.append({"season": self.season, "user": u, "worth": round(worth, 0), "rank": rank,
                                       "ended": when})
             for u in set(self.wallets) | set(users):
-                self.wallets[u] = {"cash": START, "resets": 0}
+                kept = {k: v for k, v in self.wallets.get(u, {}).items() if k in COSMETIC}   # box items stay
+                self.wallets[u] = dict(kept, cash=START, resets=0)
             self.house.update(pnl=0.0, minted=0.0)
             self._log({"t": self.clock(), "season": SEASON, "hall": [h for h in self.hall if h["season"] == self.season]})
             self.season = SEASON
@@ -234,6 +237,46 @@ class Markets:
             self._log({"t": self.clock(), "user": user, "reset": RESET_TO})
             self.save()
             return w
+
+    # ------------------------------------------------------------ boxes (markets/boxes.py)
+    def _today(self):
+        return time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
+
+    def open_box(self, user, kind, rng=None):
+        """Open the free daily box (once per UTC day) or buy a premium one. -> {"item", "duplicate", "kind"}."""
+        with self.lock:
+            if kind not in BX.ODDS:
+                raise TradeError("kind must be daily or premium")
+            w = self.wallet(user)
+            if kind == BX.DAILY and w.get("box_day") == self._today():
+                raise TradeError("you've opened today's free box; the next one comes at midnight UTC", 409)
+            if kind == BX.PREMIUM and w["cash"] < BX.PREMIUM_PRICE - 1e-9:
+                raise TradeError("a box costs %d coins; you have %d" % (BX.PREMIUM_PRICE, int(w["cash"])))
+            items = w.setdefault("items", [])
+            item, dup = BX.roll(kind, items, rng or BX.random)
+            if kind == BX.DAILY:
+                w["box_day"] = self._today()
+            else:
+                w["cash"] = round(w["cash"] - BX.PREMIUM_PRICE, 6)
+            if not dup:
+                items.append(item["id"])
+            rec = {"t": round(self.clock(), 2), "user": user, "box": kind, "item": item["id"], "duplicate": dup}
+            self._log(rec)
+            self.save()
+            return {"kind": kind, "item": item["id"], "duplicate": dup}
+
+    def equip(self, user, item):
+        """Show a theme you own on your map (None: the standard look)."""
+        with self.lock:
+            w = self.wallet(user)
+            if item is not None and item not in w.get("items", []):
+                raise TradeError("you don't own that theme", 404)
+            if item is None:
+                w.pop("theme", None)
+            else:
+                w["theme"] = item
+            self.save()
+            return w.get("theme")
 
     # ------------------------------------------------------------ market lifecycle
     def live_cars(self, m):
@@ -528,4 +571,6 @@ class Markets:
             nw = self.net_worth(user)
             return {"cash": round(w["cash"], 2), "worth": round(nw, 2), "resets": w.get("resets", 0),
                     "can_reset": nw < RESET_TO, "open": open_pos, "settled": settled[:30],
-                    "start": START, "reset_to": RESET_TO}
+                    "start": START, "reset_to": RESET_TO,
+                    "items": list(w.get("items", [])), "theme": w.get("theme"),
+                    "daily_box": w.get("box_day") != self._today()}

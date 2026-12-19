@@ -104,6 +104,21 @@ export function inkFor(hex) {
   return L > 0.18 ? "#0b0d12" : "#ffffff";
 }
 
+/** Privacy-enhanced embed URL for a YouTube watch/share link, or null for any other media link. */
+export function youtubeEmbed(src, loop = false) {
+  let url;
+  try { url = new URL(src); } catch { return null; }
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  const host = url.hostname.replace(/^(www|m|music)\./, "");
+  const path = url.pathname.split("/");
+  const id = host === "youtu.be" ? path[1]
+    : host === "youtube.com" || host === "youtube-nocookie.com"
+      ? (path[1] === "watch" ? url.searchParams.get("v") : ["shorts", "embed", "live"].includes(path[1]) ? path[2] : null)
+      : null;
+  if (!/^[\w-]{11}$/.test(id || "")) return null;
+  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1` + (loop ? `&loop=1&playlist=${id}` : "");
+}
+
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, u) => a + (b - a) * u;
 export function lerpAngle(a, b, u) { const d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * u; }

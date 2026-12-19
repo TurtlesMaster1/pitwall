@@ -41,14 +41,13 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
     <section data-garage hidden>
       <div class="wind">
         <canvas tabindex="0" role="img" aria-label="NOVA race car. Drag or use arrow keys to orbit. Home resets the view."></canvas>
-        <div class="wind__label"><span class="drive-kicker">NOVA &nbsp; / &nbsp; 01</span><strong data-team></strong></div>
+        <div class="wind__label"><span class="label">NOVA</span><strong data-team></strong></div>
         <div class="wind__controls"><span data-status aria-live="polite">Loading car…</span>
-          <button type="button" data-air aria-pressed="false" aria-label="Illustrative airflow">Airflow</button>
           <button type="button" data-reset aria-label="Reset camera">↺</button>
         </div>
       </div>
       <div class="drive-settings">
-        <div class="drive-kicker">First practice</div>
+        <div class="label">First practice</div>
         <h2>Set your strategy</h2>
         <fieldset><legend>Car setup</legend>
           <div class="first-drive__choices">
@@ -84,7 +83,7 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
     f.pass.value = preset.pass;
   }
   if (guest) {
-    f.querySelector(".drive-settings .drive-kicker").textContent = demo ? "Recorded demo" : "Guest practice";
+    f.querySelector(".drive-settings .label").textContent = demo ? "Recorded demo" : "Guest practice";
     if (passing) {
       f.querySelector(".drive-settings h2").textContent = "Time your pass";
       f.querySelector('[name="pass"]').closest("fieldset").after(f.querySelector('[name="setup"]').closest("fieldset"));

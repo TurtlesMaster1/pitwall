@@ -11,7 +11,6 @@ export function garage(form, skipIntro = false, color) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const life = new AbortController();
   const { signal } = life;
-  const setup = () => form.elements.setup.value;
   let timer, preview, opened = false;
 
   function fallback() {
@@ -33,13 +32,12 @@ export function garage(form, skipIntro = false, color) {
     try {
       const module = await import("../three/tunnel.js");
       if (signal.aborted) return;
-      preview = await module.tunnel(canvas, signal, motion, setup, color);
+      preview = await module.tunnel(canvas, signal, color);
       if (signal.aborted) return;
       stage.classList.add("ready");
-      label.textContent = "Drag to rotate · 360°";
+      label.textContent = "Drag to rotate";
       canvas.addEventListener("webglcontextlost", fallback, { signal });
       canvas.addEventListener("pointerdown", () => act("first_garage_orbit"), { signal, once: true });
-      form.addEventListener("change", () => preview.update(), { signal });
     } catch { fallback(); }
   }
   intro.querySelector("[data-skip]").onclick = () => show("first_demo_skip");

@@ -5,7 +5,7 @@ import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, esc, cap, pct } from "./fmt.js";
-import { icon, toastErr } from "./ui/components.js";
+import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
 
@@ -135,7 +135,10 @@ function closeAccount() {
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">${S.guest && !S.demo ? "Save driver" : "Sign up"}</button>`;
+    const hasDriver = S.demo || S.guest;
+    const primary = guestMode && !hasDriver ? launchBotLink
+      : `<button class="btn btn--primary btn--sm" data-a="signup">${hasDriver ? "Save driver" : "Sign up"}</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button>${primary}`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";

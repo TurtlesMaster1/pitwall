@@ -52,7 +52,7 @@ PITWALL_DATA="$PWD/data/guest-preview" PITWALL_LOCAL_GUESTS=1 HOST=127.0.0.1 POR
   PITWALL_PRACTICE_PORT=18774 PITWALL_SUPPORT=0 PITWALL_LAPS=3 PITWALL_QUALI_S=100 python3 server.py
 ```
 
-On the broadcast, choose **Race your own bot** to open the [recorded demo](http://localhost:4174/demo). You can try all nine combinations in the regular 3D viewer without connecting to practice or creating a guest.
+The site opens on the live race. Choose **Launch my bot** in the top bar or the broadcast prompt to open the [recorded demo](http://localhost:4174/demo). You can try all nine combinations in the regular 3D viewer without connecting to practice or creating a guest.
 
 1. Watch the blue Python bot chase a rival for 600 m. Choose **Try Speed** to compare its finish time with Balanced on the same stretch of track.
 2. Choose **Time your pass** and pick **Early** or **Late** in the garage. Expand **See the Python** to watch the passing distance change. **Watch this run** plays the recording for those settings.

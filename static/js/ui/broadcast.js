@@ -556,7 +556,7 @@ export async function mount(el) {
         pill = `<div class="bc__pill glass">${follow}<button class="btn btn--sm" data-act="tune">Tune bot</button><button class="btn btn--sm btn--primary" data-act="login">Save &amp; compete</button></div>`;
       } else {
         if (PR) html = "";
-        pill = `<div class="bc__pill glass bc__guest"><span>Every car runs someone’s Python code.</span><button class="btn btn--sm btn--primary" data-act="guest">Race your own bot</button></div>`;
+        pill = `<div class="bc__pill glass bc__guest"><span>Every car runs someone’s Python code.</span>${C.launchBotLink}</div>`;
       }
     } else if (!demo && guestMode && S.auth.user && !pill) {
       pill = `<a class="bc__pill bc__pill--link glass" href="/team/${encodeURIComponent(S.auth.user)}">My team &amp; results ›</a>`;
@@ -573,7 +573,6 @@ export async function mount(el) {
     const a = e.target.closest("[data-act]");
     if (!a) return;
     switch (a.dataset.act) {
-      case "guest": return location.assign("/demo");
       case "speed": return demo.play("speed", demo.pass);
       case "replay": return demo.play();
       case "join":

@@ -269,6 +269,9 @@ a.rc:hover { border-color: var(--line-3); }
 .acct form, form.acct { display: contents; }
 
 /* ---------------------------------------------------------------- narrow screens */
+@media (max-width: 1320px) {
+  .topbar:has(.topbar__acct a[href="/demo"]) .topbar__race .hide-sm { display: none; }
+}
 @media (max-width: 1100px) {
   .hide-sm { display: none !important; }
   .bc__battle { display: none; }
@@ -476,6 +479,7 @@ a.rc:hover { border-color: var(--line-3); }
   body[data-route="live"]:has(.bc__pill [data-act="tune"]) .toasts { top: var(--panel-top); bottom: auto; }
 }
 @media (max-width: 374px) {
+  .topbar:has(.topbar__acct a[href="/demo"]) .wordmark { font-size: 17px; }
   .bc__status :is(.lap-label, .weather-label) { display: none; }
   .bc__status .weather-icon { display: flex; }
   .bc__tools [data-view] { padding: 0 6px; }

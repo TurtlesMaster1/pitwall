@@ -1,6 +1,7 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
 import { S, on, interpCars, renderTime, select, local } from "./store.js";
+import { decisionFor, drawDecision } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
 import { gestures } from "./gestures.js";
@@ -333,6 +334,15 @@ function renderScene(ctx, z, cars, now, dt, focus, real) {
   const k = real ? 1 : Math.max(1, 15 / (CAR_L * z));
   const sel = cars.find((c) => c.id === S.selected);
   if (S.opts.lidar && sel && S.quality !== "low") drawLidar(ctx, sel, z);   // Low quality: the server sends no lidar
+  const decision = decisionFor(sel);
+  if (decision) {
+    const m = ctx.getTransform(), dpr = canvas.width / canvas.clientWidth;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawDecision(ctx, sel, cars, decision, (x, y) =>
+      [(m.a*x + m.c*y + m.e)/dpr, (m.b*x + m.d*y + m.f)/dpr]);
+    ctx.restore();
+  }
   // draw boxed/pit cars first, then track cars, S.selected on top
   const order = cars.slice().sort((a, b) => (a.id === S.selected) - (b.id === S.selected) || (a.st === "track") - (b.st === "track"));
   for (const c of order) drawCar(ctx, c, k, c.id === S.selected);

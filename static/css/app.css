@@ -906,3 +906,13 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
   .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
 }
 .first-drive .btn--primary, .auth-form .btn--primary { min-height: 44px; }
+
+/* Private bot inspector inside the selected-car card. */
+.decision-toggle, .decision-data { font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.decision-toggle { display:flex; justify-content:space-between; align-items:center; padding:7px 10px; color:inherit; background:var(--ink-2); border:1px solid var(--line-2); border-radius:6px; cursor:pointer; }
+.decision-toggle[aria-pressed="true"] { color:#55edaa; border-color:#55edaa66; }
+.decision-data { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.decision-data strong, .decision-data small { grid-column:1/-1; overflow-wrap:anywhere; }
+.decision-data span { color:var(--text-2); font-size:12px; }
+.decision-data b { display:block; color:var(--text); font-size:13px; }
+.decision-data small { color:#c8a3ff; }

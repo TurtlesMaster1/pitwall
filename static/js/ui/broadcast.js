@@ -10,6 +10,7 @@ import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
 import { hudLayout } from "./hud-layout.js";
+import { decisionPanel, toggleDecisions, stopDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
@@ -339,6 +340,13 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
+  subs.push(stopDecisions, on("auth", stopDecisions), on("track", stopDecisions));
+  function decisionClick(e) {
+    if (!e.target.closest('[data-act="decisions"]')) return;
+    toggleDecisions();
+    if (MOBILE.matches) paintSheet(); else paintCard();
+  }
+  cardEl.addEventListener("click", decisionClick);
   const trace = { id: null, lap: null, pts: [], prev: [] };
   const heatHost = el.querySelector(".bc");
   function paintCard(force = false) {
@@ -346,6 +354,7 @@ export async function mount(el) {
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
     if (MOBILE.matches) cardEl.hidden = true;
     if (!MOBILE.matches) cardEl.hidden = false;
+    if (!force && cardEl.matches(":active")) return;
     const [o, n] = driverParts(c);
     const L = demo?.distance || S.track?.length || 4734;
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
@@ -377,6 +386,7 @@ export async function mount(el) {
           <div class="cc__gear">${kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44))}</div>
           <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(c.best)}</b></span></div>
           <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
+        ${decisionPanel(c)}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
@@ -634,6 +644,7 @@ export async function mount(el) {
     if (dragged) showSheet(dy < 0);
   });
   handle.addEventListener("click", e => { if (!dragged || !e.detail) showSheet(!sheetOpen); });
+  sheet.addEventListener("click", decisionClick);
   sheet.addEventListener("click", e => {
     const t = e.target.closest("[data-tab]");
     if (t) return showSheet(!sheetOpen || t.dataset.tab !== sheetTab, t.dataset.tab);

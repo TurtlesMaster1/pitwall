@@ -668,6 +668,7 @@ a.rc:hover { border-color: var(--line-3); }
   padding: 10px 10px 10px 16px; border-radius: var(--r-3); border: 1px solid var(--ink-3); background: var(--glass-strong); box-shadow: var(--shadow-glass);
   font-size: var(--fs-14); max-width: min(720px, calc(100vw - 24px)); }
 .verify-strip[hidden] { display: none; }
+.verify-strip:has([data-dismiss-email]) { width: max-content; }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
 
 /* Race HUD layout editor. Keep the live panels visible while adjusting them. */

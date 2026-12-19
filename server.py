@@ -2505,12 +2505,21 @@ def google_owner(gid):
     return None
 
 
+def google_email_status(user):
+    """Allow the account menu to offer linking or confirmation without sending the address."""
+    acc = ACCOUNTS.get(user) or {}
+    if not acc.get("google"):
+        return "unlinked"
+    return "saved" if acc.get("google_email") else "pending"
+
+
 def new_session(user):
     tok = secrets.token_urlsafe(32)
     with SESS_LOCK:
         SESSIONS[hashlib.sha256(tok.encode()).hexdigest()] = user
         save_json(SESSIONS_FILE, SESSIONS)
-    return {"token": tok, "user": user, "admin": bool(ACCOUNTS[user].get("admin")), "verified": verified(user)}
+    return {"token": tok, "user": user, "admin": bool(ACCOUNTS[user].get("admin")), "verified": verified(user),
+            "google_email_status": google_email_status(user)}
 
 
 def session_user(handler):
@@ -4117,6 +4126,7 @@ class Handler(BaseHTTPRequestHandler):
             user = session_user(self)
             return self._send(200, {"user": user, "admin": bool(user and ACCOUNTS.get(user, {}).get("admin")),
                                     "verified": verified(user) if user else False, "benched": benched(user) if user else False,
+                                    "google_email_status": google_email_status(user) if user else None,
                                     "has_bot": bool(user and os.path.exists(bot_path(user))),
                                     "livery": (ACCOUNTS.get(user) or {}).get("livery") if user else None})
         if path == "/api/markets":
@@ -4656,6 +4666,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "this account is already verified with a different Google account"})
                 ACCOUNTS[user].update(google=gid, google_email=email, verified_at=ACCOUNTS[user].get("verified_at") or round(time.time()))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
+            if owner == user:  # Confirming an existing link must not redeploy a bot or announce a new verification.
+                return self._send(200, {"ok": True, "verified": True})
             event("info", "%s verified their account" % user)
             if not SIM.team(user) and os.path.exists(bot_path(user)) and not os.path.exists(queued_path(user)):
                 with open(bot_path(user)) as f:   # a benched team rejoins at the next qualifying

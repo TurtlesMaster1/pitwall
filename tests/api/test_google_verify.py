@@ -166,7 +166,7 @@ def test_unverified_cant_send_and_verifying_fixes_it(server):
 def test_trusted_player_is_verified_and_cant_be_kicked(server):
     base, tmp = server
     r = login(base, "drdre", "dre password 1")
-    assert r["verified"] is True                                        # never linked Google, verified anyway
+    assert r["verified"] is True and r["google_email_status"] == "unlinked"
     code, j = post(base, "/api/wallet/transfer", {"to": "oldie", "coins": 5}, token=r["token"])
     assert code == 200, j                                               # no Google, age, reset or cap guards for drdre
     code, j = admin_post(base, "/api/admin/kick", {"user": "drdre"})
@@ -193,3 +193,43 @@ def test_unverified_are_benched_after_the_deadline(past_deadline):
     assert me(base, r["token"])["benched"] is False                      # verifying lifts it
     code, j = post(base, "/api/my/bot", {"code": "def drive(s):\n    return {}\n"}, token=r["token"])
     assert code == 200, j
+
+
+def test_existing_session_can_confirm_only_its_linked_account(past_deadline):
+    base, tmp = past_deadline
+    session = login(base, "legacy", "legacy password")
+    token = session["token"]
+    assert session["google_email_status"] == "pending"
+    assert me(base, token)["google_email_status"] == "pending"
+    assert get(base, "/api/me")["google_email_status"] is None
+
+    def account():
+        with open(os.path.join(tmp, "accounts.json")) as f:
+            return json.load(f)["legacy"]
+
+    before = account()
+    assert post(base, "/api/my/verify/google", {"credential": tok("another")}, token)[0] == 409
+    assert account() == before
+    code, result = post(base, "/api/my/verify/google", {"credential": tok("555")}, token)
+    assert code == 200 and result == {"ok": True, "verified": True}
+    assert account() == dict(before, google_email="555@example.com")
+    state = me(base, token)
+    assert state["user"] == "legacy" and state["verified"] and state["google_email_status"] == "saved"
+    assert "@example.com" not in json.dumps(state)
+
+
+def test_email_listing_is_explicit_and_read_only(tmp_path):
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps({"linked": {"google": "id1", "google_email": "player@example.com"},
+                                    "legacy": {"google": "id2"}, "password": {"admin": True}}))
+    before = accounts.stat()
+    env = dict(os.environ, PITWALL_DATA=str(tmp_path), PITWALL_ACCOUNTS_FILE=str(accounts))
+
+    def listing(*args):
+        return subprocess.check_output([sys.executable, "manage.py", "list", *args], cwd=ROOT, env=env, text=True)
+
+    assert "@" not in listing()
+    assert listing("--emails").splitlines() == [
+        "legacy\tpending", "linked\tplayer@example.com", "password\tunlinked"]
+    assert accounts.stat().st_ino == before.st_ino
+    assert accounts.stat().st_mtime_ns == before.st_mtime_ns

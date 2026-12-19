@@ -13,18 +13,15 @@ export async function runGuest(setup = S.guest?.setup || "balanced", pass = S.gu
   const key = S.guest?.key || crypto.randomUUID().replaceAll("-", "");
   const { owner } = await api("/api/practice/guest", { key, setup, pass });
   if (!owner) throw Error("Practice is unavailable. Try again in a moment.");
-  S.guest = {
-    key, owner, setup, pass, hideGuide: !!S.guest?.hideGuide,
-    triedSetup: !!S.guest?.triedSetup || setup !== "balanced",
-    triedPass: !!S.guest?.triedPass || pass !== "normal",
-  };
+  S.guest = { key, owner, setup, pass };
   local.set("pw_guest", JSON.stringify(S.guest));
 }
 
 export function openFirstDrive(openScript, { guest = false, claim = false, passing = false } = {}) {
   const user = S.auth.user;
-  if (!user && !(guest && S.guest)) return;
-  const preset = (guest || claim) && S.guest;
+  const demo = guest && S.demo;
+  const preset = S.demo || ((guest || claim) && S.guest);
+  if (!user && !(guest && preset)) return;
   act("first_drive_open");
   hushSound(true);
   let cleanup;
@@ -87,14 +84,15 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
     f.pass.value = preset.pass;
   }
   if (guest) {
-    f.querySelector(".drive-settings .drive-kicker").textContent = "Guest practice";
+    f.querySelector(".drive-settings .drive-kicker").textContent = demo ? "Recorded demo" : "Guest practice";
     if (passing) {
       f.querySelector(".drive-settings h2").textContent = "Time your pass";
       f.querySelector('[name="pass"]').closest("fieldset").after(f.querySelector('[name="setup"]').closest("fieldset"));
     }
-    f.querySelector('[type="submit"]').textContent = "Apply to my car";
+    f.querySelector('[type="submit"]').textContent = demo ? "Watch this run" : "Apply to my car";
     f.querySelector("[data-code]").hidden = true;
   }
+  if (S.demo && !guest) f.querySelector('[type="submit"]').textContent = "Enter qualifying & join practice";
   const showChoices = () => {
     f.querySelector("[data-setup]").textContent = {
       grip: "More downforce to carry speed through corners.",
@@ -114,6 +112,7 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
       f.querySelector('[type="submit"]').disabled = !changed;
       f.querySelector(".drive-note").textContent = diff
         ? `Your bot will pull out ${Math.abs(diff)} m ${diff > 0 ? "earlier" : "later"} than it does now.`
+        : changed && demo ? "Compare this recorded run with your previous time."
         : changed ? "Watch your top speed and compare lap times on track."
         : passing ? "Pick Early or Late to try a different passing distance." : "Change one setting to see what it does on track.";
     }
@@ -135,11 +134,16 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
     error.hidden = true;
     let saved = false;
     try {
+      if (demo) {
+        m.close();
+        demo.play(setup, pass);
+        return;
+      }
       if (guest) {
         button.textContent = "Updating your bot…";
         await runGuest(setup, pass);
         m.close();
-        if (S.guest?.hideGuide) toast(`${setup[0].toUpperCase() + setup.slice(1)} setup · Pass at ${passDistance[pass]} m`);
+        toast(`${setup[0].toUpperCase() + setup.slice(1)} setup · Pass at ${passDistance[pass]} m`);
         return;
       }
       button.textContent = "Entering your team…";

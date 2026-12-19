@@ -81,7 +81,7 @@ export function unlock() {
 }
 export const selectedCar = () => (S.latest && S.selected != null ? S.latest.cars.find((c) => c.id === S.selected) : null) || null;
 export function myCars() {
-  const owner = S.auth.user || (S.feed === "/practice" && S.guest?.owner);
+  const owner = S.demo?.owner || S.auth.user || (S.feed === "/practice" && S.guest?.owner);
   return owner && S.latest ? S.latest.cars.filter((c) => c.owner === owner) : [];
 }
 export const multiCar = () => ((S.latest && S.latest.cars_per_player) || 1) > 1;

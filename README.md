@@ -52,13 +52,14 @@ PITWALL_DATA="$PWD/data/guest-preview" PITWALL_LOCAL_GUESTS=1 HOST=127.0.0.1 POR
   PITWALL_PRACTICE_PORT=18774 PITWALL_SUPPORT=0 PITWALL_LAPS=3 PITWALL_QUALI_S=100 python3 server.py
 ```
 
-On the live broadcast, choose **Race your own bot**. Practice follows your car automatically.
+On the broadcast, choose **Race your own bot** to open the [recorded demo](http://localhost:4174/demo). You can try all nine combinations in the regular 3D viewer without connecting to practice or creating a guest.
 
-1. Watch your car leave the pits, then choose **Try Speed**. The guide shows the highest speed observed for each setup on this track during the visit. Traffic and the section of track affect those readings.
-2. Choose **Next · Overtaking** and open the garage. Pick **Early** or **Late** and expand **See the Python** to see the passing distance change. **Apply to my car** updates the running bot.
-3. Use **Tune bot** to try another setup and compare laps. **Save & compete** creates a local account and enters your driver for qualifying. Return to **My team & results** in the account menu to check finishes.
+1. Watch the blue Python bot chase a rival for 600 m. Choose **Try Speed** to compare its finish time with Balanced on the same stretch of track.
+2. Choose **Time your pass** and pick **Early** or **Late** in the garage. Expand **See the Python** to watch the passing distance change. **Watch this run** plays the recording for those settings.
+3. **Replay** repeats the sprint. **Tune bot** lets you experiment further. **Join live practice** starts a guest with your chosen settings and follows it on the real practice track.
+4. Tune again and compare full laps in practice. **Save & compete** creates a local account and enters your driver for qualifying. Return to **My team & results** to check finishes.
 
-**Hide guide** keeps the practice controls available. Choose **Guide** to bring the walkthrough back.
+Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing the starters or simulation. This runs the generated Python against the same rival on Classic and saves the telemetry to `static/fixtures/first-drive.json`.
 
 Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
 

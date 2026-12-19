@@ -37,14 +37,14 @@ export function openLogin(signup = false) {
     <button type="submit" class="btn btn--primary"></button>
     <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = m.el.querySelector("form");
-  if (S.guest) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next qualifying session. Check My team for race results.";
+  if (S.guest && !S.demo) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next qualifying session. Check My team for race results.";
   let gOn = false, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
   let busy = false, opened = false;
   const set = (on) => {
     if (on && !opened) { act("signup_open"); opened = true; }
     if (!on) cred = null;
     signup = on;
-    const title = on ? (S.guest ? "Save your driver" : "Start your team") : "Log in";
+    const title = on ? (S.guest && !S.demo ? "Save your driver" : "Start your team") : "Log in";
     m.el.setAttribute("aria-label", title);
     f.querySelector("h2").textContent = title;
     f.querySelectorAll("[data-su]").forEach((x) => { x.hidden = !on; });
@@ -68,7 +68,7 @@ export function openLogin(signup = false) {
     m.close(); emit("auth", S.auth);
     if (created) {
       act("signup_complete", { google: !!j.verified });
-      return openFirstDrive(() => openScript({ editor: true }), { claim: !!S.guest });
+      return openFirstDrive(() => openScript({ editor: true }), { claim: !!S.guest && !S.demo });
     }
     toast(`Welcome back, ${j.user}`);
     // Resume after an interrupted signup. Existing drivers keep their usual landing page.

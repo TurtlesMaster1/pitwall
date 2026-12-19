@@ -10,6 +10,10 @@ import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
+if (guestMode) {
+  route("/demo", () => import("./ui/broadcast.js"), { name: "live" });
+  if (/^\/demo\/?$/.test(location.pathname)) S.demo = { owner: "You", setup: "balanced", pass: "normal" };
+}
 route("/practice", () => import("./ui/broadcast.js"), { name: "live" });   // same full-screen layout as the race
 if (/^\/practice\/?$/.test(location.pathname)) S.feed = "/practice";   // this page shows the practice track's feed
 route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
@@ -83,6 +87,11 @@ function paintRaceBar() {
   if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
+  if (S.demo) {
+    raceBar.hidden = false;
+    raceBar.innerHTML = '<div><span class="big">Recorded demo</span></div><div class="hide-sm">Classic · ' + S.demo.distance + ' m</div>';
+    return;
+  }
   if (S.feed === "/practice") {   // the practice track
     const html = `<div><span class="big">Practice</span></div><div class="hide-sm"><span class="muted">${esc(s.track_name || "Classic")} ·</span>${s.cars.length} car${s.cars.length === 1 ? "" : "s"}<span class="muted">· not scored</span></div>`;
     raceBar.hidden = false;
@@ -126,7 +135,7 @@ function closeAccount() {
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">${S.guest ? "Save driver" : "Sign up"}</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">${S.guest && !S.demo ? "Save driver" : "Sign up"}</button>`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";

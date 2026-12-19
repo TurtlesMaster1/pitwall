@@ -670,6 +670,60 @@ a.rc:hover { border-color: var(--line-3); }
 .verify-strip[hidden] { display: none; }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
 
+/* Race HUD layout editor. Keep the live panels visible while adjusting them. */
+.hud-editor {
+  position: fixed; z-index: var(--z-modal); top: 44%; left: 50%; transform: translate(-50%, -50%);
+  width: min(316px, calc(100vw - 24px)); max-height: calc(85dvh - 90px); overflow-y: auto;
+  display: grid; gap: 10px; padding: 14px 16px; background: var(--ink-1); box-shadow: var(--shadow-modal);
+}
+.hud-editor__head, .hud-editor__actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.hud-editor__head b { font-size: var(--fs-16); }
+.hud-editor__actions [data-default] { margin-right: auto; padding-inline: 0; }
+.hud-editor .slider { grid-template-columns: 68px minmax(0, 1fr) 44px; --team: var(--brand); }
+.hud-editor .slider input[type="range"] { height: 32px; }
+.hud-editor p { margin: 0; font-size: var(--fs-13); }
+body.hud-off [data-layout] { display: none; }
+@media (min-width: 1025px) {
+  .bc--race .bc__cam { z-index: calc(var(--z-banner) + 1); }
+  .bc--race .bc__battle:not(.hud-custom) { bottom: var(--hud-bottom); }
+  .bc--race .hud-custom {
+    --hud-room: calc((100dvh - 72px - var(--hud-bottom)) / var(--hud-zoom));
+    zoom: var(--hud-zoom);
+    left: calc((24px + (100vw - 48px) * var(--hud-x)) / var(--hud-zoom));
+    top: calc(72px / var(--hud-zoom) + var(--hud-room) * var(--hud-y));
+    right: auto; bottom: auto;
+    transform: translate(calc(-100% * var(--hud-x)), calc(-100% * var(--hud-y)));
+    max-height: var(--hud-room); max-width: calc((100vw - 48px) / var(--hud-zoom));
+  }
+  .bc__tower.hud-custom:not(.tower--collapsed) { width: var(--hud-width, 272px); }
+  .bc__card.hud-custom { width: var(--hud-width, 380px); }
+  .bc__tower.hud-custom, .bc__card.hud-custom { height: calc(var(--hud-room) * var(--hud-height)); }
+  .bc__tower.hud-custom .tower__head { position: sticky; top: 0; background: var(--ink-1); z-index: 5; }
+  .bc__battle.hud-custom { width: var(--hud-width, clamp(420px, 100vw - 812px, 600px)); }
+  .bc__cam.hud-custom { width: max-content; flex-wrap: wrap; }
+  .bc__top.hud-custom { width: max-content; }
+  .bc--race.hud-editing :is(.bc__tower, .bc__card, .bc__battle, .bc__top, .bc__cam) {
+    cursor: move; user-select: none; touch-action: none; pointer-events: auto;
+  }
+  .bc--race.hud-editing :is(.bc__tower, .bc__card, .bc__battle, .bc__top, .bc__cam) * { pointer-events: none; }
+  .bc--race.hud-editing .hud-selected { outline: 2px solid var(--brand); outline-offset: 2px; }
+}
+@media (max-width: 1024px) {
+  .hud-editor { top: var(--panel-top); transform: translateX(-50%); max-height: calc(100dvh - var(--panel-top) - 12px); }
+  .bc__cam.is-open [data-layout] { grid-column: 1 / -1; background: var(--ink-2); }
+  .bc__sheet.is-open.hud-width {
+    left: 0; right: 0;
+    width: min(100%, max(310px, var(--hud-sheet-width)));
+    margin-inline: auto;
+  }
+  .bc__sheet.is-open.hud-height { height: min(max(150px, var(--hud-sheet-height)), calc(100dvh - var(--panel-top))); }
+  .hud-editing .bc__sheet { transition: none; }
+}
+@media (max-width: 1024px) and (max-height: 700px) {
+  .hud-editor { padding-block: 8px; gap: 4px; }
+  .hud-editor p { display: none; }
+}
+
 /* Hide HUD (H): clear everything off the track view. The camera bar, top nav and account stay so it can be turned back on. */
 body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card,
 body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }

@@ -21,6 +21,8 @@ export const icon = {
   unlock: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.7-1.5"/></svg>',
 };
 
+export const launchBotLink = '<a class="btn btn--primary btn--sm" href="/demo">Launch my bot</a>';
+
 /** Inline style that sets the team accent (and the text colour that reads on it). */
 export const teamStyle = (color) => (color ? `--team:${esc(color)};--team-ink:${inkFor(color)}` : "");
 

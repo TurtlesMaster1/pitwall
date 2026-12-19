@@ -1,7 +1,7 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { want, setView, getData } from "../net.js";
@@ -12,6 +12,7 @@ import { v3ready } from "../three/boot.js";
 import { hudLayout } from "./hud-layout.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
+import { openFirstDrive, runGuest } from "./first-drive.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
@@ -25,6 +26,7 @@ const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit"
 const ROW_H = 24;
 
 export async function mount(el) {
+  const demo = S.demo;
   const PR = S.feed === "/practice";   // the practice track: lap times, no race
   const F3 = S.feed === "/f3", RB = F3 || S.feed === "/race-b", division = F3 ? "F3" : "F2";     // F2: the second division, alongside the main race
   const release = want();
@@ -119,7 +121,7 @@ export async function mount(el) {
   subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); upgrade3d(); }));
   // sound (js/sound): engines, battery, effects and music while this page is open; the button opens its mixer
   const sndBtn = camBar.querySelector("[data-snd]");
-  const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample ? Promise.resolve({}) : getProfile(name));
+  const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample || demo ? Promise.resolve({}) : getProfile(name));
   subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
   // graphics settings (js/graphics.js): resolution, shadows, ambient occlusion, bloom - independent of stream quality
@@ -134,7 +136,9 @@ export async function mount(el) {
     else if (S.selected != null) select(S.selected, "user");
     paintLock();
   }
-  const shortName = (c) => { const [o, n] = carParts(c); return esc(o) + (multiCar() && n ? " " + esc(n) : ""); };
+  const driverParts = (c) => demo?.owner === c.owner || (PR && !S.auth.user && c.owner === S.guest?.owner)
+    ? ["YOUR BOT", ""] : carParts(c);
+  const shortName = (c) => { const [o, n] = driverParts(c); return esc(o) + (multiCar() && n ? " " + esc(n) : ""); };
   function lockHTML(compact) {
     const lk = carById(S.locked), sel = carById(S.selected);
     if (lk) return `${C.icon.lock}<span>${compact ? "" : "Locked on "}<b>${shortName(lk)}</b></span>${compact ? C.icon.close : '<span class="muted">Unlock</span>'}`;
@@ -151,7 +155,7 @@ export async function mount(el) {
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
   if (!lazy3d) tellFeed();
-  setCamMode(lazy3d ? "map" : "auto");
+  const cameraReady = setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
@@ -216,6 +220,7 @@ export async function mount(el) {
   const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
   function gapHTML(c, i, rows, inQ) {
     if (c.retired) return C.chip("OUT", "alert");
+    if (demo?.finished) return (c.owner === demo.owner ? demo.time : demo.rival).toFixed(3) + " s";
     if (inQ) return qBest(c) != null ? lap(qBest(c)) : "";
     if (c.inPit || (c.st && c.st !== "track")) return C.chip("pit");
     if (i === 0) return towerMode === "tyres" ? `${c.age ?? "–"} L` : "Leader";
@@ -254,15 +259,15 @@ export async function mount(el) {
     const sc = s.sc && s.sc.on;
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
     const head = collapsed
-      ? (sc ? `<span>SC</span>` : `<span class="label">${PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
-      : PR ? `<span class="label">BEST LAPS</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
+      ? (sc ? `<span>SC</span>` : `<span class="label">${demo ? "DEMO" : PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
+      : PR || demo ? `<span class="label">${demo ? "SPRINT" : "BEST LAPS"}</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
     if (mode === "grid" && !collapsed) return paintGridTower(s, mine);
     twl.style.height = rows.length * ROW_H + "px";
     const seen = new Set(), now = performance.now();
     rows.forEach((c, i) => {
       seen.add(c.id);
-      const [o, n] = carParts(c);
+      const [o, n] = driverParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
       const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
@@ -322,7 +327,7 @@ export async function mount(el) {
     const b = battleSince.get(key), secs = (performance.now() - b.at) / 1000;
     const trend = secs > 8 && b.g0 != null && chaser.int != null ? b.g0 - chaser.int : 0;
     const side = (c, right) => {
-      const [o, n] = carParts(c);
+      const [o, n] = driverParts(c);
       const name = `${esc(o)} ${multiCar() ? esc(n) : ""}`;
       const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} laps</span>` : "", c.bat != null ? `<span class="meter" style="width:84px"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
       return `<div class="bt__side${right ? " r" : ""}" style="${C.teamStyle(c.color)}"><div class="bt__who">${right ? `<span class="bt__p">P${c.pos}</span>${name}${C.tick(c.color, true)}` : `${C.tick(c.color, true)}${name}<span class="bt__p">P${c.pos}</span>`}</div><div class="bt__meta">${(right ? meta.slice().reverse() : meta).join("")}</div></div>`;
@@ -341,14 +346,16 @@ export async function mount(el) {
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
     if (MOBILE.matches) cardEl.hidden = true;
     if (!MOBILE.matches) cardEl.hidden = false;
-    const [o, n] = carParts(c);
-    const L = S.track ? S.track.length : 4734;
+    const [o, n] = driverParts(c);
+    const L = demo?.distance || S.track?.length || 4734;
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
     const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
     // speed trace for this lap (vs the last one), sampled by lap distance
     if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
     if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
-    if (c.s != null) trace.pts.push([c.s / L, c.v || 0]);
+    const progress = c.s / L;
+    if (demo && trace.pts.at(-1)?.[0] > progress) { trace.prev = trace.pts; trace.pts = []; }
+    if (c.s != null && (!demo || trace.pts.at(-1)?.[0] !== progress)) trace.pts.push([progress, c.v || 0]);
     if (trace.pts.length > 900) trace.pts.splice(0, 300);
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
     const top = Math.max(0, ...trace.pts.map((p) => p[1]));
@@ -380,8 +387,8 @@ export async function mount(el) {
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
-        <div class="cc__tel"><div class="cc__telh"><span>Speed · this lap vs last</span><span>${kmh(top)} km/h top</span></div>
-          <svg viewBox="0 0 300 58" preserveAspectRatio="none" role="img" aria-label="Speed trace for the current lap">
+        <div class="cc__tel"><div class="cc__telh"><span>Speed · this ${demo ? "run" : "lap"} vs last</span><span>${kmh(top)} km/h top</span></div>
+          <svg viewBox="0 0 300 58" preserveAspectRatio="none" role="img" aria-label="Speed trace for the current ${demo ? "run" : "lap"}">
             <line x1="0" y1="14" x2="300" y2="14" class="grid"/><line x1="0" y1="34" x2="300" y2="34" class="grid"/>
             <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
@@ -481,11 +488,22 @@ export async function mount(el) {
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
   const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
+  let guide, demoFailed = false, joining = false;
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
-    let html = "", pill = "";
-    if (finish.paint()) return;
-    if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    let html = "", pill = "", speeds = "";
+    const guestEntry = guestMode && s && !S.sample && !S.auth.token;
+    if (finish.paint() && !guestEntry) return;
+    if (demo) {
+      if (demoFailed) html = `<div class="bc__panel glass"><b>Couldn’t load this recording</b><a class="btn" href="/demo" data-external>Try again</a></div>`;
+      else if (!s) html = `<div class="bc__panel glass">Loading recorded demo…</div>`;
+      else {
+        pill = guide(demo, joining, !!S.auth.token);
+        speeds = demo.finished ? `${demo.time.toFixed(3)} s · ${demo.peak} km/h top · ${demo.time < demo.rival ? "1st" : "2nd"}`
+          : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${kmh(s.cars[0].v)} km/h`;
+      }
+    }
+    else if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
       const btn = S.auth.user ? `<button class="btn btn--sm btn--primary" data-act="practice">${mine ? "My practice script" : "Run my bot here"}</button>` : `<button class="btn btn--sm btn--primary" data-act="login">Enter a bot</button>`;
@@ -532,10 +550,56 @@ export async function mount(el) {
       pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
+    if (!demo && guestEntry) {
+      if (PR && S.guest && myCars().length) {
+        const follow = S.selected !== myCars()[0].id ? '<button class="btn btn--sm" data-act="follow">Follow</button>' : "";
+        pill = `<div class="bc__pill glass">${follow}<button class="btn btn--sm" data-act="tune">Tune bot</button><button class="btn btn--sm btn--primary" data-act="login">Save &amp; compete</button></div>`;
+      } else {
+        if (PR) html = "";
+        pill = `<div class="bc__pill glass bc__guest"><span>Every car runs someone’s Python code.</span>${C.launchBotLink}</div>`;
+      }
+    } else if (!demo && guestMode && S.auth.user && !pill) {
+      pill = `<a class="bc__pill bc__pill--link glass" href="/team/${encodeURIComponent(S.auth.user)}">My team &amp; results ›</a>`;
+    }
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
+    // Leave the focused guide controls intact while the live reading changes.
+    if (speeds) {
+      const reading = pillEl.querySelector("[data-speeds]");
+      if (reading && reading.textContent !== speeds) reading.textContent = speeds;
+    }
   }
-  const onAct = (e) => { const a = e.target.closest("[data-act]"); if (!a) return; a.dataset.act === "practice" ? openPractice() : a.dataset.act === "script" ? openScript() : openLogin(true); };
+  const onAct = async (e) => {
+    const a = e.target.closest("[data-act]");
+    if (!a) return;
+    switch (a.dataset.act) {
+      case "speed": return demo.play("speed", demo.pass);
+      case "replay": return demo.play();
+      case "join":
+        if (joining || !demo?.finished) return;
+        if (S.auth.token) return location.assign("/practice");
+        joining = true;
+        paintCenter();
+        try {
+          await runGuest(demo.setup, demo.pass);
+          if (!gone && !S.auth.user) location.assign("/practice?first");
+        } catch (x) { joining = false; paintCenter(); C.toastErr(x); }
+        return;
+      case "follow":
+      case "passing":
+      case "tune":
+        if (!myCars().length) return;
+        pick(myCars()[0].id);
+        if (a.dataset.act === "follow") {
+          if (MOBILE.matches) showSheet(false, "car");
+          return;
+        }
+        return openFirstDrive(null, { guest: true, passing: a.dataset.act === "passing" });
+      case "practice": return openPractice();
+      case "script": return openScript();
+      default: return openLogin(true);
+    }
+  };
   center.addEventListener("click", onAct);
   pillEl.addEventListener("click", onAct);
 
@@ -601,7 +665,7 @@ export async function mount(el) {
       const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
       if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
       html = rows.map((c, i) => {
-        const [o, n] = carParts(c);
+        const [o, n] = driverParts(c);
         return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
@@ -617,7 +681,7 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
-  let hudOff = false; try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  let hudOff = false; try { hudOff = !demo && localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
   const viewBtn = mtop.querySelector("[data-view]"), mobileLock = mtop.querySelector("[data-lock]");
   const status = $("mstatus");
   function closeView() {
@@ -653,7 +717,7 @@ export async function mount(el) {
     viewBtn.classList.toggle("is-loading", loading3d);
     status.hidden = !s;
     if (s) {
-      const lapTxt = PR ? "Practice" : ph === "race" && s.race?.lap
+      const lapTxt = demo ? "Demo" : PR ? "Practice" : ph === "race" && s.race?.lap
         ? `${RB ? "" : "<span class=lap-label>Lap </span>"}${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(ph));
       const sc = s.sc?.on, flag = s.race?.flag || ph === "results";
       const weather = s.weather?.rain > 0.1 ? "Rain" : s.weather?.wetness > 0.05 ? "Drying" : "Dry";
@@ -670,7 +734,7 @@ export async function mount(el) {
   }
 
   // Practice can deliver the first car before or after the session check.
-  if (PR && new URLSearchParams(location.search).has("first")) {
+  if (PR && (new URLSearchParams(location.search).has("first") || (S.guest && !S.auth.token))) {
     history.replaceState(null, "", location.pathname);
     const follow = () => {
       const mine = myCars()[0];
@@ -678,8 +742,9 @@ export async function mount(el) {
       stop();
       pick(mine.id);
       if (v3 || loading3d) setCamMode("chase");
+      if (guestMode && MOBILE.matches) showSheet(false, "car");
       act("first_car_seen");
-      C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
+      if (S.auth.user) C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
     };
     const offState = on("state", follow), offAuth = on("auth", follow);
     const stop = () => { offState(); offAuth(); clearTimeout(timer); };
@@ -690,6 +755,19 @@ export async function mount(el) {
     }, 30000);
     subs.push(stop);
     follow();
+  }
+
+  if (PR && S.guest && !S.auth.token) {
+    let previous;
+    subs.push(on("state", () => {
+      const car = myCars()[0];
+      if (car?.last && previous?.id === car.id && previous.laps + 1 === car.laps) {
+        const diff = car.last - previous.last;
+        const delta = previous.last ? ` · ${Math.abs(diff).toFixed(3)} s ${diff < 0 ? "faster" : "slower"} than last lap` : " · Try a change in Tune bot";
+        C.toast(`Lap ${car.laps} · ${lap(car.last)}${delta}`, false, 6000);
+      }
+      previous = car;
+    }));
   }
 
   // ---------------------------------------------------------------- tick
@@ -731,6 +809,21 @@ export async function mount(el) {
   window.addEventListener("keydown", onKey);
   subs.push(onSound(() => { paintSoundBtn(sndBtn); paintMobileTop(); }));
   tick(); paintSheet();
+  if (demo) {
+    const resetJoin = () => { joining = false; paintCenter(); };
+    window.addEventListener("pageshow", resetJoin);
+    subs.push(() => window.removeEventListener("pageshow", resetJoin));
+    import("../demo.js").then(async ({ loadDemo, startDemo, demoGuide }) => {
+      const [data] = await Promise.all([loadDemo(), cameraReady]);
+      if (gone) return;
+      guide = demoGuide;
+      subs.push(startDemo(demo, data));
+    }).catch(error => {
+      console.error("Recorded demo", error);
+      demoFailed = true;
+      if (!gone) paintCenter();
+    });
+  }
 
   return () => {
     gone = true;

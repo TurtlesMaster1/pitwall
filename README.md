@@ -31,6 +31,38 @@ The main server manages both support processes. F2 keeps the existing Race B fil
 
 ![cars, lidar, pit lane, standings](https://img.shields.io/badge/physics-grip%20%C2%B7%20slides%20%C2%B7%20DRS%20%C2%B7%20tyres%20%C2%B7%20collisions-ff2d3f)
 
+## Try the guest flow on localhost
+
+With Node installed, start Pitwall's normal race and practice servers in a separate local data directory. For a fresh track, seed two opponents from the example drivers once.
+
+```sh
+export PITWALL_DATA="$PWD/data/guest-preview"
+python3 manage.py init
+mkdir -p "$PITWALL_DATA/practice/bots"
+for grid in bots practice/bots; do
+  cp -n examples/apex.py "$PITWALL_DATA/$grid/sid.py"
+  cp -n examples/comet.py "$PITWALL_DATA/$grid/logan.py"
+done
+```
+
+Run the server and open [localhost:4174](http://localhost:4174/). Reuse the same data directory on later runs to keep accounts and results.
+
+```sh
+PITWALL_DATA="$PWD/data/guest-preview" PITWALL_LOCAL_GUESTS=1 HOST=127.0.0.1 PORT=4174 \
+  PITWALL_PRACTICE_PORT=18774 PITWALL_SUPPORT=0 PITWALL_LAPS=3 PITWALL_QUALI_S=100 python3 server.py
+```
+
+The site opens on the live race. Choose **Launch my bot** in the top bar or the broadcast prompt to open the [recorded demo](http://localhost:4174/demo). You can try all nine combinations in the regular 3D viewer without connecting to practice or creating a guest.
+
+1. Watch the blue Python bot chase a rival for 600 m. Choose **Try Speed** to compare its finish time with Balanced on the same stretch of track.
+2. Choose **Time your pass** and pick **Early** or **Late** in the garage. Expand **See the Python** to watch the passing distance change. **Watch this run** plays the recording for those settings.
+3. **Replay** repeats the sprint. **Tune bot** lets you experiment further. **Join live practice** starts a guest with your chosen settings and follows it on the real practice track.
+4. Tune again and compare full laps in practice. **Save & compete** creates a local account and enters your driver for qualifying. Return to **My team & results** to check finishes.
+
+Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing the starters or simulation. This runs the generated Python against the same rival on Classic and saves the telemetry to `static/fixtures/first-drive.json`.
+
+Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
+
 ## Playing
 
 1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.

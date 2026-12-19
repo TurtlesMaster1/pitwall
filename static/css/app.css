@@ -59,6 +59,19 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .bc__win { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-20); }
 .bc__pill { display: flex; align-items: center; gap: var(--s-3); height: 40px; padding: 0 14px 0 6px; white-space: nowrap; }
 .bc__pill b { font-size: var(--fs-20); }
+.bc__pill.bc__guest { height: auto; padding: 6px 8px 6px 14px; }
+.bc__guest span { white-space: normal; line-height: 1.25; }
+.bc__guest .btn { flex-shrink: 0; }
+.bc__guide { width: 370px; min-width: 0; max-width: 100%; padding: 10px 16px 16px; gap: var(--s-2); background: var(--glass-strong); line-height: 1.35; }
+.bc__guide .row { width: 100%; }
+.bc__guide .btn--ghost { margin-left: auto; padding-inline: 4px; }
+.bc__guide [data-speeds] { font-variant-numeric: tabular-nums; font-size: var(--fs-13); }
+.bc__guide .row:last-child .btn { flex: 1; }
+.bc__pillslot:has(.bc__guide) { max-width: 100%; }
+@media (min-width: 1025px) and (max-width: 1210px) {
+  .bc__top:has(.bc__guide) { left: calc(50% - 54px); max-width: calc(100vw - 724px); }
+}
+body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .bc__pill--link, .bc__pill--link:hover, a.plain, a.plain:hover { text-decoration: none; color: inherit; }
 .bc__pill--link:hover { background: var(--glass-hi, rgba(255,255,255,.12)); }
 .bc__battle { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: 600px; max-width: calc(100vw - 48px - 380px - 24px - 360px); min-width: 420px; padding: var(--s-3) var(--s-4) 14px; }
@@ -256,6 +269,9 @@ a.rc:hover { border-color: var(--line-3); }
 .acct form, form.acct { display: contents; }
 
 /* ---------------------------------------------------------------- narrow screens */
+@media (max-width: 1320px) {
+  .topbar:has(.topbar__acct a[href="/demo"]) .topbar__race .hide-sm { display: none; }
+}
 @media (max-width: 1100px) {
   .hide-sm { display: none !important; }
   .bc__battle { display: none; }
@@ -457,8 +473,13 @@ a.rc:hover { border-color: var(--line-3); }
 }
 @media (max-width: 1024px) and (min-height: 501px) {
   .bc--race:has([data-tab="car"].on) .bc__mlock { display: none; }
+  .bc--race .bc__top:has(.bc__guide) { top: var(--panel-top); bottom: auto; }
+  .bc__guide { padding: 6px 12px 12px; gap: 5px; font-size: var(--fs-13); }
+  .bc__guide > b { font-size: var(--fs-16); }
+  body[data-route="live"]:has(.bc__pill [data-act="tune"]) .toasts { top: var(--panel-top); bottom: auto; }
 }
 @media (max-width: 374px) {
+  .topbar:has(.topbar__acct a[href="/demo"]) .wordmark { font-size: 17px; }
   .bc__status :is(.lap-label, .weather-label) { display: none; }
   .bc__status .weather-icon { display: flex; }
   .bc__tools [data-view] { padding: 0 6px; }
@@ -480,6 +501,17 @@ a.rc:hover { border-color: var(--line-3); }
   .bc__sheet { left: var(--live-left); right: auto; width: min(360px, 100% - var(--live-left) - var(--live-right)); }
   .bc__sheet.is-open { height: calc(100dvh - var(--panel-top)); }
   .bc--race .bc__top { bottom: var(--live-bottom); left: auto; right: var(--live-right); transform: none; width: calc(100% - var(--live-left) - var(--live-right) - 368px); }
+}
+@media (max-width: 1024px) and (max-height: 500px) {
+  .bc--race .bc__top:has(.bc__guide) { width: min(38vw, 340px); right: var(--live-right); left: auto; transform: none; bottom: var(--live-bottom); }
+  .bc__guide { padding: 6px 10px 10px; gap: 5px; font-size: var(--fs-13); max-height: calc(100dvh - var(--panel-top) - var(--live-bottom)); overflow-y: auto; }
+  .bc__guide > b { font-size: var(--fs-16); }
+  .bc__guide .chip, .bc__top:has(.bc__guide) .bc__banner { display: none; }
+  .bc__guide .btn { padding-inline: 6px; }
+}
+@media (max-width: 639px) and (max-height: 500px) {
+  .bc--race .bc__top:has(.bc__guide) { bottom: calc(var(--sheet-height) + 8px); }
+  .bc__guide { max-height: calc(100dvh - var(--panel-top) - var(--sheet-height) - 8px); }
 }
 
 /* live feed paused after 30 min without input (net.js) */
@@ -790,7 +822,7 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .first-drive__choices label { position: relative; flex: 1; cursor: pointer; }
 .first-drive__choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .first-drive__choices span { display: block; line-height: 40px; text-align: center; border-radius: var(--r-2); color: var(--text-2); font-weight: var(--fw-semi); }
-.first-drive__choices input:checked + span { color: var(--text); background: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line-3); }
+.first-drive__choices input:checked + span { color: var(--on-light); background: var(--text); }
 .first-drive__choices input:focus-visible + span { outline: 2px solid var(--text); }
 .drive-modal { padding: 0; width: min(970px, 100%); overscroll-behavior: contain; }
 .drive-modal .first-drive { display: block; position: relative; }
@@ -805,22 +837,23 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .drive-demo__copy .btn { margin-top: 8px; padding-inline: 22px; }
 .first-drive [data-garage]:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(345px, 40%); }
 .drive-settings { display: grid; gap: 16px; padding: 30px 26px 18px; min-width: 0; }
-.drive-settings h2 { font-size: 30px; margin: -7px 0 5px; }
-.drive-settings .btn--primary { background: #a2eaff; color: #06111a; font-size: 18px; height: 48px; font-weight: 700; }
-.drive-settings .btn--primary:hover { background: #d5f6ff; }
+.drive-settings h2 { font-size: var(--fs-24); font-weight: var(--fw-bold); font-style: normal; margin: -7px 0 5px; }
+.drive-settings .btn--primary { font-size: var(--fs-16); height: 48px; }
 .drive-settings .drive-note, .drive-settings [data-code] { text-align: center; font-size: 13px; margin-top: -7px; }
-.drive-settings .first-drive__choices input:checked + span { color: #aeedff; background: #163445; box-shadow: inset 0 0 0 1px #66cbef80; }
-.wind { isolation: isolate; position: relative; min-width: 0; background: radial-gradient(ellipse at 51% 34%, #405874 0, #192839 42%, #080e17 85%); overflow: hidden; }
+.drive-script { min-width: 0; }
+.drive-script summary { cursor: pointer; color: var(--text); font-weight: var(--fw-semi); }
+.drive-script .muted { font-size: var(--fs-13); margin-block: var(--s-2); }
+.drive-script .ed__log { max-height: 180px; white-space: pre; }
+.wind { isolation: isolate; position: relative; min-width: 0; background: var(--ink-0); overflow: hidden; }
 .wind:not(.ready) { background: linear-gradient(#040910d9, #04091044 50%, #040910ed), url(/assets/first-lap.webp) center / cover; }
 .wind:not(.ready) :is(canvas,button) { visibility: hidden; }
 .wind canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .wind canvas:active { cursor: grabbing; }
 .wind canvas:focus-visible { outline-offset: -3px; }
 .wind__label { position: absolute; top: 26px; left: 28px; display: grid; pointer-events: none; }
-.wind__label strong { font-size: 27px; font-weight: 900; font-style: italic; }
+.wind__label strong { font-size: var(--fs-20); font-weight: var(--fw-bold); }
 .wind__controls { position: absolute; bottom: 18px; left: 24px; right: 24px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.wind__controls span { flex: 1; color: #d0dce9; pointer-events: none; }
-.wind__controls [aria-pressed=true] { color: #a2eaff; border-color: #71ddff99; }
+.wind__controls span { flex: 1; color: var(--text-2); pointer-events: none; }
 .wind__controls [data-reset] { padding: 0; width: 34px; font-size: 19px; }
 @media (max-width: 740px) {
   .drive-modal { width: min(460px, 100%); }
@@ -828,7 +861,7 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
   .drive-demo__copy { position: relative; inset: auto; padding: 16px; font-size: 14px; }
   .drive-demo__copy .btn { width: 100%; }
   .drive-settings { gap: 10px; padding: 15px 15px 8px; }
-  .drive-settings .drive-kicker { display: none; }
+  .drive-settings .label { display: none; }
   .drive-settings h2 { font-size: 24px; margin: 0; }
   .drive-settings .first-drive__choices { margin: 3px 0; }
   .drive-settings .muted { font-size: 13px; }

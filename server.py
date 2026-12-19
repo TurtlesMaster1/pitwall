@@ -3346,6 +3346,61 @@ def scan_bots():
 
 
 # ---------------- practice ----------------
+# Opt-in local development only. Run the same nine first-drive presets as the browser.
+# A guest is a practice file, never a player account or an arbitrary script upload.
+GUEST_STARTERS = {}
+GUEST_LOCK = threading.Lock()
+GUESTS = {}  # private browser key -> public practice name
+
+
+def local_guest_starters():
+    if os.environ.get("PITWALL_LOCAL_GUESTS") != "1":
+        return
+    if (os.environ.get("HOST", "127.0.0.1") != "127.0.0.1" or not PRACTICE_ON or
+            os.environ.get("PITWALL_V2", "1") != "1"):
+        raise ValueError("Local guests require a loopback race server with practice enabled")
+    with open(os.path.join(STATIC, "js", "ui", "starter.js")) as f:
+        source = f.read() + """
+        for (const setup of ["grip", "balanced", "speed"])
+            for (const pass of ["early", "normal", "late"])
+                console.log(JSON.stringify([setup, pass, starterCode(setup, pass)]));
+        """
+    rows = subprocess.check_output(["node", "--input-type=module"], input=source, text=True, timeout=10)
+    for setup, timing, code in map(json.loads, rows.splitlines()):
+        GUEST_STARTERS[setup, timing] = code
+
+
+def guest_practice(data):
+    if not isinstance(data, dict) or not isinstance(data.get("key"), str):
+        return 400, {"error": "Invalid guest key"}
+    key = data["key"]
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return 400, {"error": "Invalid guest key"}
+    with GUEST_LOCK:
+        owner = GUESTS.get(key)
+        if data.get("stop") is True:
+            if owner:
+                try:
+                    os.remove(os.path.join(PRACTICE_BOTS, owner + ".py"))
+                except FileNotFoundError:
+                    pass
+                del GUESTS[key]
+            return 200, {"ok": True}
+        code = GUEST_STARTERS.get((str(data.get("setup")), str(data.get("pass"))))
+        if not code or "code" in data:
+            return 400, {"error": "Choose a starter setup and passing distance."}
+        running = practice_running()
+        if owner not in running and len(running) >= PRACTICE_MAX:
+            return 409, {"error": "Practice is full. Try again in a few minutes."}
+        if not owner:
+            owner = "guest_" + secrets.token_hex(3)
+            while owner in ACCOUNTS or owner in running:
+                owner = "guest_" + secrets.token_hex(3)
+        write_practice_script(owner, code)
+        GUESTS[key] = owner
+        return 200, {"owner": owner}
+
+
 def drop_team(owner):
     """Practice server: take a player's car off (their script is gone)."""
     with SIM.lock:
@@ -3413,8 +3468,15 @@ def practice_supervisor():
         try:
             for fn in os.listdir(PRACTICE_BOTS):
                 fp = os.path.join(PRACTICE_BOTS, fn)
-                if fn.endswith(".py") and time.time() - os.path.getmtime(fp) > PRACTICE_TTL:
+                ttl = min(1800, PRACTICE_TTL) if GUEST_STARTERS and fn.startswith("guest_") and fn[:-3] not in ACCOUNTS else PRACTICE_TTL
+                if fn.endswith(".py") and time.time() - os.path.getmtime(fp) > ttl:
                     os.remove(fp)
+            if GUEST_STARTERS:
+                with GUEST_LOCK:
+                    running = practice_running()
+                    for key in list(GUESTS):
+                        if GUESTS[key] not in running:
+                            del GUESTS[key]
         except OSError:
             pass
         try:
@@ -4194,7 +4256,10 @@ class Handler(BaseHTTPRequestHandler):
             local = self.headers.get("Host", "").lower().split(":")[0] in ("localhost", "127.0.0.1")
             same_origin = os.environ.get("PITWALL_SAME_ORIGIN", "1" if local else "0")
             if same_origin == "1" or not os.path.exists(os.path.join(STATIC, "config.js")):
-                return self._send(200, 'window.PITWALL_API = "";\n', "application/javascript")
+                config = 'window.PITWALL_API = "";\n'
+                if local and GUEST_STARTERS:
+                    config += 'window.PITWALL_LOCAL_GUESTS = true;\n'
+                return self._send(200, config, "application/javascript")
         if path == "/livery":                                  # the livery designer is its own full-screen page (static/livery.html)
             path = "/livery.html"
         fp = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -4375,6 +4440,12 @@ class Handler(BaseHTTPRequestHandler):
             data = self._json()
         except Exception as e:
             return self._send(400, {"error": "bad request: %s" % e})
+        if path == "/api/practice/guest" and GUEST_STARTERS:
+            host = self.headers.get("Host", "")
+            if (host not in ("localhost:%d" % PORT, "127.0.0.1:%d" % PORT) or
+                    self.headers.get("Origin") != "http://" + host):
+                return self._send(403, {"error": "Open Pitwall on localhost to try a guest bot."})
+            return self._send(*guest_practice(data))
         if path == "/api/login":
             user = str(data.get("user", "")).strip().lower()
             now = time.time()
@@ -4492,6 +4563,8 @@ class Handler(BaseHTTPRequestHandler):
             recent = [t for t in SIGNUPS.get(ip, []) if now - t < 3600]
             if len(recent) >= 5:
                 return self._send(429, {"error": "too many sign-ups from here, try again later"})
+            if GUEST_STARTERS and user.startswith("guest_"):
+                return self._send(400, {"error": "Choose a team name without the guest_ prefix."})
             if not NAME_RE.match(user) or user in RESERVED_NAMES:
                 return self._send(400, {"error": "username: 3-16 characters, letters/numbers/_, starting with a letter"})
             if with_google:
@@ -5157,6 +5230,7 @@ def main():
         return practice_main()
     if SUPPORT:
         return support_main()
+    local_guest_starters()
     os.makedirs(BOT_DIR, exist_ok=True)
     if _linux_bot_user():
         os.chmod(DATA_DIR, 0o700)   # bots run as another user and must not read this

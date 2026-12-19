@@ -1,4 +1,4 @@
-"""The optional built-in driver for API v2 bots.
+"""The optional built-in driver for API v2 and v3 bots.
 
 Return {"target_speed": m/s, "line": metres left of the centreline} (either or both) instead of
 throttle/brake/steer, and this turns it into inputs, inside your own bot process (same latency as your code).
@@ -14,9 +14,7 @@ def safe_speed(state, margin=0.92):
     p = state["params"]
     me = state["me"]
     if state.get("api") == 3:
-        # Earlier braking when the next corner could tip a worn tyre over the cliff.
-        margin = .76 - .15 * me.get("wake", 0.) - .16 * min(1., max(0., (me["tyre_wear"] - .67) * 10))
-        margin -= .08 * me.get("wetness", 0.)
+        return _corner_speed(state)
     mu = p["mu"] * me.get("tyre_grip_factor", 1.0) * margin
     g, kd = p["g"], p["k_down"]
     brake = 0.8 * mu * g + 8.0
@@ -27,6 +25,51 @@ def safe_speed(state, margin=0.92):
         vc = math.sqrt(mu * g / den) if den > 1e-9 else 120.0
         best = min(best, math.sqrt(vc * vc + 2 * brake * max(0.0, a["d"] - 8.0)))
     return min(best, 120.0)
+
+
+def _corner_speed(state):
+    """Plan v3 corner entries backwards from the tightest part of each bend."""
+    me, p = state["me"], state["params"]
+    if abs(me["heading_error"]) > 1.2:
+        return 10.0  # turn back towards the track after a spin
+    if not me["on_track"]:
+        return 18.0
+    # Leave extra room in dirty air, in the wet and near the tyre wear cliff.
+    wear = min(1., max(0., (me["tyre_wear"] - .67) * 10))
+    margin = .80 - .15 * me["wake"] - .16 * wear - .08 * me["wetness"]
+    mu = p["mu"] * me["tyre_grip_factor"] * margin
+    down = p["k_down"] * (1 - .35 * me["damage"]) * (1 - .18 * me["wake"])
+
+    # Leave room for the control delay. A tyre already turning the car has
+    # less grip left to brake with, especially through consecutive bends.
+    lead = 6 + .15 * me["speed"]
+    distance = state["ahead"][-1]["d"]
+    speed2 = 120.0 ** 2
+    for point in reversed(state["ahead"]):
+        k = abs(point["curvature"])
+        grip = mu * (p["g"] + down * speed2)
+        braking = math.sqrt(max(0., grip ** 2 - (k * speed2) ** 2)) + p["k_drag"] * speed2
+        segment = max(0., distance - max(lead, point["d"]))
+        speed2 = min(120.0 ** 2, speed2 + 2 * braking * segment)
+        if k > mu * down:
+            speed2 = min(speed2, mu * p["g"] / (k - mu * down))
+        distance = point["d"]
+    return math.sqrt(speed2)
+
+
+def _limit_inputs(me, p, out):
+    """Keep automatic steering and pedals inside the current grip circle."""
+    grip = max(.1, me["grip_now"])
+    speed2 = me["speed"] ** 2
+    limit = math.atan(.9 * grip * p["wheelbase"] / max(1., speed2)) / p["max_steer"]
+    out["steer"] = max(-limit, min(limit, out["steer"]))
+    # Steering takes a physics step to change lateral demand. Budget for
+    # both the previous and requested turn while getting back on the gas.
+    turn = max(abs(me["steer"]), abs(out["steer"]))
+    lateral = speed2 * math.tan(turn * p["max_steer"]) / p["wheelbase"]
+    spare = math.sqrt(max(0., (.96 * grip) ** 2 - lateral ** 2))
+    out["brake"] = min(out["brake"], spare / (grip * p["brake_limit"]))
+    out["throttle"] = min(out["throttle"], spare / p["max_drive_accel"])
 
 
 def apply(state, res):
@@ -62,6 +105,8 @@ def apply(state, res):
             out["throttle"], out["brake"] = 0.0, max(0.15, min(1.0, -err / 10.0))
         else:
             out["throttle"], out["brake"] = max(0.0, min(1.0, 0.45 + 0.9 * err)), 0.0
+    if state.get("api") == 3 and not any(k in res for k in ("steer", "throttle", "brake")):
+        _limit_inputs(me, p, out)
     out.pop("target_speed", None)
     out.pop("line", None)
     return out

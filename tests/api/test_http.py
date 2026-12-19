@@ -24,12 +24,14 @@ def free_port():
 
 
 @pytest.fixture(scope="module")
-def server():
+def server(request):
     tmp = tempfile.mkdtemp()
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
                PITWALL_PRACTICE="1", PITWALL_PRACTICE_PORT=str(free_port()),
                PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()))
+    if getattr(request, "param", None) == "local_guests":
+        env.update(HOST="127.0.0.1", PITWALL_LOCAL_GUESTS="1", PITWALL_PRACTICE_MAX="1")
     p = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     base = "http://127.0.0.1:%d" % port
     for _ in range(100):
@@ -429,3 +431,58 @@ def test_viewer_cache_revalidation(server):
     for path in ("/api/snapshot", "/config.js"):
         with urllib.request.urlopen(base + path, timeout=5) as r:
             assert r.headers["Cache-Control"] == "no-store"
+
+
+def test_guest_practice_off_by_default(server):
+    base, _ = server
+    assert post(base, "/api/practice/guest", {})[0] == 401
+    assert b"LOCAL_GUESTS" not in urllib.request.urlopen(base + "/config.js").read()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Local guest preview needs Node")
+@pytest.mark.parametrize("server", ["local_guests"], indirect=True)
+def test_local_guest_practice(server):
+    base, tmp = server
+    assert b"PITWALL_LOCAL_GUESTS = true" in urllib.request.urlopen(base + "/config.js").read()
+
+    def guest(**fields):
+        data = {"key": "a" * 32, "setup": "balanced", "pass": "normal", **fields}
+        req = urllib.request.Request(base + "/api/practice/guest", data=json.dumps(data).encode(),
+                                     headers={"Origin": base, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    assert post(base, "/api/practice/guest", {})[0] == 403  # no same-origin browser
+    assert guest(code="arbitrary")[0] == 400
+    assert guest(setup="unknown")[0] == 400
+    assert guest(key="../")[0] == 400
+    status, body = guest()
+    assert status == 200
+    owner = body["owner"]
+    assert guest(key="b" * 32)[0] == 409  # never evict a running car
+
+    def driving(wing):
+        for _ in range(100):
+            try:
+                cars = get(base, "/practice/api/snapshot")["cars"]
+            except urllib.error.HTTPError:
+                cars = []
+            for car in cars:
+                if car["owner"] == owner and car["v"] > 5 and (car.get("setup") or {}).get("downforce") == wing:
+                    return car["id"]
+            time.sleep(0.1)
+        pytest.fail("Guest car did not drive with the requested setup")
+
+    car_id = driving(5)
+    assert guest(setup="speed", **{"pass": "late"}) == (200, body)
+    assert driving(3) == car_id
+    assert not any(c["owner"] == owner for c in get(base, "/api/snapshot")["cars"])
+    assert not os.path.exists(os.path.join(tmp, "accounts.json"))
+    path = os.path.join(tmp, "practice", "bots", owner + ".py")
+    with open(path) as f:
+        assert "PASS_DISTANCE = 22" in f.read()
+    assert guest(stop=True)[0] == 200
+    assert not os.path.exists(path)

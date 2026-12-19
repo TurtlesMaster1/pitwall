@@ -1,15 +1,19 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
-import { S, on, phase, serverNow, myCars, local } from "./store.js";
+import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
 import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, esc, cap, pct } from "./fmt.js";
-import { icon, toastErr } from "./ui/components.js";
+import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
+if (guestMode) {
+  route("/demo", () => import("./ui/broadcast.js"), { name: "live" });
+  if (/^\/demo\/?$/.test(location.pathname)) S.demo = { owner: "You", setup: "balanced", pass: "normal" };
+}
 route("/practice", () => import("./ui/broadcast.js"), { name: "live" });   // same full-screen layout as the race
 if (/^\/practice\/?$/.test(location.pathname)) S.feed = "/practice";   // this page shows the practice track's feed
 route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
@@ -83,6 +87,11 @@ function paintRaceBar() {
   if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
+  if (S.demo) {
+    raceBar.hidden = false;
+    raceBar.innerHTML = '<div><span class="big">Recorded demo</span></div><div class="hide-sm">Classic · ' + S.demo.distance + ' m</div>';
+    return;
+  }
   if (S.feed === "/practice") {   // the practice track
     const html = `<div><span class="big">Practice</span></div><div class="hide-sm"><span class="muted">${esc(s.track_name || "Classic")} ·</span>${s.cars.length} car${s.cars.length === 1 ? "" : "s"}<span class="muted">· not scored</span></div>`;
     raceBar.hidden = false;
@@ -126,14 +135,17 @@ function closeAccount() {
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
+    const hasDriver = S.demo || S.guest;
+    const primary = guestMode && !hasDriver ? launchBotLink
+      : `<button class="btn btn--primary btn--sm" data-a="signup">${hasDriver ? "Save driver" : "Sign up"}</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button>${primary}`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
-      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
+      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;

@@ -7,6 +7,7 @@ from race import dynamics as D
 from race.divisions import allocate
 from race.store import Store
 from tests.sim.race_tools import grid, run_until
+from trackgen.generator import generate
 
 
 @pytest.fixture
@@ -49,6 +50,24 @@ def test_starter_and_service(field):
     c.wears = [.74] * 4
     assert run_until(S, lambda: c.pit_stops and c.status == "pit_out", 315)
     assert c.penalty == 0 and c.wears == [0] * 4 and c.temps == [72] * 4
+
+
+def test_starter_holds_the_road_at_valdoro():
+    # The old driver ran wide while braking into the linked turns around 2850 m.
+    circuit = generate({"race_id": "2026-12-19-0800", "type": "street"})
+    try:
+        car, = grid(S, [("v3_template", "rookie")], track=circuit)
+        S.SIM.adaptive = True
+        while car.laps < 2 and S.SIM.t < 180:
+            S.SIM.step(1 / S.PHYS_HZ)
+            assert not car.worker.error
+            if car.status == "track":
+                assert not car.sliding, (car.s, car.speed, car.slip)
+                assert car.surface != "grass"
+        assert car.laps == 2 and car.collisions == 0
+    finally:
+        S.set_world()
+        S.SIM.__init__()
 
 
 def test_wake_and_surface(field):

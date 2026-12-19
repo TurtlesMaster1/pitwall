@@ -71,8 +71,8 @@ function buildPaths() {
   const n = T.centerline.length;
   paths = {};
   paths.center = polyPath(T.centerline);
-  paths.left = polyPath(T.left);
-  paths.right = polyPath(T.right);
+  paths.road = polyPath(T.left);
+  paths.road.addPath(polyPath(T.right));
   // kerbs: runs where curvature is high, on both edges
   paths.kerbs = new Path2D();
   const thr = 1 / 260;
@@ -149,11 +149,12 @@ function drawTrack(ctx, z) {
   ctx.strokeStyle = pal.kerb[1]; ctx.setLineDash([2.2, 2.2]); ctx.stroke(paths.kerbs); ctx.setLineDash([]);
   ctx.lineCap = "round";
   // asphalt
-  ctx.strokeStyle = pal.asphalt; ctx.lineWidth = 2 * T.half_width; ctx.stroke(paths.center);
+  ctx.fillStyle = pal.asphalt; ctx.fill(paths.road, "evenodd");
   ctx.strokeStyle = "rgba(0,0,0,0.12)"; ctx.lineWidth = 5.5; ctx.stroke(paths.center); // rubbered-in line
-  // white edges
-  ctx.strokeStyle = pal.line; ctx.lineWidth = Math.max(0.3, 0.9 * px);
-  ctx.stroke(paths.left); ctx.stroke(paths.right);
+  // Keep the outer edge fixed even when the paint widens at low zoom.
+  ctx.save(); ctx.clip(paths.road, "evenodd");
+  ctx.strokeStyle = pal.line; ctx.lineWidth = 2 * Math.max(0.25, 0.9 * px);
+  ctx.stroke(paths.road); ctx.restore();
   // start / finish chequers
   const c0 = T.centerline[0], h0 = T.heading[0];
   ctx.save(); ctx.translate(c0[0], c0[1]); ctx.rotate(h0);
@@ -243,16 +244,17 @@ function drawCar(ctx, c, k, isSel) {
   }
   // tyres
   const tc = TYRE_COL[c.tyre] || "#999";
-  ctx.fillStyle = "#121214";
-  ctx.fillRect(1.35, 0.6, 0.7, 0.38); ctx.fillRect(1.35, -0.98, 0.7, 0.38);
-  ctx.fillRect(-2.05, 0.56, 0.8, 0.46); ctx.fillRect(-2.05, -1.02, 0.8, 0.46);
-  ctx.fillStyle = tc;
-  ctx.fillRect(1.62, 0.6, 0.16, 0.38); ctx.fillRect(1.62, -0.98, 0.16, 0.38);
-  ctx.fillRect(-1.73, 0.56, 0.16, 0.46); ctx.fillRect(-1.73, -1.02, 0.16, 0.46);
+  for (const x of [1.8, -1.8]) {
+    const len = x > 0 ? 0.7 : 0.8;
+    ctx.fillStyle = "#121214";
+    ctx.fillRect(x - len / 2, 0.6, len, 0.4); ctx.fillRect(x - len / 2, -1, len, 0.4);
+    ctx.fillStyle = tc;
+    ctx.fillRect(x - 0.08, 0.6, 0.16, 0.4); ctx.fillRect(x - 0.08, -1, 0.16, 0.4);
+  }
   // suspension arms
   ctx.strokeStyle = "#2a2a2e"; ctx.lineWidth = 0.07;
-  ctx.beginPath(); ctx.moveTo(1.7, 0.6); ctx.lineTo(1.0, 0.25); ctx.moveTo(1.7, -0.6); ctx.lineTo(1.0, -0.25);
-  ctx.moveTo(-1.65, 0.56); ctx.lineTo(-1.2, 0.4); ctx.moveTo(-1.65, -0.56); ctx.lineTo(-1.2, -0.4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1.8, 0.6); ctx.lineTo(1.0, 0.25); ctx.moveTo(1.8, -0.6); ctx.lineTo(1.0, -0.25);
+  ctx.moveTo(-1.8, 0.6); ctx.lineTo(-1.2, 0.4); ctx.moveTo(-1.8, -0.6); ctx.lineTo(-1.2, -0.4); ctx.stroke();
   // body
   carPath(ctx);
   ctx.fillStyle = c.color; ctx.fill();
@@ -351,10 +353,10 @@ function frame(now) {
   if (!paths) buildPaths();
   const cars = interpCars(renderTime(now));
   for (const c of cars) {   // skid marks from sliding cars (rear axle)
-    const rx = c.x - Math.cos(c.h) * 1.65, ry = c.y - Math.sin(c.h) * 1.65, prev = lastRear.get(c.id);
+    const rx = c.x - Math.cos(c.h) * 1.8, ry = c.y - Math.sin(c.h) * 1.8, prev = lastRear.get(c.id);
     const d = prev ? Math.hypot(rx - prev.x, ry - prev.y) : 0;
     if (c.slide && prev && d < 8 && d > 0.3) {
-      const nx = -Math.sin(c.h) * 0.75, ny = Math.cos(c.h) * 0.75;
+      const nx = -Math.sin(c.h) * 0.8, ny = Math.cos(c.h) * 0.8;
       skids.push({ x1: prev.x + nx, y1: prev.y + ny, x2: rx + nx, y2: ry + ny, t: now }, { x1: prev.x - nx, y1: prev.y - ny, x2: rx - nx, y2: ry - ny, t: now });
     }
     if (!prev || d > 0.3) lastRear.set(c.id, { x: rx, y: ry });

@@ -207,34 +207,6 @@ class Track:
         best = min(range(self.n), key=lambda i: (x - self.pts[i][0]) ** 2 + (y - self.pts[i][1]) ** 2)
         return self.project(x, y, best, 3)
 
-    def touches_road(self, ax, ay, bx, by, hint):
-        """Does any part of segment AB touch the road, including either white line?"""
-        # Each pair of cross-sections bounds a counter-clockwise convex quad.
-        # Clip AB to its four inside half-planes. A single point counts as contact.
-        # Samples are ~4 m apart; start at the car, wrapping at the finish line.
-        for shift in (0, -1, 1, -2, 2, -3, 3):
-            i = (hint + shift) % self.n
-            j = (i + 1) % self.n
-            lo, hi = 0.0, 1.0
-            px, py = self.left[i]
-            for qx, qy in (self.right[i], self.right[j], self.left[j], self.left[i]):
-                dx, dy = qx - px, qy - py
-                # Allow for round-off at an exact touch.
-                a = dx * (ay - py) - dy * (ax - px) + 1e-9
-                b = dx * (by - py) - dy * (bx - px) + 1e-9
-                if a < 0 and b < 0:
-                    break
-                if a < 0:
-                    lo = max(lo, a / (a - b))
-                elif b < 0:
-                    hi = min(hi, a / (a - b))
-                if lo > hi:
-                    break
-                px, py = qx, qy
-            else:
-                return True
-        return False
-
     # ---- pit lane (parameterised by pit-path distance u from the entry) ----
     def pit_s(self, u):
         return self.wrap(self.pit_entry_s + u)

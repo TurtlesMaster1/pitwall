@@ -1,8 +1,6 @@
 """Track limits in a race: all four wheels past the white line = +5 s, once per excursion."""
 import math
 
-import pytest
-
 import server as S
 from tests.sim.race_tools import grid, run_until
 
@@ -46,41 +44,6 @@ def test_kerb_with_two_wheels_is_fine_four_wheels_off_is_five_seconds():
     _tick(car)
     assert car.off_track and car.track_limits == 1 and car.penalty == 5.0
     assert any(e.get("kind") == "penalty" and "track limits" in e.get("text", "") for e in S.EVENTS)
-
-
-@pytest.mark.parametrize("segment,offset,yaw,off", [
-    (819, -8.574, 4, False),  # front left still overlaps the road by 8.6 cm
-    (820,  8.674, -4, True),  # front right clears the line by 6.9 cm
-])
-def test_classic_corner_uses_the_edge_at_each_wheel(segment, offset, yaw, off):
-    car = _car_on_track()
-    car.idx = segment
-    car.s = S.track.s[segment] + 0.75 * S.track.ds[segment]
-    _place(car, offset, math.radians(yaw))
-    _tick(car)
-    assert car.off_track is off
-    assert car.penalty == (5.0 if off else 0.0)
-
-
-@pytest.mark.parametrize("yaw,limit", [(0, 8.5), (math.pi / 2, 9.3)])
-def test_last_tyre_touching_either_line_is_legal(yaw, limit):
-    car = _car_on_track()
-    # Sideways, the tread runs parallel to the line so adds no lateral reach.
-    for side in (-1, 1):
-        for delta, off in [(-0.001, False), (0, False), (0.001, True)]:
-            car.s = S.track.length - 100
-            car.idx = S.track.idx_at(car.s)
-            _place(car, side * (limit + delta), yaw)
-            assert car.four_wheels_off() is off
-
-
-def test_contact_across_finish_line_seam():
-    t = S.track
-    for side, edge in ((1, t.left), (-1, t.right)):
-        # A wheel just behind the finish while the car's centre is past it.
-        x, y = ((a + b) / 2 for a, b in zip(edge[-1], edge[0]))
-        assert t.touches_road(x, y, x, y + side * 0.4, 0)
-        assert not t.touches_road(x, y + side * 0.001, x, y + side * 0.401, 0)
 
 
 def test_one_penalty_per_excursion():

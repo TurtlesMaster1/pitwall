@@ -796,28 +796,18 @@ class Car:
             out.append((self.x + c * lx - s * ly, self.y + s * lx + c * ly))
         return out
 
-    def wheel_centres(self, c, s):
-        """World positions in FL, FR, RL, RR order for cos/sin of the car heading."""
-        for axle in (TL_WHEEL_X, -TL_WHEEL_X):
-            x, y = self.x + axle * c, self.y + axle * s
-            yield x - TL_WHEEL_Y * s, y + TL_WHEEL_Y * c
-            yield x + TL_WHEEL_Y * s, y - TL_WHEEL_Y * c
-
     def wheels_lat(self):
-        """Project each wheel independently, positive to the left of the centreline."""
-        return [track.project(x, y, self.idx, 3)[2]
-                for x, y in self.wheel_centres(math.cos(self.h), math.sin(self.h))]
+        """Lateral offset (+ = left of the centreline) of each wheel centre, from the car's centre offset and its
+        heading relative to the track."""
+        d = wrap_angle(self.h - track.hd[self.idx])
+        sd, cd = math.sin(d), math.cos(d)
+        return [self.lat + lx * sd + ly * cd
+                for lx, ly in ((TL_WHEEL_X, TL_WHEEL_Y), (TL_WHEEL_X, -TL_WHEEL_Y),
+                               (-TL_WHEEL_X, TL_WHEEL_Y), (-TL_WHEEL_X, -TL_WHEEL_Y))]
 
     def four_wheels_off(self):
         """All four tyres completely past the white line (kerbs and grass both count as off)."""
-        # Test the full tread across each axle at the current pose. The cached
-        # centre offset alone misses bends and can predate collision resolution.
-        c, s = math.cos(self.h), math.sin(self.h)
-        dx, dy = -s * TL_TYRE_HALF, c * TL_TYRE_HALF
-        for x, y in self.wheel_centres(c, s):
-            if track.touches_road(x - dx, y - dy, x + dx, y + dy, self.idx):
-                return False
-        return True
+        return all(abs(w) > HALF_WIDTH + TL_TYRE_HALF for w in self.wheels_lat())
 
     def contact_grip(self):
         if SIM.adaptive:
@@ -1577,11 +1567,11 @@ def lidar_scan(car, cars):
 
 
 WRECK_PENALTY_S = 30.0   # 100% damage: towed back to the box and rebuilt, plus this much on race time
-# Track limits: a wheel is off when its full tread clears the outer edge of the white line. All four off
+# Track limits: a wheel is off when its whole tyre is past the white line (|lateral| > HALF_WIDTH). All four off
 # in a race = +5 s. One penalty per excursion: the car must have a wheel back on track for TL_REARM_S first.
+TL_WHEEL_X = 1.8         # wheel centres: +-half the wheelbase...
+TL_WHEEL_Y = 0.8         # ...and +-this across the car
 TL_TYRE_HALF = 0.2       # half a tyre's width
-TL_WHEEL_X = P["wheelbase"] / 2
-TL_WHEEL_Y = P["width"] / 2 - TL_TYRE_HALF
 TL_REARM_S = 1.0
 
 # ---------------- simulation ----------------

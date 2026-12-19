@@ -21,7 +21,7 @@ import { S, interpCars, select, emit, on } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, poseNova, setXray, NOVA, PAINT } from "./nova.js";
-import { prefs as gfx, onGraphics, preset as gfxPreset, sceneMode } from "../graphics.js";
+import { prefs as gfx, onGraphics, preset as gfxPreset, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
@@ -72,7 +72,7 @@ function set3d(on) {
   if (on && !v3.built && T) build();
   window.dispatchEvent(new Event("resize"));
 }
-// the director always runs the cameras; dragging/scrolling takes a manual orbit for a few seconds
+// Dragging takes a manual orbit. Zooming a chase shot keeps following the car.
 const FIXED = ["chase", "tv", "heli", "cockpit", "tcam", "wheel"];
 function setCam(k) {
   k = k === "orbit" || FIXED.includes(k) ? k : "auto";
@@ -85,15 +85,25 @@ function setCam(k) {
   emit("cam", k);
 }
 
-// orbit: drag rotates, wheel or pinch zooms, two fingers also slide the orbit centre
+let chaseScale = 1, chaseGoal = 1, pinchingChase = false;
+function zoomChase(factor) {
+  if (curShot() !== "chase" || S.selected == null) return false;
+  if (v3.cam === "auto") setCam("chase");
+  chaseGoal = THREE.MathUtils.clamp(chaseGoal * factor, 0.8, 4);
+  return true;
+}
+// Orbit keeps its own distance and two-finger pan independent of Chase.
 const zoomOrbit = (k) => { v3.orbit.dist = Math.max(7, Math.min(3000, v3.orbit.dist * k)); };
 gestures(canvas, {
+  start() { pinchingChase = false; },
   drag(dx, dy, moved) {
-    if (moved < 6) return;
+    // Ignore the trailing finger while lifting out of a pinch.
+    if (pinchingChase || moved < 6) return;
     setCam("orbit");
     v3.orbit.yaw -= dx * 0.006; v3.orbit.pitch = Math.max(0.04, Math.min(1.5, v3.orbit.pitch + dy * 0.005));
   },
   pinch(k, x, y, dx, dy) {
+    if (zoomChase(1 / k)) { pinchingChase = true; return; }
     setCam("orbit");
     director.manual = performance.now() + 12000;
     zoomOrbit(1 / k);
@@ -108,8 +118,10 @@ gestures(canvas, {
 });
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
+  const factor = Math.exp(e.deltaY * 0.0012);
+  if (zoomChase(factor)) return;
   setCam("orbit");
-  zoomOrbit(Math.exp(e.deltaY * 0.0012));
+  zoomOrbit(factor);
 }, { passive: false });
 
 const ray = new THREE.Raycaster();
@@ -266,11 +278,16 @@ function buildLighting() {
   v3.built = true;
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(MOBILE ? Math.min(1.25, window.devicePixelRatio || 1) : Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
+  const gl = renderer.getContext();
+  uhdLimit = Math.min(renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+    ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = PHOTO && !hyper ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;   // AgX keeps saturated highlights from clipping to cartoon colours
   renderer.toneMappingExposure = hyper ? 0.89 : PHOTO ? 0.72 : 0.66;
   scene = new THREE.Scene();
+  // Hyper updates transforms once after all animation, before any camera pass.
+  if (hyper) scene.matrixWorldAutoUpdate = false;
   scene.matrixAutoUpdate = false;   // fixed origin: avoid forcing every descendant dirty on every pass
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   v3.camera = camera;   // the sound's listener (js/sound/index.js)
@@ -310,11 +327,15 @@ function buildLighting() {
         float toward = pow(max(dot(d, sunDir), 0.0), 5.0);
         vec3 col = mix(vec3(0.42, 0.46, 0.56), vec3(1.0, 0.9, 0.78), lit) + vec3(1.0, 0.62, 0.3) * toward * 0.9 * (1.0 - cover);
         col = mix(col, vec3(0.36, 0.39, 0.44) * (0.75 + 0.35 * lit), cover * 0.85);   // rain clouds: flat and grey
+        ${hyper ? `float depth = smoothstep(0.26, 0.74, n);
+        vec3 stormCol = mix(vec3(0.48,0.54,0.61), vec3(0.105,0.135,0.18), depth);
+        col = mix(col, stormCol * (0.68 + 0.42 * lit), cover * smoothstep(0.02,0.23,d.y));` : ""}
         gl_FragColor = vec4(col * 0.9, stormAlpha * cov * smoothstep(0.0, 0.14, d.y) * (0.95 + 0.05 * cover));
       }`,
     transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
   }));
   clouds.renderOrder = -1; scene.add(clouds);
+  if (hyper && renderer.capabilities.isWebGL2) hyper.volumeClouds(clouds);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene(); const sky2 = new Sky(); sky2.scale.setScalar(100); sky2.material.uniforms.sunPosition.value.copy(sun);
   for (const k of ["turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"]) sky2.material.uniforms[k].value = sky.material.uniforms[k].value;
@@ -449,7 +470,7 @@ function buildCircuit() {
   })();
   const rubTex = new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = 8; rubTex.wrapS = THREE.RepeatWrapping;
-  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, size: hyper && !MOBILE ? 2048 : 1024, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 uvR; varying vec2 vUvR;")
@@ -513,16 +534,25 @@ function buildCircuit() {
       }), transparent: false, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.6,
     });
     fence.map.repeat.set(1, 1);
+    // The chain mesh falls below pixel size at speed. Horizontal tension
+    // cables keep the fence silhouette legible beyond that distance.
+    const cables = [];
     const posts = [], nearPit = pitNear(T);
     for (const [w, closed] of [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit))) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
       scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
+      if (hyper) {
+        cables.push(wallGeo(w, 4.14, 4.2, 1, closed), wallGeo(w, 2.62, 2.66, 1, closed));
+        f.userData.noAO = true;
+      }
       scene.add(f);
       let acc = 0;
       for (let i = 1; i < w.length; i++) { acc += Math.hypot(w[i][0] - w[i - 1][0], w[i][1] - w[i - 1][1]); if (acc > 9) { acc = 0; posts.push(w[i]); } }
     }
+    if (cables.length) scene.add(new THREE.Mesh(mergeGeos(cables),
+      std({ color: 0x555e68, roughness: 0.6, metalness: 0.42, side: THREE.DoubleSide })));
     const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
     const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
     posts.forEach((p, i) => pm.setMatrixAt(i, mt.makeTranslation(p[0], 2.65, -p[1])));
@@ -603,12 +633,12 @@ function buildCircuit() {
       const cols = ["#8a8d93", "#5d6678", "#7c4a44", "#b3a58a", "#2e3138", "#6f5b4c", "#4c6a55", "#a0654a", "#c9c6bd", "#3f4a63"];
       for (let i = 0; i < 5200; i++) { const px = Math.random() * w, py = Math.random() * (h - 6); x.fillStyle = cols[(Math.random() * cols.length) | 0]; x.fillRect(px, py + 2, 3, 4); x.fillStyle = "#b98f74"; x.fillRect(px + 0.5, py, 2, 2); }
     };
-    const crowdTex = canvasTex(512, 64, PHOTO ? photoCrowd : (x, w, h) => {
+    const crowdTex = hyper ? null : canvasTex(512, 64, PHOTO ? photoCrowd : (x, w, h) => {
       x.fillStyle = "#2a2f39"; x.fillRect(0, 0, w, h);
       const cols = ["#e8e8e8", "#d23c3c", "#3c7bd2", "#f2c14e", "#2b2b2b", "#9a6b4f", "#5cc06d", "#ff8a3d"];
       for (let i = 0; i < 2600; i++) { x.fillStyle = cols[Math.floor(Math.random() * cols.length)]; x.fillRect(Math.random() * w, Math.random() * h, 2, 3); }
     });
-    const crowd = std({ map: crowdTex, roughness: 0.9 });
+    const crowd = hyper ? null : std({ map: crowdTex, roughness: 0.9 });
     const roofM = std({ color: 0xdfe3e8, roughness: 0.5, metalness: 0.2 });
     let placed = 0;
     for (let i = 0; i < n && placed < 6; i += 7) {
@@ -620,7 +650,8 @@ function buildCircuit() {
         const p = offset(cl, i, sd * (W + 9));
         if (!clearOf(p[0], p[1], W + 6) || placed >= 6) continue;
         const g = new THREE.Group(), len = 70;
-        for (let r = 0; r < 8; r++) {
+        if (hyper) hyper.seating(g, mergeGeos, PH.rng(912 + placed), roofM);
+        else for (let r = 0; r < 8; r++) {
           const step = new THREE.Mesh(new THREE.BoxGeometry(len, 1.0, 1.9), r % 2 ? seat : crowd);
           step.position.set(0, 0.5 + r * 1.0, r * 1.9); step.castShadow = step.receiveShadow = true; g.add(step);
         }
@@ -898,6 +929,8 @@ class RacePass extends RenderPass {
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
     if (MOBILE) return;
     const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
+    // Only the geometry pass needs depth. AO and denoising read it as a texture.
+    if (hyper) ao.gtaoRenderTarget.depthBuffer = ao.pdRenderTarget.depthBuffer = false;
     ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, distanceFallOff: 0.8, scale: 1.0, samples: 16 });
     ao.updatePdMaterial({ lumaPhi: 8, depthPhi: 2.5, normalPhi: 4, radius: 9, rings: 3, samples: 20 });
     ao.blendIntensity = 0.75;
@@ -929,13 +962,21 @@ class RacePass extends RenderPass {
   render(renderer, write, read) {
     super.render(renderer, write, this.target);
     // RenderPass writes to the composer's read buffer (no swap).
+    // Without AO the temporal resolve can sample the scene directly.
+    if (v3.temporal?.enabled) {
+      v3.temporal.sceneInput = v3.ao?.enabled ? null : this.target;
+      if (v3.temporal.sceneInput) return;
+    }
     const pass = v3.ao?.enabled ? v3.ao : this.copy;
     pass.render(renderer, read, this.target);
   }
 }
 
 function build() {
-  if (hyper) PAINT.slick = hyper.slickMaterial(WX.roadWet);
+  if (hyper) {
+    PAINT.slick = hyper.slickMaterial(WX.roadWet);
+    PAINT.finish = shader => hyper.lacquer(shader, WX.roadWet, WX.cover);
+  }
   loadCar();
   buildLighting();
   if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME);
@@ -949,7 +990,8 @@ function build() {
     v3.mb = PH.makeMotionBlur(true);
     v3.mb.uniforms.tDepth.value = race.target.depthTexture;
     v3.mb.shutter = PQ.get("mb") === "0" ? 0 : pnum("mblur", 4) / 1000;
-    composer.addPass(v3.mb);
+    if (MOBILE) composer.addPass(v3.mb);
+    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME));
   }
   v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
   composer.addPass(new OutputPass());
@@ -983,7 +1025,9 @@ function build() {
     v3.mb = PH.makeMotionBlur(); v3.mb.shutter = pnum("mblur", 3) / 1000;   // shutter time; fast-shutter sports TV is ~1/250 s
     composer.addPass(v3.mb);
   }
-  composer.addPass(v3.smaa = new SMAAPass(1, 1));
+  v3.smaa = new SMAAPass(1, 1);
+  if (hyper) hyper.preparePostEffects(v3.bloom, v3.smaa, renderer.capabilities.isWebGL2);
+  composer.addPass(v3.smaa);
   if (PHOTO) Object.assign(PAINT, { clearcoatRoughness: hyper ? 0.10 : 0.03, envMapIntensity: hyper ? 1.15 : 1.35 });   // photo: a deep, glassy lacquer that picks up the sky
   v3.gfx = { renderer, scene, camera, composer };   // for debugging from the console
   applyQuality();
@@ -1011,6 +1055,7 @@ function renderMotionBlur(sel, dt) {
   camera.updateMatrixWorld();
   _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
+  if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
@@ -1052,15 +1097,19 @@ on("snap", (s) => {
     if (director.contacts.length < 20) director.contacts.push(...s.sparks);
   }
 });
-function pointsPool(cap, frag, blending) {
+function pointsPool(cap, frag, blending, header = "") {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage));
   g.setAttribute("a", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
   g.setAttribute("sz", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("seed", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("kind", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("rot", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
   const m = new THREE.ShaderMaterial({
-    vertexShader: `attribute float a; attribute float sz; varying float vA;
-      void main(){ vA = a; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = sz * 700.0 / max(1.0, -mv.z); }`,
-    fragmentShader: "varying float vA; void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d); if (r > 0.5) discard; " + frag + " }",
+    vertexShader: `attribute float a; attribute float sz; attribute float seed; attribute float kind; attribute float rot; varying float vA; varying float vSeed; varying float vKind; varying float vRot;
+      void main(){ vA = a; vSeed = seed; vKind = kind; vRot = rot; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = sz * 700.0 / max(1.0, -mv.z); }`,
+    fragmentShader: `varying float vA; varying float vSeed; varying float vKind; varying float vRot; ${header}
+      void main(){ vec2 d = gl_PointCoord - 0.5; float cs = cos(vRot), sn = sin(vRot); d = mat2(cs, -sn, sn, cs) * d; float r = length(d); if (r > 0.5) discard; ${frag} }`,
     transparent: true, depthWrite: false, blending, fog: false,
   });
   const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.userData.noAO = true;
@@ -1072,7 +1121,14 @@ function pointsPool(cap, frag, blending) {
 const WX = { rain: 0, wet: 0, roadWet: { value: 0 }, cover: { value: 0 }, hemi: null, fog0: 0, mats: [], drops: null, spray: null, force: null };
 try { const m = /[?&]wx=([\d.]+)/.exec(location.search); if (m) WX.force = Math.min(1, +m[1]); } catch {}
 function buildRain() {
-  const N = MOBILE ? 2600 : 9000, pos = new Float32Array(N * 6), p0 = new Float32Array(N * 6), end = new Float32Array(N * 2);
+  const N = MOBILE ? 2600 : 9000;
+  if (hyper) {
+    WX.drops = hyper.rainLines(N, { value: 0 });
+    v3.reflection?.waves.reset();
+    scene.add(WX.drops);
+    return;
+  }
+  const pos = new Float32Array(N * 6), p0 = new Float32Array(N * 6), end = new Float32Array(N * 2);
   for (let i = 0; i < N; i++) {
     const a = [Math.random(), Math.random(), Math.random()];
     for (let k = 0; k < 2; k++) { p0.set(a, (i * 2 + k) * 3); end[i * 2 + k] = k; }
@@ -1111,14 +1167,20 @@ function updateWeather(dt) {
   if (WX.drops) {
     WX.drops.visible = r > 0.02;
     WX.drops.material.uniforms.inten.value = r;
-    WX.drops.material.uniforms.cam.value.copy(camera.position);
+    if (!hyper) WX.drops.material.uniforms.cam.value.copy(camera.position);
   }
   WX.cover.value = gloom;
   WX.roadWet.value = wt;
   if (v3.grass) v3.grass.U.uWet.value = wt;
-  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - 0.72 * gloom);
-  if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + 0.25 * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
+  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom);
+  if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + (hyper ? 0.48 : 0.25) * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
   if (scene.fog && WX.fog0) { scene.fog.density = WX.fog0 * (1 + 3.5 * gloom); scene.fog.color.setRGB(0.765 - 0.24 * gloom, 0.824 - 0.25 * gloom, 0.878 - 0.24 * gloom); }
+  // Rain obscures distant stands even on circuits with a large bounding box.
+  if (hyper && scene.fog) {
+    scene.fog.density = Math.hypot(WX.fog0 * (1 + 1.65 * gloom), 0.0037 * gloom);
+    scene.fog.color.setRGB(0.765 - 0.425 * gloom, 0.824 - 0.409 * gloom, 0.878 - 0.363 * gloom);
+    renderer.toneMappingExposure = 0.89 - 0.085 * gloom;
+  }
   for (const [m, dry, wetR, dark, env] of WX.mats) {   // wet track: darker with a soft sheen (not a mirror)
     m.roughness = dry + (wetR - dry) * wt;
     m.color.setScalar((m.userData.tint ?? 1) * (1 - dark * wt));
@@ -1130,17 +1192,157 @@ function updateWeather(dt) {
 
 function buildFx() {
   const spark = pointsPool(700, "gl_FragColor = vec4(vec3(6.0, 3.4, 1.2) * vA, vA * (1.0 - r * 2.0));", THREE.AdditiveBlending);
-  const smoke = pointsPool(900, "float f = (1.0 - smoothstep(0.1, 0.5, r)); gl_FragColor = vec4(vec3(0.78, 0.77, 0.75), f * vA);", THREE.NormalBlending);
-  const spray = pointsPool(MOBILE ? 900 : 2600, "float f = (1.0 - smoothstep(0.05, 0.5, r)); gl_FragColor = vec4(vec3(0.84, 0.87, 0.9), f * vA);", THREE.NormalBlending);
-  scene.add(spark.pts, smoke.pts, spray.pts);
+  const smoke = pointsPool(900, `
+    vec2 p = (gl_PointCoord - 0.5) * 2.0;
+    vec2 flow = p * 2.1 + vec2(vSeed * 19.0, -vSeed * 13.0) + vec2(time * 0.08, -time * 0.06);
+    float fine = vn(flow * 6.0 + 2.4), broad = vn(flow * 2.7);
+    float warp = vn(flow * 1.6 + 8.3);
+    float edge = 0.76 + (fine - 0.5) * 0.24 + (warp - 0.5) * 0.16;
+    float radius = length(p) * (0.94 + (broad - 0.5) * 0.2);
+    float body = 1.0 - smoothstep(edge - 0.17, edge + 0.12, radius);
+    float core = exp(-radius * radius * 2.4);
+    float density = clamp(body * (0.45 + 0.55 * fine) + core * 0.16, 0.0, 1.0);
+    float light = clamp(0.82 + fine * 0.22 - radius * 0.1, 0.0, 1.0);
+    vec3 tint = mix(vec3(0.39, 0.41, 0.44), vec3(0.78, 0.8, 0.82), light);
+    gl_FragColor = vec4(tint, density * vA);`,
+    THREE.NormalBlending, `uniform float time; ${GLSL_NOISE}`);
+  smoke.pts.material.uniforms.time = TIME;
+  const sprayCap = MOBILE ? 1400 : 4800;
+  const spray = {
+    pts: hyper ? hyper.sprayMist(sprayCap, GLSL_NOISE) : new THREE.InstancedMesh(
+      new THREE.SphereGeometry(1, 10, 8),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xd8e7ed, roughness: 0.055, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.025,
+        ior: 1.333, envMapIntensity: 1.35, transparent: true, opacity: 0.78, depthWrite: false,
+      }),
+      sprayCap,
+    ),
+    cap: sprayCap,
+    list: [],
+  };
+  spray.pts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  spray.pts.count = 0; spray.pts.frustumCulled = false; spray.pts.userData.noAO = true; spray.pts.renderOrder = 7;
+  const sheetMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xc8dce5, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.035,
+    ior: 1.333, envMapIntensity: 1.45, transparent: true, opacity: 0.72,
+    depthWrite: false, side: THREE.DoubleSide,
+  });
+  const sheetCap = MOBILE ? 64 : 128;
+  const sheetState = hyper
+    ? { sheets: hyper.splashMesh(sheetCap, sheetMaterial, GLSL_NOISE) }
+    : buildLegacySheets(sheetCap, sheetMaterial);
+  const { sheets } = sheetState;
+  scene.add(spark.pts, smoke.pts, spray.pts, sheets);
   const SK = 4000, skidG = new THREE.PlaneGeometry(1, 0.26); skidG.rotateX(-Math.PI / 2);
   const skid = new THREE.InstancedMesh(skidG, layer(new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.42, depthWrite: false }), 5), SK);
   skid.count = 0; skid.frustumCulled = false; skid.userData.noAO = true; scene.add(skid);
-  return { spark, smoke, spray, skid, skidN: 0, SK, lastSnap: null, rear: new Map() };
+  return {
+    spark, smoke, spray, ...sheetState,
+    skid, skidN: 0, SK, lastSnap: null, rear: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
+  };
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+const _waterPosition = new THREE.Vector3(), _waterScale = new THREE.Vector3(), _waterDirection = new THREE.Vector3();
+const _waterQuaternion = new THREE.Quaternion(), _waterMatrix = new THREE.Matrix4();
+function buildLegacySheets(sheetCap, sheetMaterial) {
+  const sheetRows = 8, sheetCols = 12;
+  const sheetPos = [], sheetUv = [], sheetAlpha = [], sheetIndex = [];
+  for (let r = 0; r <= sheetRows; r++) {
+    const t = r / sheetRows;
+    for (let c = 0; c <= sheetCols; c++) {
+      const u = c / sheetCols * 2 - 1, edge = Math.abs(u);
+      const ripple = Math.sin(c * 2.4 + r * 1.7) * 0.025 * t;
+      sheetPos.push(
+        -1.35 * t + u * 0.1 * t,
+        0.045 + Math.sin(Math.PI * t) * (0.68 + 0.15 * (1 - u * u)) + ripple,
+        0.08 + 0.62 * t + u * (0.04 + 0.22 * t) + ripple,
+      );
+      sheetUv.push(c / sheetCols, t);
+      sheetAlpha.push((0.82 - 0.22 * t) * (1 - 0.72 * edge * edge));
+      if (r < sheetRows && c < sheetCols) {
+        const a = r * (sheetCols + 1) + c, b = a + sheetCols + 1;
+        sheetIndex.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+  }
+  const sheetGeometry = new THREE.BufferGeometry();
+  sheetGeometry.setAttribute("position", new THREE.Float32BufferAttribute(sheetPos, 3));
+  sheetGeometry.setAttribute("uv", new THREE.Float32BufferAttribute(sheetUv, 2));
+  sheetGeometry.setAttribute("sprayAlpha", new THREE.Float32BufferAttribute(sheetAlpha, 1));
+  sheetGeometry.setIndex(sheetIndex); sheetGeometry.computeVertexNormals();
+  const sheetAlphaAttribute = new THREE.InstancedBufferAttribute(new Float32Array(sheetCap), 1);
+  sheetGeometry.setAttribute("instanceAlpha", sheetAlphaAttribute);
+  sheetMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.sprayTime = TIME;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float sprayAlpha; attribute float instanceAlpha; varying float vSprayAlpha; varying float vInstanceAlpha; varying vec2 vSprayUv;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSprayAlpha = sprayAlpha; vInstanceAlpha = instanceAlpha; vSprayUv = uv;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nuniform float sprayTime; varying float vSprayAlpha; varying float vInstanceAlpha; varying vec2 vSprayUv;\n${GLSL_NOISE}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float film = vn(vSprayUv * vec2(18.0, 7.0) + vec2(sprayTime * 0.3, 0.0));
+        float threads = smoothstep(0.12, 0.38, film);
+        diffuseColor.a *= vSprayAlpha * vInstanceAlpha * (0.25 + 0.75 * film) * threads;
+        diffuseColor.rgb *= mix(0.78, 1.16, film);`);
+  };
+  sheetMaterial.customProgramCacheKey = () => "puddle-water-sheet-v1";
+  const sheets = new THREE.InstancedMesh(sheetGeometry, sheetMaterial, sheetCap);
+  sheets.count = sheetCap; sheets.frustumCulled = false; sheets.userData.noAO = true; sheets.renderOrder = 6;
+  const hidden = new THREE.Matrix4().compose(new THREE.Vector3(0, -100, 0), new THREE.Quaternion(), new THREE.Vector3(0.001, 0.001, 0.001));
+  for (let i = 0; i < sheetCap; i++) sheets.setMatrixAt(i, hidden);
+  sheets.instanceMatrix.needsUpdate = true;
+  return { sheets, sheetAlpha: sheetAlphaAttribute.array, sheetAlphaAttribute, sheetBursts: [], sheetBusy: new Uint8Array(sheetCap), sheetNext: 0, sheetCap };
+}
+
+function updateLegacySheets(dt) {
+  const liveSheets = [];
+  for (const burst of fx.sheetBursts) {
+    burst.age += dt;
+    if (burst.age >= burst.life) { fx.sheetBusy[burst.slot] = 0; continue; }
+    const age = burst.age, fade = 1 - age / burst.life;
+    const ch = Math.cos(burst.h), sh = Math.sin(burst.h);
+    const back = burst.speed * 0.24 * age;
+    const outward = (3.5 + burst.speed * 0.04) * age * burst.side;
+    const x = burst.x - ch * back + sh * outward;
+    const z = burst.z + sh * back + ch * outward;
+    const y = Math.max(0.04, burst.y + burst.lift * age - 4.9 * age * age);
+    const growth = 0.72 + 0.5 * Math.min(1, age / 0.08);
+    const speed = Math.min(1, burst.speed / 60);
+    _q.setFromAxisAngle(_up, burst.h);
+    fx.sheets.setMatrixAt(burst.slot, _m4.compose(
+      _v.set(x, y, z), _q,
+      _s.set(1.2 + speed * 0.7, 0.6 + speed * 0.5, burst.side * (0.8 + speed * 0.6) * growth),
+    ));
+    fx.sheetAlpha[burst.slot] = burst.strength * fade * 0.85;
+    liveSheets.push(burst);
+  }
+  fx.sheetBursts = liveSheets;
+  fx.sheets.visible = liveSheets.length > 0;
+  if (fx.sheets.visible) {
+    fx.sheets.instanceMatrix.needsUpdate = true;
+    fx.sheetAlphaAttribute.needsUpdate = true;
+  }
+}
+
 function updateFx(cars, dt) {
   if (!fx) return;
+  const activeEmitters = new Set();
+  if (!hyper) fx.sheetAlpha.fill(0);
+  const waves = WX.wet > 0.06 && v3.reflection?.waves;
+  const focus = waves && cars.find(c => c.id === S.selected);
+  const wakeTime = performance.now() / 1000;
+  const windX = 1.6 + 0.85 * Math.sin(0.81 * wakeTime);
+  const windZ = 0.9 + 0.65 * Math.cos(0.54 * wakeTime);
+  if (waves) {
+    if (focus && curShot() !== "orbit") waves.center(focus.x, -focus.y);
+    else waves.center(camera.position.x, camera.position.z);
+    waves.setWater(PH.basinAt, WX.wet);
+  } else if (fx.wavesActive) {
+    v3.reflection.waves.reset();
+    v3.reflection.trail.paths.length = 0;
+  }
+  fx.wavesActive = !!waves;
+  if (hyper) WX.drops.updateRain(camera, dt, windX, windZ, waves);
   // collision sparks queued from every snapshot (none are missed if frames drop)
   {
     const queued = pendingSparks.splice(0);
@@ -1150,21 +1352,163 @@ function updateFx(cars, dt) {
     }
   }
   for (const c of cars) {
-    const v = c.v || 0, ch = Math.cos(c.h), sh = Math.sin(c.h);
-    const sliding = c.slide && v > 6, locking = (c.brk || 0) > 0.92 && v > 35 && Math.random() < 0.25;
-    if ((sliding || locking) && fx.smoke.list.length < fx.smoke.cap) {
-      for (const sd of [1, -1]) {
-        const wx = c.x - ch * 1.95 - sh * 0.8 * sd, wy = c.y - sh * 1.95 + ch * 0.8 * sd, life = 1.4 + Math.random() * 1.4;
-        fx.smoke.list.push({ x: wx, y: 0.35, z: -wy, vx: -ch * v * 0.08 + (Math.random() - 0.5), vy: 0.6 + Math.random() * 0.8, vz: sh * v * 0.08 + (Math.random() - 0.5), life, max: life, s: 0.7 });
+    const v = c.v || 0, ch = Math.cos(c.h), sh = Math.sin(c.h), brake = c.brk || 0;
+    activeEmitters.add(c.id);
+    const sliding = c.slide && v > 6;
+    const driftSmoke = sliding ? Math.min(1, 0.3 + (v - 6) / 35) : 0;
+    const lockSmoke = brake > 0.92 && v > 35 ? Math.min(1, (brake - 0.9) * 10) * Math.min(1, (v - 25) / 25) : 0;
+    const smokePower = Math.max(driftSmoke, lockSmoke) * (1 - WX.wet);
+    if (smokePower > 0) {
+      const emit = fx.smokeEmit.get(c.id) || [0, 0, 0, 0];
+      fx.smokeEmit.set(c.id, emit);
+      const wheels = lockSmoke > 0.1
+        ? [[PIV.F, 0], [PIV.F, 1], [PIV.R, 2], [PIV.R, 3]]
+        : [[PIV.R, 2], [PIV.R, 3]];
+      for (const [axle, index] of wheels) {
+        emit[index] += dt * 13 * smokePower;
+        if (fx.smoke.list.length >= fx.smoke.cap) {
+          emit[index] = Math.min(emit[index], 1);
+          continue;
+        }
+        while (emit[index] >= 1 && fx.smoke.list.length < fx.smoke.cap) {
+          emit[index] -= 1;
+          const side = index % 2 ? 1 : -1;
+          const localZ = Math.abs(axle[2]) * side;
+          const wx = c.x + ch * axle[0] + sh * localZ;
+          const wy = c.y + sh * axle[0] - ch * localZ;
+          const life = 1.5 + Math.random() * 1.2;
+          const wake = Math.min(18, v * (0.08 + Math.random() * 0.05));
+          fx.smoke.list.push({
+            x: wx, y: 0.08 + Math.random() * 0.12, z: -wy,
+            vx: -ch * wake + (Math.random() - 0.5) * 1.4,
+            vy: 0.35 + Math.random() * 0.65,
+            vz: sh * wake + (Math.random() - 0.5) * 1.4,
+            life, max: life, s: 0.26 + Math.random() * 0.24,
+            grow: 0.8 + Math.random() * 0.65,
+            intensity: smokePower * (0.7 + Math.random() * 0.3),
+            seed: Math.random(),
+          });
+        }
       }
     }
-    // wet track: spray off the rear tyres, more with speed
-    if (WX.wet > 0.12 && v > 12 && fx.spray.list.length < fx.spray.cap && Math.random() < WX.wet * Math.min(1, v / 60) * 1.6) {
-      for (const sd of [1, -1]) {
-        const wx = c.x - ch * 2.25 - sh * 0.78 * sd, wy = c.y - sh * 2.25 + ch * 0.78 * sd, life = 0.5 + Math.random() * 0.6;
-        fx.spray.list.push({ x: wx, y: 0.3, z: -wy, vx: ch * v * 0.55 + (Math.random() - 0.5) * 3, vy: 1.2 + Math.random() * 1.8, vz: -sh * v * 0.55 + (Math.random() - 0.5) * 3, life, max: life, s: 0.5 + Math.random() * 0.4 });
+    // Wet tyres throw an outward splash fan and a trail of smaller airborne drops.
+    const sprayPower = WX.wet * Math.min(1, v / 60);
+    if (sprayPower > 0.12 && v > 12) {
+      const emit = fx.sprayEmit.get(c.id) || [0, 0, 0, 0];
+      const puddleEmit = fx.puddleEmit.get(c.id) || { phase: [0, 0, 0, 0], inside: [false, false, false, false] };
+      fx.sprayEmit.set(c.id, emit);
+      fx.puddleEmit.set(c.id, puddleEmit);
+      // Reserve particle density for cars close enough to resolve individual droplets.
+      const closeSpray = hyper && (c.id === S.selected ||
+        (camera.position.x - c.x) ** 2 + (camera.position.z + c.y) ** 2 < 35 ** 2);
+      for (const [axle, index] of [[PIV.F, 0], [PIV.F, 1], [PIV.R, 2], [PIV.R, 3]]) {
+        const rate = closeSpray ? 22 + 34 * sprayPower : 3 + 3 * sprayPower;
+        emit[index] += dt * rate;
+        const side = index % 2 ? 1 : -1;
+        const localZ = Math.abs(axle[2]) * side;
+        const wx = c.x + ch * axle[0] + sh * localZ;
+        const wy = c.y + sh * axle[0] - ch * localZ;
+        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
+        if (waves) {
+          // Sweep the contact patch between snapshots. Never bridge a teleport.
+          const tracks = puddleEmit.tracks ??= [];
+          const last = tracks[index] ??= { x: wx, z: -wy };
+          const dx = wx - last.x, dz = -wy - last.z;
+          const travel = Math.hypot(dx, dz);
+          if (index >= 2 && focus && Math.hypot(wx - focus.x, wy - focus.y) < 105) {
+            v3.reflection.trail.record(last.x, last.z, wx, -wy, sprayPower, wakeTime, v);
+          }
+          const steps = travel > 12 ? 1 : Math.max(1, Math.ceil(travel / waves.spacing));
+          if (Math.abs(wx / waves.spacing - waves.x - waves.n / 2) < waves.n &&
+              Math.abs(-wy / waves.spacing - waves.z - waves.n / 2) < waves.n) {
+            for (let k = 1; k <= steps; k++) {
+              const x = last.x + dx * k / steps, z = last.z + dz * k / steps;
+              waves.impact(x, z, sprayPower * Math.min(1, travel / waves.spacing));
+            }
+          }
+          last.x = wx; last.z = -wy;
+        }
+        if (puddleStrength > 0.22) {
+          if (!puddleEmit.inside[index]) puddleEmit.phase[index] = 1;
+          puddleEmit.inside[index] = true;
+          puddleEmit.phase[index] += dt * (3 + 3 * puddleStrength);
+          while (puddleEmit.phase[index] >= 1 && fx.spray.list.length < fx.spray.cap) {
+            puddleEmit.phase[index] -= 1;
+            const count = hyper ? (closeSpray ? 52 : 10) : 32;
+            for (let i = 0; i < count && fx.spray.list.length < fx.spray.cap; i++) {
+              const fan = i / (count - 1) * 2 - 1;
+              const arc = Math.sqrt(Math.max(0, 1 - fan * fan));
+              const wake = hyper ? -v * (0.18 + Math.random() * 0.45)
+                : v * (0.18 + (fan + 1) * 0.07) + Math.random() * 2;
+              const outward = hyper ? side * (1.2 + arc * 7 * sprayPower) * (0.65 + Math.random() * 0.7)
+                : side * (3 + arc * 8) + fan * 2 + (Math.random() - 0.5) * 2;
+              const vx = -ch * wake + sh * outward + (Math.random() - 0.5) * 1.2;
+              const vz = sh * wake + ch * outward + (Math.random() - 0.5) * 1.2;
+              const life = 0.5 + Math.random() * 0.42;
+              fx.spray.list.push({
+                x: wx + (Math.random() - 0.5) * 0.08, y: 0.12 + Math.random() * 0.1, z: -wy + (Math.random() - 0.5) * 0.08,
+                vx, vy: hyper ? 0.55 + arc * (0.8 + 3.6 * sprayPower) * Math.random()
+                  : 1.5 + arc * (2.5 + sprayPower * 1.8) + Math.random() * 1.6, vz,
+                drop: hyper && i % 2 !== 0,
+                life, max: life, s: i % 7 === 0 ? 0.045 + arc * 0.025 : 0.014 + Math.random() * 0.027,
+                kind: 1, bounced: false,
+              });
+            }
+            if (hyper) {
+              fx.sheets.launch(wx, -wy, c.h, side, v, puddleStrength);
+              continue;
+            }
+            let slot = fx.sheetNext, probes = 0;
+            while (fx.sheetBusy[slot] && probes < fx.sheetCap) {
+              slot = (slot + 1) % fx.sheetCap; probes++;
+            }
+            if (probes === fx.sheetCap) {
+              const oldest = fx.sheetBursts.shift();
+              slot = oldest.slot; fx.sheetBusy[slot] = 0;
+            }
+            fx.sheetBusy[slot] = 1; fx.sheetNext = (slot + 1) % fx.sheetCap;
+            fx.sheetBursts.push({
+              x: wx, y: 0.12, z: -wy, h: c.h, side, speed: v,
+              lift: 2.4 + v * 0.035, strength: puddleStrength, age: 0,
+              life: 0.28 + Math.random() * 0.12, slot,
+            });
+          }
+        } else {
+          puddleEmit.phase[index] = 0;
+          puddleEmit.inside[index] = false;
+        }
+        if (fx.spray.list.length >= fx.spray.cap) {
+          emit[index] = Math.min(emit[index], 1);
+          puddleEmit.phase[index] = Math.min(puddleEmit.phase[index], 1);
+          continue;
+        }
+        while (emit[index] >= 1 && fx.spray.list.length < fx.spray.cap) {
+          emit[index] -= 1;
+          const count = 2 + Math.round(2 * sprayPower);
+          for (let i = 0; i < count && fx.spray.list.length < fx.spray.cap; i++) {
+              const micro = i > 0 && Math.random() < 0.55;
+              const life = 0.5 + Math.random() * 0.5;
+              const wake = (hyper ? -1 : 1) * v * (0.14 + Math.random() * 0.2);
+              const outward = side * (hyper ? -0.8 + Math.random() * (3.5 + 3 * sprayPower) : 3 + Math.random() * 5);
+            const vx = -ch * wake + sh * outward + (Math.random() - 0.5) * 1.5;
+            const vz = sh * wake + ch * outward + (Math.random() - 0.5) * 1.5;
+            const lag = closeSpray ? v * Math.min(dt, (emit[index] + Math.random()) / rate) : 0;
+            fx.spray.list.push({
+                x: wx - ch * lag, y: 0.1 + Math.random() * 0.18, z: -wy + sh * lag,
+                firstStep: closeSpray ? lag / v : undefined,
+                vx, vy: 0.8 + Math.random() * (hyper ? 2.2 + 2.8 * sprayPower : 2.2), vz,
+                life, max: life, s: micro ? 0.012 + Math.random() * 0.015 : 0.025 + Math.random() * 0.027,
+                kind: 1, bounced: false,
+            });
+          }
+        }
+        }
+      } else {
+        const puddleEmit = fx.puddleEmit.get(c.id);
+        if (puddleEmit) {
+          puddleEmit.tracks = null; puddleEmit.phase.fill(0); puddleEmit.inside.fill(false);
+        }
       }
-    }
     // skid marks from the rear tyres while sliding
     const rx = c.x + ch * PIV.R[0], ry = c.y + sh * PIV.R[0], prev = fx.rear.get(c.id);
     if (prev) {
@@ -1181,25 +1525,113 @@ function updateFx(cars, dt) {
       if (d > 0.25) fx.rear.set(c.id, { x: rx, y: ry });
     } else fx.rear.set(c.id, { x: rx, y: ry });
   }
+  if (hyper) fx.sheets.advance(dt, windX, windZ, waves, fx.spray);
+  else updateLegacySheets(dt);
+  for (const id of fx.smokeEmit.keys()) if (!activeEmitters.has(id)) fx.smokeEmit.delete(id);
+  for (const id of fx.sprayEmit.keys()) if (!activeEmitters.has(id)) fx.sprayEmit.delete(id);
+  for (const id of fx.puddleEmit.keys()) if (!activeEmitters.has(id)) fx.puddleEmit.delete(id);
   const step = (pool, grav, drag, grow, fade) => {
+    if (pool === fx.smoke || pool === fx.spray) {
+      const cp = camera.position;
+      // Keep the same back-to-front ordering with one distance per particle.
+      for (const p of pool.list) {
+        p.distanceSq = (p.x - cp.x) ** 2 + (p.y - cp.y) ** 2 + (p.z - cp.z) ** 2;
+      }
+      pool.list.sort((a, b) => b.distanceSq - a.distanceSq);
+    }
+    if (pool === fx.spray) {
+      let n = 0;
+      for (const p of pool.list) {
+        const stepTime = p.firstStep ?? dt;
+        p.firstStep = undefined;
+        p.life -= stepTime; if (p.life <= 0) continue;
+        if (hyper) {
+          // Small droplets entrain in the wind sooner than heavy spray.
+          if (p.drag === undefined) {
+            const size = Math.min(1, p.s / 0.07);
+            p.drag = (p.drop ? 3.5 : 6.4) / (0.8 + size);
+            p.mass = (p.drop ? 2.4 : 0.45) * size * size;
+          }
+          if (!hyper.flyDrop(p, stepTime, windX, windZ, waves)) continue;
+          // Match sprayMist's packed matrix directly, without composing a
+          // quaternion or copying a temporary matrix for each droplet.
+          const data = pool.pts.instanceMatrix.array, i = n * 16;
+          data[i] = p.s;
+          data[i + 1] = p.vx;
+          data[i + 2] = p.vy;
+          data[i + 4] = p.vz;
+          data[i + 5] = p.life / p.max;
+          data[i + 10] = p.drop ? -1 : 1;
+          data[i + 12] = p.x;
+          data[i + 13] = p.y;
+          data[i + 14] = p.z;
+          data[i + 15] = 1;
+        } else {
+          p.vy -= grav * stepTime;
+          const damping = Math.pow(drag, stepTime * 60);
+          p.vx *= damping; p.vy *= damping; p.vz *= damping;
+          p.x += p.vx * stepTime;
+          const nextY = p.y + p.vy * stepTime;
+          if (p.vy < 0 && nextY < 0.04) {
+            p.y = 0.04;
+            if (!p.bounced) {
+              p.vy = Math.abs(p.vy) * 0.18; p.vx *= 0.4; p.vz *= 0.4; p.bounced = true;
+            } else {
+              p.vy = 0; p.life = Math.min(p.life, 0.1);
+            }
+          } else p.y = nextY;
+          p.z += p.vz * stepTime;
+          _waterDirection.set(p.vx, p.vy, p.vz);
+          if (_waterDirection.lengthSq() > 0.0001) _waterQuaternion.setFromUnitVectors(_up, _waterDirection.normalize());
+          else _waterQuaternion.identity();
+          _waterScale.set(p.s * 0.72, p.s * 1.35, p.s * 0.72);
+          _waterPosition.set(p.x, p.y, p.z);
+          pool.pts.setMatrixAt(n, _waterMatrix.compose(_waterPosition, _waterQuaternion, _waterScale));
+        }
+        pool.list[n++] = p;
+      }
+      pool.list.length = n; pool.pts.count = n; pool.pts.visible = n > 0;
+      if (n) {
+        // Survivors are packed into the first n slots. The unused capacity
+        // doesn't need to cross the CPU/GPU boundary every frame.
+        const matrix = pool.pts.instanceMatrix;
+        matrix.clearUpdateRanges();
+        matrix.addUpdateRange(0, n * 16);
+        matrix.needsUpdate = true;
+      }
+      return;
+    }
     pool.pts.visible = pool.list.length > 0;
     if (!pool.pts.visible) return;
     const P = pool.pts.geometry.attributes.position.array, A = pool.pts.geometry.attributes.a.array, S = pool.pts.geometry.attributes.sz.array;
+    const Seed = pool.pts.geometry.attributes.seed.array, Kind = pool.pts.geometry.attributes.kind.array, Rot = pool.pts.geometry.attributes.rot.array;
     let n = 0;
     for (const p of pool.list) {
       p.life -= dt; if (p.life <= 0) continue;
-      p.vy -= grav * dt; p.vx *= drag; p.vy *= drag; p.vz *= drag;
-      p.x += p.vx * dt; p.y = Math.max(0.05, p.y + p.vy * dt); p.z += p.vz * dt; p.s += grow * dt;
+      p.vy -= grav * dt;
+      const damping = Math.pow(drag, dt * 60);
+      p.vx *= damping; p.vy *= damping; p.vz *= damping;
+      if (pool === fx.smoke) {
+        const age = p.max - p.life, phase = p.seed * Math.PI * 2;
+        p.vx += Math.sin(age * 2.7 + phase) * 0.32 * dt;
+        p.vz += Math.cos(age * 2.1 + phase) * 0.27 * dt;
+      }
+      p.x += p.vx * dt;
+      const nextY = p.y + p.vy * dt;
+      p.y = Math.max(0.05, nextY);
+      p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
       const k = p.life / p.max;
-      P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z; A[n] = fade(k); S[n] = p.s; pool.list[n++] = p;
+      P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
+      A[n] = fade(k) * (p.intensity ?? 1); S[n] = p.s; Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
     }
     pool.list.length = n;
     pool.pts.geometry.setDrawRange(0, n);
-    for (const k of ["position", "a", "sz"]) pool.pts.geometry.attributes[k].needsUpdate = true;
+    for (const k of ["position", "a", "sz", "seed", "kind", "rot"]) pool.pts.geometry.attributes[k].needsUpdate = true;
   };
   step(fx.spark, 14, 0.985, 0, (k) => k);
-  step(fx.smoke, -0.15, 0.97, 2.2, (k) => 0.42 * k * Math.min(1, (1 - k) * 6));
-  step(fx.spray, 2.5, 0.93, 3.4, (k) => 0.3 * k * Math.min(1, (1 - k) * 8));
+  step(fx.smoke, -0.65, 0.992, 0, (k) => 0.28 * Math.min(1, (1 - k) * 8) * Math.min(1, k * 3));
+  step(fx.spray, 9.8, 0.994, 3.4, (k) => 0.72 * k * Math.min(1, (1 - k) * 8));
+  if (waves) v3.reflection.updateWaves(dt, focus, wakeTime);
 }
 
 // ---------------------------------------------------------- the car
@@ -1219,7 +1651,10 @@ function loadCar() {
     novaLodArrived([...v3.cars.values()], lod);
   }, MOBILE ? 1 : 0);   // phones never select the 1 MB close-up model
 }
-function buildCarMeshes(m, color) { buildNova(m, color, m.livTex); }
+function buildCarMeshes(m, color) {
+  buildNova(m, color, m.livTex);
+  if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
+}
 let blobTex = null;
 function contactShadow(m) {   // soft dark footprint: grounds the car at every distance, costs one quad
   if (!blobTex) blobTex = canvasTex(128, 64, (x, w, h) => {
@@ -1289,6 +1724,7 @@ function syncCars(cars, dt) {
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
+    if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
     if (m.brake) m.brake.material.emissiveIntensity = (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
@@ -1868,14 +2304,18 @@ function place(c, dt) {
       fov = 46; lerpK = 1 - Math.exp(-dt * 10);
       break;
     }
-    case "chase":
-      if (hyper) {
-        want = pos.clone().addScaledVector(fwd, -7.6).setY(1.65);
-        target = pos.clone().addScaledVector(fwd, 2.5).setY(0.8);
-        fov = 39 + Math.min(6, (c.v || 0) / 15);
-        break;
-      }
-      want = pos.clone().addScaledVector(fwd, -10.5).add(tmp.set(0, 3.0, 0)); target = pos.clone().addScaledVector(fwd, 7).add(tmp.set(0, 1.1, 0)); fov = 56 + Math.min(10, (c.v || 0) / 9); lerpK = 1 - Math.exp(-dt * 7); break;
+    case "chase": {
+      chaseScale += (chaseGoal - chaseScale) * (1 - Math.exp(-dt * 12));
+      const scale = v3.cam === "chase" ? chaseScale : 1;
+      const back = (hyper ? 7.6 : 10.5) * scale;
+      const height = (hyper ? 1.65 : 3) + (scale - 1) * (hyper ? 2.2 : 3);
+      want = pos.clone().addScaledVector(fwd, -back).setY(height);
+      target = pos.clone().addScaledVector(fwd, hyper ? 2.5 : 7).setY(hyper ? 0.8 : 1.1);
+      fov = hyper ? 39 + Math.min(6, (c.v || 0) / 15) : 56 + Math.min(10, (c.v || 0) / 9);
+      // Manual Chase smooths distance only. World-space lag adds speed-dependent zoom.
+      if (!hyper && v3.cam === "auto") lerpK = 1 - Math.exp(-dt * 7);
+      break;
+    }
     case "cockpit": want = pos.clone().addScaledVector(fwd, 0.02).add(tmp.set(0, 0.8, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -0.6, 0)); fov = 74 + Math.min(8, (c.v || 0) / 12); break;   // want = the NOVA driver's eyes
     case "tcam": want = pos.clone().addScaledVector(fwd, -1.05).add(tmp.set(0, 1.32, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -1.1, 0)); fov = 64; break;
     case "wheel": want = pos.clone().addScaledVector(fwd, -0.9).addScaledVector(side, 1.05).add(tmp.set(0, 0.42, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, 0.1, 0)); fov = 70; break;
@@ -1946,19 +2386,28 @@ function updateGantry() {
 }
 
 // ---------------------------------------------------------- loop
-let drawWidth, drawHeight, drawRatio;
-function onResize() {
+let drawWidth, drawHeight, drawRatio, uhdLimit;
+function onResize() { resizeView(renderer?.getPixelRatio()); }
+function resizeView(adaptiveRatio) {
   if (!renderer || !v3.on) return;
   const r = stage.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  const ratio = renderer.getPixelRatio();
-  if (drawWidth === r.width && drawHeight === r.height && drawRatio === ratio) return;
-  drawWidth = r.width; drawHeight = r.height; drawRatio = ratio;
-  renderer.setSize(r.width, r.height, false);
-  composer.setSize(r.width, r.height);
-  composer.setPixelRatio(renderer.getPixelRatio());
-  camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix();
-  if (mbRT) { const pr = renderer.getPixelRatio(); mbRT.setSize(Math.max(1, Math.round(r.width * pr)), Math.max(1, Math.round(r.height * pr))); }
+  // In fixed mode the target dimensions are physical pixels already. The
+  // canvas still fills the CSS stage, so overlays and pointer picking stay put.
+  const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
+  const ratio = gfx.uhd ? 1 : adaptiveRatio;
+  camera.aspect = r.width / r.height;
+  camera.updateProjectionMatrix();
+  if (drawWidth === width && drawHeight === height && drawRatio === ratio) return;
+  const ratioChanged = drawRatio !== ratio;
+  drawWidth = width; drawHeight = height; drawRatio = ratio;
+  renderer.setDrawingBufferSize(width, height, ratio);
+  // Set the smaller multiplier first to avoid allocating an intermediate
+  // 4K target at the previous high-DPI scale.
+  if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
+  composer.setSize(width, height);
+  if (ratioChanged && !gfx.uhd) composer.setPixelRatio(ratio);
+  if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }
 window.addEventListener("resize", onResize);
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
@@ -1968,7 +2417,7 @@ const gov = { ema: 16, at: 0, max: MOBILE ? 1.5 : Math.min(2, window.devicePixel
 gov.hi = { max: gov.max, min: gov.min };
 gov.lo = { max: MOBILE ? 0.75 : 1, min: MOBILE ? 0.6 : 0.75 };
 function govern(dt, now) {
-  if (dt <= 0 || dt > 0.1 || document.hidden) return;
+  if (gfx.uhd || dt <= 0 || dt > 0.1 || document.hidden) return;
   gov.ema += (dt * 1000 - gov.ema) * 0.05;
   if (now - gov.at < 1500) return;
   const pr = renderer.getPixelRatio();
@@ -1976,7 +2425,7 @@ function govern(dt, now) {
   if (gov.ema > 21 && pr > gov.min) next = Math.max(gov.min, pr - 0.25);
   else if (gov.ema < 13 && pr < gov.max) next = Math.min(gov.max, pr + 0.25);
   if (gov.ema > 19 && v3.ao && v3.ao.enabled) { v3.ao.enabled = false; gov.aoOff = true; gov.at = now; return; }   // AO goes before resolution does
-  if (next !== pr) { gov.at = now; renderer.setPixelRatio(next); onResize(); v3.bloom && (v3.bloom.enabled = next >= 1 && !v3.low && gfx.bloom); }
+  if (next !== pr) { gov.at = now; resizeView(next); v3.bloom && (v3.bloom.enabled = next >= 1 && !v3.low && gfx.bloom); }
   else if (now - gov.at > 1500) gov.at = now - 1000;
 }
 v3.gov = gov;
@@ -1988,12 +2437,12 @@ v3.gov = gov;
 // each be forced off. Nothing sets v3.low now.
 function applyQuality() {
   v3.low = false;
-  if (gov.preset !== gfx.preset) { gov.preset = gfx.preset; gov.aoOff = false; }   // a newly picked preset gets its AO back; the governor may drop it again
+  if (gov.preset !== gfx.preset || gov.uhd !== gfx.uhd) { gov.preset = gfx.preset; gov.uhd = gfx.uhd; gov.aoOff = false; }   // a newly picked preset gets its AO back; the governor may drop it again
   const base = v3.low ? gov.lo : gov.hi, scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
   gov.max = base.max * scale; gov.min = Math.min(gov.max, base.min * scale);
   if (!renderer) return;
   const pr = renderer.getPixelRatio(), next = Math.max(gov.min, Math.min(gov.max, v3.low ? pr : gov.max));
-  if (next !== pr) { renderer.setPixelRatio(next); onResize(); }
+  resizeView(next);
   if (v3.shadows) v3.shadows.setEnabled(!v3.low && gfx.shadows);
   else if (sunLight) sunLight.castShadow = !v3.low && gfx.shadows;
   if (v3.ao) v3.ao.enabled = !v3.low && !gov.aoOff && gfx.ao;
@@ -2006,7 +2455,7 @@ function applyQuality() {
   }
   if (v3.smaa) v3.smaa.enabled = gfxPreset().smaa;
 }
-// sun shadow map size from the quality preset (Potato/Low 1024, Medium 2048, High and Photo 4096, Ultra 8192); phones get half, at most 2048
+// sun shadow map size from the quality preset (Potato/Low 1024, Medium 2048, High and Photo 4096, Ultra/Hyper 8192); phones get half, at most 2048
 function shadowSize() { const r = gfxPreset().shadowRes; return MOBILE ? Math.min(2048, r / 2) : r; }
 onGraphics(applyQuality);
 onGraphics(() => { if (sceneMode(PQ) !== MODE) location.reload(); });
@@ -2031,12 +2480,13 @@ function loop(now) {
   runDirector(cars, now);
   syncCars(cars, dt);
   updateCrews(cars, dt, now);
-  updateFx(cars, dt);
+  if (!hyper) updateFx(cars, dt);
   updateWeather(dt);
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
   place(sel, dt);
+  if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;
   if (clouds) clouds.position.copy(camera.position);
@@ -2054,12 +2504,15 @@ function loop(now) {
     u.aspect.value = camera.aspect;
   }
   updateGantry();
+  if (hyper) scene.updateMatrixWorld();
   if (v3.reflection) {
     camera.updateMatrixWorld();
     v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
   }
+  v3.temporal?.jitter(camera);
   renderMotionBlur(sel, dt);
   composer.render();
+  if (v3.temporal) camera.updateProjectionMatrix();
 }
 requestAnimationFrame(loop);
 

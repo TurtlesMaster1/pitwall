@@ -59,6 +59,10 @@ body:not([data-route="live"]) .acct { background: var(--ink-2); box-shadow: none
 .bc__win { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-20); }
 .bc__pill { display: flex; align-items: center; gap: var(--s-3); height: 40px; padding: 0 14px 0 6px; white-space: nowrap; }
 .bc__pill b { font-size: var(--fs-20); }
+.bc__pill.bc__guest { height: auto; padding: 6px 8px 6px 14px; }
+.bc__guest span { white-space: normal; line-height: 1.25; }
+.bc__guest .btn { flex-shrink: 0; }
+body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .bc__pill--link, .bc__pill--link:hover, a.plain, a.plain:hover { text-decoration: none; color: inherit; }
 .bc__pill--link:hover { background: var(--glass-hi, rgba(255,255,255,.12)); }
 .bc__battle { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: 600px; max-width: calc(100vw - 48px - 380px - 24px - 360px); min-width: 420px; padding: var(--s-3) var(--s-4) 14px; }
@@ -457,6 +461,7 @@ a.rc:hover { border-color: var(--line-3); }
 }
 @media (max-width: 1024px) and (min-height: 501px) {
   .bc--race:has([data-tab="car"].on) .bc__mlock { display: none; }
+  body[data-route="live"]:has(#pill [data-act="tune"]) .toasts { top: var(--panel-top); bottom: auto; }
 }
 @media (max-width: 374px) {
   .bc__status :is(.lap-label, .weather-label) { display: none; }

@@ -1,5 +1,5 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
-import { S, on, phase, serverNow, myCars, local } from "./store.js";
+import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
 import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
@@ -126,14 +126,14 @@ function closeAccount() {
 let googleOn = false;
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">${S.guest ? "Save driver" : "Sign up"}</button>`;
     return;
   }
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
-      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
+      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;

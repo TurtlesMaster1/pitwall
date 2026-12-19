@@ -1,5 +1,5 @@
 // A starter is ordinary API v3 Python. Only constants from these presets enter the script.
-import { S } from "../store.js";
+import { S, guestMode, local } from "../store.js";
 import { api } from "../net.js";
 import { act } from "../track.js";
 import { modal, toast } from "./components.js";
@@ -7,9 +7,20 @@ import { hushSound } from "../sound/index.js";
 import { garage } from "./garage.js";
 import { starterCode } from "./starter.js";
 
-export function openFirstDrive(openScript) {
+// Only preset names leave the guest browser. Practice runs the server's copy of the starter.
+export async function runGuest(setup = S.guest?.setup || "balanced", pass = S.guest?.pass || "normal") {
+  if (!guestMode || S.sample || S.auth.user) return;
+  const key = S.guest?.key || crypto.randomUUID().replaceAll("-", "");
+  const { owner } = await api("/api/practice/guest", { key, setup, pass });
+  if (!owner) throw Error("Practice is unavailable. Try again in a moment.");
+  S.guest = { key, owner, setup, pass };
+  local.set("pw_guest", JSON.stringify(S.guest));
+}
+
+export function openFirstDrive(openScript, { guest = false, claim = false } = {}) {
   const user = S.auth.user;
-  if (!user) return;
+  if (!user && !(guest && S.guest)) return;
+  const preset = (guest || claim) && S.guest;
   act("first_drive_open");
   hushSound(true);
   let cleanup;
@@ -63,7 +74,17 @@ export function openFirstDrive(openScript) {
   </form>`, { label: "Your first lap", onClose: () => { cleanup?.(); hushSound(false); } });
   m.el.classList.add("drive-modal");
   const f = m.el.querySelector("form");
-  f.querySelector("[data-team]").textContent = user;
+  f.querySelector("[data-team]").textContent = user || preset.owner;
+  if (preset) {
+    f.setup.value = preset.setup;
+    f.pass.value = preset.pass;
+  }
+  if (guest) {
+    f.querySelector(".drive-settings .drive-kicker").textContent = "Guest practice";
+    f.querySelector(".drive-note").textContent = "Your bot keeps driving. Compare speed and lap times after each change.";
+    f.querySelector('[type="submit"]').textContent = "Apply to my car";
+    f.querySelector("[data-code]").hidden = true;
+  }
   const showChoices = () => {
     f.querySelector("[data-setup]").textContent = {
       grip: "More downforce to carry speed through corners.",
@@ -77,7 +98,7 @@ export function openFirstDrive(openScript) {
     }[f.pass.value];
   };
   showChoices();
-  cleanup = garage(f);
+  cleanup = garage(f, !!preset);
   f.addEventListener("change", showChoices);
   f.querySelector("[data-close]").onclick = m.close;
   f.querySelector("[data-code]").onclick = () => { m.close(); openScript(); };
@@ -93,6 +114,13 @@ export function openFirstDrive(openScript) {
     error.hidden = true;
     let saved = false;
     try {
+      if (guest) {
+        button.textContent = "Updating your bot…";
+        await runGuest(setup, pass);
+        m.close();
+        toast(`${setup[0].toUpperCase() + setup.slice(1)} setup · ${pass === "normal" ? "standard" : pass} passes. Watch your speed through the next corner.`, false, 5000);
+        return;
+      }
       button.textContent = "Entering your team…";
       // Check both slots even on older race servers without create_only support.
       const [race, practice] = await Promise.all([
@@ -117,6 +145,11 @@ export function openFirstDrive(openScript) {
         await api("/api/practice/bot", { code, create_only: true });
         act("first_practice_saved");
       }
+      if (claim && preset) {
+        await api("/api/practice/guest", { key: preset.key, stop: true }).catch(() => {});
+        S.guest = null;
+        local.set("pw_guest", null);
+      }
       if (f.isConnected && user === S.auth.user) location.assign("/practice?first");
     } catch (x) {
       act("first_drive_error", { saved, status: x.status || 0 });
@@ -127,4 +160,5 @@ export function openFirstDrive(openScript) {
       if (saved || x.status === 409) f.querySelector("[data-code]").textContent = "Open My script";
     }
   });
+  if (claim && preset) f.requestSubmit();
 }

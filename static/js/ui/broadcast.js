@@ -1,7 +1,7 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { want, setView, getData } from "../net.js";
@@ -12,6 +12,7 @@ import { v3ready } from "../three/boot.js";
 import { hudLayout } from "./hud-layout.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
+import { openFirstDrive, runGuest } from "./first-drive.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
@@ -484,7 +485,8 @@ export async function mount(el) {
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "";
-    if (finish.paint()) return;
+    const guestEntry = guestMode && s && !S.sample && !S.auth.token;
+    if (finish.paint() && !guestEntry) return;
     if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
@@ -532,10 +534,39 @@ export async function mount(el) {
       pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
+    if (guestEntry) {
+      if (PR && S.guest && myCars().length) {
+        pill = `<div class="bc__pill glass"><span class="chip">${cap(S.guest.setup)}</span><button class="btn btn--sm" data-act="tune">Tune bot</button><button class="btn btn--sm btn--primary" data-act="login">Save &amp; compete</button></div>`;
+      } else {
+        if (PR) html = "";
+        pill = `<div class="bc__pill glass bc__guest"><span>Every car runs someone’s Python code.</span><button class="btn btn--sm btn--primary" data-act="guest">${S.guest ? "Resume guest bot" : "Race your own bot"}</button></div>`;
+      }
+    } else if (guestMode && S.auth.user && !pill) {
+      pill = `<a class="bc__pill bc__pill--link glass" href="/team/${encodeURIComponent(S.auth.user)}">My team &amp; results ›</a>`;
+    }
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
   }
-  const onAct = (e) => { const a = e.target.closest("[data-act]"); if (!a) return; a.dataset.act === "practice" ? openPractice() : a.dataset.act === "script" ? openScript() : openLogin(true); };
+  const onAct = async (e) => {
+    const a = e.target.closest("[data-act]");
+    if (!a) return;
+    switch (a.dataset.act) {
+      case "guest":
+        a.disabled = true;
+        try {
+          await runGuest();
+          if (!gone && !S.auth.user) location.assign("/practice?first");
+        } catch (x) { a.disabled = false; C.toastErr(x); }
+        return;
+      case "tune":
+        if (!myCars().length) return;
+        pick(myCars()[0].id);
+        return openFirstDrive(null, { guest: true });
+      case "practice": return openPractice();
+      case "script": return openScript();
+      default: return openLogin(true);
+    }
+  };
   center.addEventListener("click", onAct);
   pillEl.addEventListener("click", onAct);
 
@@ -670,7 +701,7 @@ export async function mount(el) {
   }
 
   // Practice can deliver the first car before or after the session check.
-  if (PR && new URLSearchParams(location.search).has("first")) {
+  if (PR && (new URLSearchParams(location.search).has("first") || (S.guest && !S.auth.token))) {
     history.replaceState(null, "", location.pathname);
     const follow = () => {
       const mine = myCars()[0];
@@ -678,8 +709,10 @@ export async function mount(el) {
       stop();
       pick(mine.id);
       if (v3 || loading3d) setCamMode("chase");
+      if (guestMode && MOBILE.matches) showSheet(false, "car");
       act("first_car_seen");
-      C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
+      C.toast(!S.auth.user && S.guest ? "Your bot is driving. Try changing the setup in Tune bot."
+        : "Following your practice car. Your team is entered for qualifying.", false, 5500);
     };
     const offState = on("state", follow), offAuth = on("auth", follow);
     const stop = () => { offState(); offAuth(); clearTimeout(timer); };
@@ -690,6 +723,19 @@ export async function mount(el) {
     }, 30000);
     subs.push(stop);
     follow();
+  }
+
+  if (PR && S.guest && !S.auth.token) {
+    let previous;
+    subs.push(on("state", () => {
+      const car = myCars()[0];
+      if (car?.last && previous?.id === car.id && previous.laps + 1 === car.laps) {
+        const diff = car.last - previous.last;
+        const delta = previous.last ? ` · ${Math.abs(diff).toFixed(3)} s ${diff < 0 ? "faster" : "slower"} than last lap` : " · Try a change in Tune bot";
+        C.toast(`Lap ${car.laps} · ${lap(car.last)}${delta}`, false, 6000);
+      }
+      previous = car;
+    }));
   }
 
   // ---------------------------------------------------------------- tick

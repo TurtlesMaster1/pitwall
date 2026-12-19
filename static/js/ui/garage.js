@@ -1,7 +1,7 @@
 // The film and WebGL are enhancements. Neither gates the starter script.
 import { act } from "../track.js";
 
-export function garage(form) {
+export function garage(form, skipIntro = false) {
   const intro = form.querySelector("[data-demo]");
   const settings = form.querySelector("[data-garage]");
   const video = intro.querySelector("video");
@@ -46,7 +46,7 @@ export function garage(form) {
   video.onended = () => show("first_demo_complete");
   video.onerror = () => show();
   video.onplaying = () => { video.onplaying = null; act("first_demo_play"); };
-  if (motion || navigator.connection?.saveData) show();
+  if (skipIntro || motion || navigator.connection?.saveData) show();
   else {
     intro.querySelector("[data-skip]").focus();
     timer = setTimeout(() => show(), 8500);

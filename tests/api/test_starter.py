@@ -36,3 +36,44 @@ def test_first_drive_presets():
         assert bot["drive"]({"cars": [ahead]})["line"] < 0
         ahead["lateral_offset"] = -1
         assert bot["drive"]({"cars": [ahead]})["line"] > 0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_guest_practice_guide(tmp_path):
+    js = Path(__file__).resolve().parents[2] / "static/js"
+    (tmp_path / "ui").mkdir()
+    for module in ("fmt.js", "ui/starter.js", "ui/practice-guide.js"):
+        shutil.copy(js / module, tmp_path / module)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { practiceGuide } from "./ui/practice-guide.js";
+const guide = practiceGuide();
+const car = { id: 1, v: 60, setup: { downforce: 5 } };
+const guest = { setup: "balanced", pass: "normal" };
+const panel = () => guide.panel(guest, car, true);
+const reading = () => guide.observe(car, "classic", guest);
+assert.match(panel(), /data-act="speed"/);
+assert.match(reading(), /Balanced 216/);
+guest.setup = "speed";
+car.v = 100;
+assert.match(reading(), /Waiting/); // old snapshot after submitting a change
+car.setup.downforce = 3;
+car.inPit = true;
+assert.match(reading(), /Pit lane/);
+car.inPit = false;
+car.v = 70;
+assert.match(reading(), /Balanced 216.*Speed 252/);
+car.v = 40;
+assert.match(reading(), /Speed 252/);
+assert.match(guide.panel(guest, car, true, false, true), /data-act="next"/);
+assert.match(panel(), /data-act="passing"/);
+guest.pass = "early";
+assert.match(panel(), /44 m/);
+assert.match(panel(), /data-act="login"/);
+assert.match(guide.panel(guest, car, false), /data-act="follow"/);
+guest.hideGuide = true;
+assert.doesNotMatch(panel(), /bc__guide/);
+assert.match(panel(), /data-act="tune"/);
+assert.doesNotMatch(guide.observe(car, "new-track", guest), /Balanced|252/);
+"""], cwd=tmp_path, check=True, timeout=15)

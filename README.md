@@ -52,7 +52,13 @@ PITWALL_DATA="$PWD/data/guest-preview" PITWALL_LOCAL_GUESTS=1 HOST=127.0.0.1 POR
   PITWALL_PRACTICE_PORT=18774 PITWALL_SUPPORT=0 PITWALL_LAPS=3 PITWALL_QUALI_S=100 python3 server.py
 ```
 
-On the live broadcast, choose **Race your own bot**. Practice follows your car automatically. **Tune bot** opens the existing garage. Change grip, speed or passing distance, then watch the same car and compare lap times. **Save & compete** enters the selected Python driver in qualifying. Open **My team & results** from the account menu to check finishes.
+On the live broadcast, choose **Race your own bot**. Practice follows your car automatically.
+
+1. Watch your car leave the pits, then choose **Try Speed**. The guide shows the highest speed observed for each setup on this track during the visit. Traffic and the section of track affect those readings.
+2. Choose **Next · Overtaking** and open the garage. Pick **Early** or **Late** and expand **See the Python** to see the passing distance change. **Apply to my car** updates the running bot.
+3. Use **Tune bot** to try another setup and compare laps. **Save & compete** creates a local account and enters your driver for qualifying. Return to **My team & results** in the account menu to check finishes.
+
+**Hide guide** keeps the practice controls available. Choose **Guide** to bring the walkthrough back.
 
 Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
 

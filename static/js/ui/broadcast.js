@@ -1,7 +1,7 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, local, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { want, setView, getData } from "../net.js";
@@ -13,6 +13,7 @@ import { hudLayout } from "./hud-layout.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
+import { practiceGuide } from "./practice-guide.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
@@ -135,7 +136,9 @@ export async function mount(el) {
     else if (S.selected != null) select(S.selected, "user");
     paintLock();
   }
-  const shortName = (c) => { const [o, n] = carParts(c); return esc(o) + (multiCar() && n ? " " + esc(n) : ""); };
+  const driverParts = (c) => PR && !S.auth.user && S.guest && c.owner === S.guest.owner
+    ? ["YOUR BOT", ""] : carParts(c);
+  const shortName = (c) => { const [o, n] = driverParts(c); return esc(o) + (multiCar() && n ? " " + esc(n) : ""); };
   function lockHTML(compact) {
     const lk = carById(S.locked), sel = carById(S.selected);
     if (lk) return `${C.icon.lock}<span>${compact ? "" : "Locked on "}<b>${shortName(lk)}</b></span>${compact ? C.icon.close : '<span class="muted">Unlock</span>'}`;
@@ -263,7 +266,7 @@ export async function mount(el) {
     const seen = new Set(), now = performance.now();
     rows.forEach((c, i) => {
       seen.add(c.id);
-      const [o, n] = carParts(c);
+      const [o, n] = driverParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
       const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
@@ -323,7 +326,7 @@ export async function mount(el) {
     const b = battleSince.get(key), secs = (performance.now() - b.at) / 1000;
     const trend = secs > 8 && b.g0 != null && chaser.int != null ? b.g0 - chaser.int : 0;
     const side = (c, right) => {
-      const [o, n] = carParts(c);
+      const [o, n] = driverParts(c);
       const name = `${esc(o)} ${multiCar() ? esc(n) : ""}`;
       const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} laps</span>` : "", c.bat != null ? `<span class="meter" style="width:84px"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
       return `<div class="bt__side${right ? " r" : ""}" style="${C.teamStyle(c.color)}"><div class="bt__who">${right ? `<span class="bt__p">P${c.pos}</span>${name}${C.tick(c.color, true)}` : `${C.tick(c.color, true)}${name}<span class="bt__p">P${c.pos}</span>`}</div><div class="bt__meta">${(right ? meta.slice().reverse() : meta).join("")}</div></div>`;
@@ -342,7 +345,7 @@ export async function mount(el) {
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
     if (MOBILE.matches) cardEl.hidden = true;
     if (!MOBILE.matches) cardEl.hidden = false;
-    const [o, n] = carParts(c);
+    const [o, n] = driverParts(c);
     const L = S.track ? S.track.length : 4734;
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
     const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
@@ -482,9 +485,11 @@ export async function mount(el) {
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
   const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
+  const guide = PR && guestMode ? practiceGuide() : null;
+  let applying = false, reviewingSpeed = false;
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
-    let html = "", pill = "";
+    let html = "", pill = "", speeds = "";
     const guestEntry = guestMode && s && !S.sample && !S.auth.token;
     if (finish.paint() && !guestEntry) return;
     if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
@@ -535,8 +540,10 @@ export async function mount(el) {
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (guestEntry) {
-      if (PR && S.guest && myCars().length) {
-        pill = `<div class="bc__pill glass"><span class="chip">${cap(S.guest.setup)}</span><button class="btn btn--sm" data-act="tune">Tune bot</button><button class="btn btn--sm btn--primary" data-act="login">Save &amp; compete</button></div>`;
+      const car = guide && S.guest && myCars()[0];
+      if (car) {
+        speeds = guide.observe(car, s.track_id, S.guest);
+        pill = guide.panel(S.guest, car, S.selected === car.id, applying, reviewingSpeed);
       } else {
         if (PR) html = "";
         pill = `<div class="bc__pill glass bc__guest"><span>Every car runs someone’s Python code.</span><button class="btn btn--sm btn--primary" data-act="guest">${S.guest ? "Resume guest bot" : "Race your own bot"}</button></div>`;
@@ -546,6 +553,11 @@ export async function mount(el) {
     }
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
+    // Leave the focused guide controls intact while the live reading changes.
+    if (speeds) {
+      const reading = pillEl.querySelector("[data-speeds]");
+      if (reading && reading.textContent !== speeds) reading.textContent = speeds;
+    }
   }
   const onAct = async (e) => {
     const a = e.target.closest("[data-act]");
@@ -558,10 +570,41 @@ export async function mount(el) {
           if (!gone && !S.auth.user) location.assign("/practice?first");
         } catch (x) { a.disabled = false; C.toastErr(x); }
         return;
+      case "guide":
+        reviewingSpeed = false;
+        S.guest.hideGuide = !S.guest.hideGuide;
+        local.set("pw_guest", JSON.stringify(S.guest));
+        paintCenter();
+        pillEl.querySelector('[data-act="guide"]')?.focus({ preventScroll: true });
+        return;
+      case "next":
+        reviewingSpeed = false;
+        paintCenter();
+        pillEl.querySelector(".btn--primary")?.focus({ preventScroll: true });
+        return;
+      case "speed":
+        if (applying || !S.guest) return;
+        applying = true;
+        paintCenter();
+        try {
+          await runGuest("speed");
+          reviewingSpeed = true;
+        } catch (x) { C.toastErr(x); }
+        finally {
+          applying = false;
+          if (!gone) paintCenter();
+        }
+        return;
+      case "follow":
+      case "passing":
       case "tune":
         if (!myCars().length) return;
         pick(myCars()[0].id);
-        return openFirstDrive(null, { guest: true });
+        if (a.dataset.act === "follow") {
+          if (MOBILE.matches) showSheet(false, "car");
+          return;
+        }
+        return openFirstDrive(null, { guest: true, passing: a.dataset.act === "passing" });
       case "practice": return openPractice();
       case "script": return openScript();
       default: return openLogin(true);
@@ -632,7 +675,7 @@ export async function mount(el) {
       const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
       if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
       html = rows.map((c, i) => {
-        const [o, n] = carParts(c);
+        const [o, n] = driverParts(c);
         return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
@@ -711,8 +754,7 @@ export async function mount(el) {
       if (v3 || loading3d) setCamMode("chase");
       if (guestMode && MOBILE.matches) showSheet(false, "car");
       act("first_car_seen");
-      C.toast(!S.auth.user && S.guest ? "Your bot is driving. Try changing the setup in Tune bot."
-        : "Following your practice car. Your team is entered for qualifying.", false, 5500);
+      if (S.auth.user) C.toast("Following your practice car. Your team is entered for qualifying.", false, 5500);
     };
     const offState = on("state", follow), offAuth = on("auth", follow);
     const stop = () => { offState(); offAuth(); clearTimeout(timer); };

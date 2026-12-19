@@ -1,7 +1,7 @@
 // The film and WebGL are enhancements. Neither gates the starter script.
 import { act } from "../track.js";
 
-export function garage(form, skipIntro = false) {
+export function garage(form, skipIntro = false, color) {
   const intro = form.querySelector("[data-demo]");
   const settings = form.querySelector("[data-garage]");
   const video = intro.querySelector("video");
@@ -33,7 +33,7 @@ export function garage(form, skipIntro = false) {
     try {
       const module = await import("../three/tunnel.js");
       if (signal.aborted) return;
-      preview = await module.tunnel(canvas, signal, motion, setup);
+      preview = await module.tunnel(canvas, signal, motion, setup, color);
       if (signal.aborted) return;
       stage.classList.add("ready");
       label.textContent = "Drag to rotate · 360°";

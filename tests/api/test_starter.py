@@ -30,12 +30,21 @@ def test_first_drive_presets():
         assert error is None
         assert levels["downforce"] == {"grip": 7, "balanced": 5, "speed": 3}[setup]
         gap = {"early": 44, "normal": 32, "late": 22}[timing]
-        ahead = {"in_pit": False, "rel_x": gap + 1, "lateral_offset": 1}
-        assert bot["drive"]({"cars": [ahead]})["line"] == 0
-        ahead["rel_x"] = gap - 1
-        assert bot["drive"]({"cars": [ahead]})["line"] < 0
+        # A rival across a bend can project just ahead of the nose but be far away on track.
+        ahead = {"in_pit": False, "rel_x": 10, "track_gap": -500, "lateral_offset": 1}
+        state = {"me": {"lateral_offset": 0}, "cars": [ahead]}
+        assert bot["drive"](state)["line"] == 0
+        ahead["track_gap"] = gap + 1
+        assert bot["drive"](state)["line"] == 0
+        ahead["track_gap"] = gap - 1
+        assert bot["drive"](state)["line"] < 0
         ahead["lateral_offset"] = -1
-        assert bot["drive"]({"cars": [ahead]})["line"] > 0
+        assert bot["drive"](state)["line"] > 0
+        state["me"]["lateral_offset"] = 3
+        ahead.update(track_gap=-2, lateral_offset=1)
+        assert bot["drive"](state)["line"] > 0  # no cutting across a car alongside
+        ahead["track_gap"] = -8
+        assert bot["drive"](state)["line"] == 0
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")

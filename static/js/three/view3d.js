@@ -171,12 +171,12 @@ function offset(pts, i, d) {   // point i of a closed polyline pushed sideways b
   return [pts[i][0] - dy / L * d, pts[i][1] + dx / L * d];
 }
 // strip along the centreline between lateral offsets d0..d1, with uv = (s * su, lat * sv) and optional rubber uv
-function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null } = {}) {
+function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null, edge0, edge1 } = {}) {
   const pos = [], uv = [], uvR = [], idx = [], n = cl.length;
   let k = 0;
   for (let i = 0; i <= n; i++) {
     const j = i % n, s = i === n ? L : sArr[j];
-    const a = offset(cl, j, d0), b = offset(cl, j, d1);
+    const a = edge0 ? edge0[j] : offset(cl, j, d0), b = edge1 ? edge1[j] : offset(cl, j, d1);
     pos.push(a[0], h0, -a[1], b[0], h1, -b[1]);
     uv.push(s * su, d0 * sv, s * su, d1 * sv);
     if (rub) uvR.push(s / L, (d0 + 10) / 20, s / L, (d1 + 10) / 20);
@@ -453,11 +453,16 @@ function buildCircuit() {
         "float pa = fbm(vWPa.xz * 0.02); diffuseColor.rgb *= mix(0.86, 1.1, pa) * mix(0.95, 1.03, fbm(vWPa.xz * 0.25));")
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.28 * rb.r;");
   };
-  const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02, { su: 1 / 9, sv: 1 / 9, rub: true }), aspMat);
+  const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
+    { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right }), aspMat);
   WX.mats = [[aspMat, 0.9, 0.5, 0.55, 0.45], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
   asphalt.receiveShadow = true; scene.add(asphalt);
   const white = layer(PHOTO ? worldShader(std({ color: 0xdcdcd6, roughness: 0.74 }), "diffuseColor.rgb *= mix(0.74, 1.04, fbm(vWP.xz * 1.3)) * mix(0.88, 1.0, fbm(vWP.xz * 11.0));") : std({ color: 0xeeeeee, roughness: 0.6 }), 4);
-  for (const sd of [1, -1]) scene.add(new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.35), sd * (hw - 0.1), 0.026, 0.026), white));
+  // Paint inward from the same boundary used by the server and the 2D map.
+  for (const sd of [1, -1]) {
+    const edge = sd > 0 ? T.left : T.right;
+    scene.add(new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.026, 0.026, { edge1: edge }), white));
+  }
   // start/finish + grid boxes
   {
     const p0 = cl[0], h0 = T.heading[0];
@@ -474,7 +479,8 @@ function buildCircuit() {
     for (const sd of [1, -1]) for (let i = 0; i < n; i++) {
       if (!on[i]) continue;
       const j = (i + 1) % n, c = Math.floor(T.s[i] / 1.6) % 2 ? red : wht;
-      const a0 = offset(cl, i, sd * hw), a1 = offset(cl, i, sd * (hw + kerb)), b0 = offset(cl, j, sd * hw), b1 = offset(cl, j, sd * (hw + kerb));
+      const edge = sd > 0 ? T.left : T.right;
+      const a0 = edge[i], a1 = offset(cl, i, sd * (hw + kerb)), b0 = edge[j], b1 = offset(cl, j, sd * (hw + kerb));
       const v = [[a0, 0.03], [a1, 0.09], [b0, 0.03], [a1, 0.09], [b1, 0.09], [b0, 0.03]];
       if (sd < 0) v.reverse();
       for (const [p, h] of v) { pos.push(p[0], h, -p[1]); col.push(c.r, c.g, c.b); }
@@ -1134,12 +1140,12 @@ function updateFx(cars, dt) {
       }
     }
     // skid marks from the rear tyres while sliding
-    const rx = c.x - ch * 1.95, ry = c.y - sh * 1.95, prev = fx.rear.get(c.id);
+    const rx = c.x + ch * PIV.R[0], ry = c.y + sh * PIV.R[0], prev = fx.rear.get(c.id);
     if (prev) {
       const d = Math.hypot(rx - prev.x, ry - prev.y);
       if ((sliding || (c.brk || 0) > 0.95) && d > 0.25 && d < 6) {
         for (const sd of [1, -1]) {
-          const ox = -sh * 0.8 * sd, oy = ch * 0.8 * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
+          const ox = -sh * PIV.R[2] * sd, oy = ch * PIV.R[2] * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
           _q.setFromAxisAngle(_up, Math.atan2(ry - prev.y, rx - prev.x));
           fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, 1)));
           fx.skidN++;
@@ -1173,6 +1179,13 @@ function updateFx(cars, dt) {
 // ---------------------------------------------------------- the car
 // wheel centres of the NOVA model (game car frame: x forward, y up, z right), used by the pit crews
 const PIV = { F: [NOVA.wheel.FR.x, NOVA.radius, NOVA.wheel.FR.z], R: [NOVA.wheel.RR.x, NOVA.radius, NOVA.wheel.RR.z] };
+// The simulation reports the midpoint between axles. NOVA's origin is 25 cm
+// ahead of it. Keep the rig, onboard cameras and pit crews in the same frame
+// without moving the shared snapshots used by the map.
+const modelOffset = -(PIV.F[0] + PIV.R[0]) / 2;
+function modelPose(c) {
+  return { ...c, x: c.x + modelOffset * Math.cos(c.h), y: c.y + modelOffset * Math.sin(c.h) };
+}
 function loadCar() {
   loadNova((lod) => {
     carProto = true;
@@ -1964,7 +1977,7 @@ function loop(now) {
   if (!v3.built) { if (T) build(); else return; }
 
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
-  const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001));
+  const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001)).map(modelPose);
   if (v3.parade !== !!cars[0]?.victory) {
     v3.parade = !!cars[0]?.victory;
     resetDirector();

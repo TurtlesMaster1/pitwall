@@ -797,11 +797,10 @@ class Car:
         return out
 
     def wheels_lat(self):
-        """Lateral offset (+ = left of the centreline) of each wheel centre, from the car's centre offset and its
-        heading relative to the track."""
-        d = wrap_angle(self.h - track.hd[self.idx])
-        sd, cd = math.sin(d), math.cos(d)
-        return [self.lat + lx * sd + ly * cd
+        """Lateral offset (+ = left of the centreline) of each wheel centre: each wheel's world position projected
+        onto the centreline itself (rotating the car's own offset by the track heading misses the curve in corners)."""
+        c, s = math.cos(self.h), math.sin(self.h)
+        return [track.project(self.x + c * lx - s * ly, self.y + s * lx + c * ly, self.idx, 3)[2]
                 for lx, ly in ((TL_WHEEL_X, TL_WHEEL_Y), (TL_WHEEL_X, -TL_WHEEL_Y),
                                (-TL_WHEEL_X, TL_WHEEL_Y), (-TL_WHEEL_X, -TL_WHEEL_Y))]
 

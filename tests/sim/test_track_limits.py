@@ -100,3 +100,21 @@ def test_telemetry_records_where_the_penalty_was_and_the_laps():
     assert len(t["centerline"]) > 2 and "fastest" in t
     S.SIM._reset_car(car)                # the next race starts clean
     assert car.lap_log == [] and car.viol_log == []
+
+
+def test_wheels_follow_the_curve_in_a_corner():
+    """Each wheel is measured where it really is: on the inside of a corner the wheels ahead and behind sit
+    nearer the line than a straight-track shortcut says, on the outside further out."""
+    car = _car_on_track()
+    i = max(range(S.track.n), key=lambda i: abs(S.track.k[i]))     # tightest corner
+    out = -1.0 if S.track.k[i] > 0 else 1.0                            # left turn: the outside is on the right
+    car.idx, car.s = i, S.track.s[i]
+    for side, lat, off in ((-out, 8.55, False), (out, 8.46, True)):
+        _place(car, side * lat)
+        for lx, ly, w in zip((1, 1, -1, -1), (1, -1, 1, -1), car.wheels_lat()):
+            c, s = math.cos(car.h), math.sin(car.h)
+            wx = car.x + c * lx * S.TL_WHEEL_X - s * ly * S.TL_WHEEL_Y
+            wy = car.y + s * lx * S.TL_WHEEL_X + c * ly * S.TL_WHEEL_Y
+            assert math.isclose(w, S.track.global_project(wx, wy)[2], abs_tol=0.01)
+        _tick(car)
+        assert car.off_track is off, (side, lat)

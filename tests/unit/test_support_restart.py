@@ -40,3 +40,12 @@ def test_missing_scripts_still_end_empty_race(tmp_path):
     d.S.SIM.clock = lambda: 3161
     d.update()
     d.results.assert_called_once()
+
+
+def test_only_a_call_for_this_race_ends_it(tmp_path):
+    d = restored_race(tmp_path)
+    d.check_call(None)
+    d.check_call({"job": "older"})
+    d.results.assert_not_called()
+    d.check_call({"job": "job"})
+    d.results.assert_called_once()

@@ -23,6 +23,7 @@ from race.director import DIVISION_QUALI_WAIT_S, LIGHTS_S, QUALI_RUNOFF_S, Direc
 NAME = os.environ.get("PITWALL_TIER", "F2")
 SERIES = "f3" if NAME == "F3" else "race_b"
 JOB = "job.json"
+CALL = "call.json"      # {"job": id}: the race server wants that race classified now
 QUALI_JOB_MAX_S = QUALI_RUNOFF_S + DIVISION_QUALI_WAIT_S + 60.0   # after the flag: give up waiting for the grid
 
 
@@ -180,6 +181,16 @@ class SupportDirector(Director):
             "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)]})
         S.event("grid", "%s %s: %d teams race alongside the Grand Prix" % (NAME.upper(), slot["race_id"], len(self.lineup)))
         self.save()
+
+    def call_race(self):
+        """The next session is due: classify the race as it stands."""
+        self.S.event("flag", "CHEQUERED FLAG: %s is called, the next session is starting" % NAME)
+        self.results()
+
+    def check_call(self, call):
+        """Has the race server called this race? (An old call names another job.)"""
+        if self.phase == "race" and self.job and (call or {}).get("job") == self.job.get("id"):
+            self.call_race()
 
     def late_join(self, owner, path):
         """A team whose script showed up after the grid formed (or a restart): onto the back of the grid or the track."""

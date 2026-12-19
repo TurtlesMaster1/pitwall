@@ -3679,6 +3679,14 @@ def divisions_racing():
     return any(live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) < 30 for live in (RB_LIVE, F3_LIVE))
 
 
+def call_divisions():
+    """Qualifying can't wait any longer: have the F2 and F3 races still running classified now, so their results count."""
+    from race import support as RB
+    for directory, live in ((SUPPORT_DIR, RB_LIVE), (F3_DIR, F3_LIVE)):
+        if live.get("phase") in ("grid", "race") and live.get("job"):
+            save_json(os.path.join(directory, RB.CALL), {"job": live["job"]})
+
+
 def division_times():
     """F2's and F3's qualifying times, or None while one of them is still running its last laps."""
     times = {}
@@ -3765,9 +3773,9 @@ def scan_support():
             job = load_json(os.path.join(DATA_DIR, RB.JOB), None)
             if job and job.get("id") != (d.job or {}).get("id") and time.time() - job.get("created", 0) < 1800:
                 if d.phase == "race":          # still racing the last one (it ran long): classify it as it stands
-                    event("flag", "CHEQUERED FLAG: Race B is called, the next session is starting")
-                    d.results()
+                    d.call_race()
                 d.start_job(job)
+            d.check_call(load_json(os.path.join(DATA_DIR, RB.CALL), None))
             if d.phase in ("quali", "grid", "race"):
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
                     path = bot_path(owner)
@@ -5283,6 +5291,7 @@ def main():
         if SUPPORT_ON:
             SIM.director.on_quali = rb_quali
             SIM.director.on_divisions_racing = divisions_racing
+            SIM.director.on_call_divisions = call_divisions
             SIM.director.on_division_times = division_times
         from trackgen import track_name
         renamed = SIM.director.store.rename_tracks(track_name)   # venue names changed 2026-12-03: past races too

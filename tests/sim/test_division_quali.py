@@ -4,7 +4,7 @@ import tempfile
 import types
 
 import server as S
-from race.director import DIVISION_QUALI_WAIT_S, DIVISION_RACE_WAIT_S, QUALI_RUNOFF_S, Director
+from race.director import DIVISION_CALL_S, DIVISION_QUALI_WAIT_S, DIVISION_RACE_WAIT_S, QUALI_RUNOFF_S, Director
 from race.store import Store
 from race.support import SupportDirector
 from tests.sim.test_race_weekend import FakeClock, build_teams
@@ -114,6 +114,54 @@ def test_qualifying_waits_for_the_other_races():
     clock.t += 2.0                                               # ...but not forever
     d.update()
     assert d.phase == "quali"
+
+
+def test_a_late_race_is_called_and_still_promotes(monkeypatch):
+    """F3 outlasts the wait: it is called, and qualifying starts on its result, so F2's podium isn't held back a round."""
+    monkeypatch.setattr("race.director.RACE_TEAMS", 1)
+    tmp = tempfile.mkdtemp()
+    results(tmp, 1, ["ace"])
+    results(tmp, 2, ["cat"])
+    d, clock, calls = weekend(tmp, dict(ace=1, cat=2, bee=3, dog=3))
+    called = []
+    d.on_call_divisions = lambda: called.append(clock.t)
+    calls["racing"] = True
+    clock.t += DIVISION_RACE_WAIT_S - 1.0
+    d.update()
+    assert not called
+    clock.t += 2.0
+    d.update()
+    d.update()
+    assert len(called) == 1 and d.phase == "break"               # called once; its result isn't in yet
+    results(tmp, 3, ["bee", "dog"])
+    calls["racing"] = False
+    d.update()
+    assert d.phase == "quali"
+    assert d.levels["cat"] == 1 and d.levels["ace"] == 2
+
+
+def test_a_race_that_ignores_the_call_does_not_block_qualifying():
+    tmp = tempfile.mkdtemp()
+    d, clock, calls = weekend(tmp, dict(ace=1, bee=1, cat=2, dog=3))
+    d.on_call_divisions = lambda: None
+    calls["racing"] = True
+    clock.t += DIVISION_RACE_WAIT_S + DIVISION_CALL_S - 1.0
+    d.update()
+    assert d.phase == "break"
+    clock.t += 2.0
+    d.update()
+    assert d.phase == "quali"
+
+
+def test_only_races_still_running_are_called(monkeypatch, tmp_path):
+    for name, tier in (("SUPPORT_DIR", "f2"), ("F3_DIR", "f3")):
+        (tmp_path / tier).mkdir()
+        monkeypatch.setattr(S, name, str(tmp_path / tier))
+    monkeypatch.setattr(S, "RB_LIVE", dict(phase="results", job="r0-grid-1"))
+    monkeypatch.setattr(S, "F3_LIVE", dict(phase="race", job="r0-grid-2"))
+    S.call_divisions()
+    assert not (tmp_path / "f2" / "call.json").exists()
+    assert json.loads((tmp_path / "f3" / "call.json").read_text()) == {"job": "r0-grid-2"}
 
 
 def test_first_session_is_shared_and_seeds_the_divisions(monkeypatch):

@@ -1,6 +1,7 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
 import { S, on, interpCars, renderTime, select, local } from "./store.js";
+import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
 import { gestures } from "./gestures.js";
@@ -35,6 +36,7 @@ export function setMap(onoff) {
   setLidarCar(onoff && S.opts.lidar ? S.selected : null);
   if (onoff) {
     view.fitted = false;
+    view.follow = null;
     if (frameId === null) frameId = requestAnimationFrame(frame);
   } else {
     if (frameId !== null) cancelAnimationFrame(frameId);
@@ -178,21 +180,25 @@ function drawTrack(ctx, z) {
 // current viewport at native resolution and draw changing pit colours on top.
 function drawBackdrop({ w, h, dpr }) {
   const { cx, cy, z } = view;
+  // A margin lets the map scroll with the bot without repainting the
+  // entire circuit every frame. Keep the normal overview at its old size.
+  const pad = view.follow != null ? 112 : 0;
   const b = backdrop;
   if (!b || b.paths !== paths || b.w !== w || b.h !== h || b.dpr !== dpr ||
-      b.cx !== cx || b.cy !== cy || b.z !== z) {
+      b.pad !== pad || b.z !== z || Math.abs(cx-b.cx)*z > pad || Math.abs(cy-b.cy)*z > pad) {
     const layer = b?.layer || document.createElement("canvas");
-    if (layer.width !== canvas.width) layer.width = canvas.width;
-    if (layer.height !== canvas.height) layer.height = canvas.height;
+    const extra = Math.ceil(pad * dpr * 2);
+    if (layer.width !== canvas.width + extra) layer.width = canvas.width + extra;
+    if (layer.height !== canvas.height + extra) layer.height = canvas.height + extra;
     const g = layer.getContext("2d", { alpha: false });
     g.resetTransform();
     g.fillStyle = pal.bg; g.fillRect(0, 0, layer.width, layer.height);
-    setWorldTransform(g, dpr, w, h, cx, cy, z);
+    setWorldTransform(g, dpr, w + pad*2, h + pad*2, cx, cy, z);
     drawTrack(g, z);
-    backdrop = { layer, paths, w, h, dpr, cx, cy, z };
+    backdrop = { layer, paths, w, h, dpr, cx, cy, z, pad };
   }
   ctx.resetTransform();
-  ctx.drawImage(backdrop.layer, 0, 0);
+  ctx.drawImage(backdrop.layer, ((backdrop.cx-cx)*z-pad)*dpr, ((cy-backdrop.cy)*z-pad)*dpr);
   setWorldTransform(ctx, dpr, w, h, cx, cy, z);
   ctx.lineJoin = "round"; ctx.lineCap = "round";
   const px = 1 / z;
@@ -328,22 +334,33 @@ function setWorldTransform(ctx, dpr, w, h, cx, cy, z, rot = 0, oy = 0.5) {
   ctx.translate(-cx, -cy);
 }
 
+function drawMapReadout(ctx, sel, d) {
+  const m = ctx.getTransform(), scale = canvas.width / canvas.clientWidth;
+  const x = (m.a*sel.x + m.e)/scale, y = (m.d*sel.y + m.f)/scale;
+  drawDecisionReadout(ctx, d, x, y + (Math.sin(sel.h) < 0 ? -86 : 38), scale);
+}
+
 function renderScene(ctx, z, cars, now, dt, focus, real) {
   drawSkids(ctx, z, now);
   const k = real ? 1 : Math.max(1, 15 / (CAR_L * z));
   const sel = cars.find((c) => c.id === S.selected);
   if (S.opts.lidar && sel && S.quality !== "low") drawLidar(ctx, sel, z);   // Low quality: the server sends no lidar
+  const decision = decisionFor(sel);
+  if (decision) {
+    const m = ctx.getTransform(), dpr = canvas.width / canvas.clientWidth;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawDecision(ctx, sel, cars, decision, (x, y) =>
+      [(m.a*x + m.c*y + m.e)/dpr, (m.b*x + m.d*y + m.f)/dpr]);
+    ctx.restore();
+  }
   // draw boxed/pit cars first, then track cars, S.selected on top
   const order = cars.slice().sort((a, b) => (a.id === S.selected) - (b.id === S.selected) || (a.st === "track") - (b.st === "track"));
   for (const c of order) drawCar(ctx, c, k, c.id === S.selected);
   drawSparks(ctx, dt);
   if (S.opts.hitbox) for (const c of cars) drawHitbox(ctx, c, z);
+  if (decision) drawMapReadout(ctx, sel, decision);
 }
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
 let lastFrame = performance.now();
 function frame(now) {
   if (!active) return;
@@ -366,6 +383,24 @@ function frame(now) {
   const W = fitCanvas(canvas);
   // The phone HUD also changes the usable canvas height without a window resize.
   if (!view.fitted || (!view.user && backdrop && backdrop.h !== W.h)) fitView();
+  const selected = cars.find(c => c.id === S.selected);
+  if (inspecting(selected)) {
+    if (view.follow !== selected.id) {
+      view.follow = selected.id;
+      view.detached = false;
+      view.user = false;
+    }
+    if (!view.detached) {
+      const room = W.w > 1024 ? W.w - 720 : W.w;
+      if (!view.user) view.z = clamp(Math.min(room, W.h) / 125, 3, 8);
+      const lead = Math.min(22, selected.v * .27);
+      view.cx = selected.x + lead*Math.cos(selected.h) + (W.w > 1024 ? 54/view.z : 0);
+      view.cy = selected.y + lead*Math.sin(selected.h);
+    }
+  } else if (view.follow != null) {
+    view.follow = null;
+    if (!view.detached) fitView();
+  }
   drawBackdrop(W);
   renderScene(ctx, view.z, cars, now, dt, null, false);
 }
@@ -378,7 +413,7 @@ function zoomAt(k, mx, my) {   // (mx, my): screen point relative to the canvas 
   view.user = true;
 }
 gestures(canvas, {
-  drag(dx, dy) { view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true; },
+  drag(dx, dy) { view.detached = true; view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true; },
   pinch(k, x, y, dx, dy) {
     const r = canvas.getBoundingClientRect();
     view.cx -= dx / view.z; view.cy += dy / view.z;
@@ -400,7 +435,7 @@ canvas.addEventListener("wheel", (e) => {
   const r = canvas.getBoundingClientRect();
   zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
 }, { passive: false });
-canvas.addEventListener("dblclick", () => { if (paths) fitView(); });
+canvas.addEventListener("dblclick", () => { if (paths) { view.detached = true; fitView(); } });
 // refit on resize, but a phone's browser bars sliding in and out must not throw away the user's zoom
 let lastW = innerWidth;
 window.addEventListener("resize", () => { if (paths && (!view.user || innerWidth !== lastW)) view.fitted = false; lastW = innerWidth; });

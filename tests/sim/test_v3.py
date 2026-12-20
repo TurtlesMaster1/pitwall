@@ -112,6 +112,20 @@ def test_no_promotion_for_a_podium_too_far_behind(tmp_path):
     new = allocate(directory, "two", list("abcdef"), 2, state)
     assert new["changes"] == dict(c=1, d=1, a=2, b=2)            # F2 ran within 10% of F1's distance: they swap
     assert new["teams"]["e"] == new["teams"]["f"] == 3
+def test_late_f3_does_not_hold_up_f2(tmp_path):
+    directory = str(tmp_path)
+    ranked = list("abcdef")
+    state = allocate(directory, "one", ranked, 2, {})
+    for sub, order in zip(("", "support"), ("ab", "cd")):
+        rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate(order[0]+order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "two", ranked, 2, state)    # F3 is still racing "one"
+    assert state["changes"] == dict(c=1, b=2)
+    rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate("eef")]
+    Store(str(tmp_path / "f3")).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "three", ranked, 2, state)
+    assert state["changes"] == dict(e=2, d=3)
+    assert [job["id"] for job in state["pending"]] == ["two", "three"]
 
 
 def test_division_points_keep_old_results(tmp_path):

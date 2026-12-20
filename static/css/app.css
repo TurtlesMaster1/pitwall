@@ -660,6 +660,8 @@ a.rc:hover { border-color: var(--line-3); }
 .bc__gfx { display: inline-flex; align-items: center; justify-content: center; position: relative; margin-left: 4px; border-left: 1px solid var(--hair); }
 .bc__gfx .ic { width: 16px; height: 16px; }
 .bc__gfx.is-custom::after, .bc__msnd[data-gfx].is-custom::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); }
+.gfx { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.gfx [data-res]:disabled { opacity: .4; cursor: default; }
 .gfx__q { grid-template-columns: minmax(0, 1fr); }
 .gfx__ticks { display: flex; justify-content: space-between; margin: -6px 0 4px; font-size: var(--fs-12); }
 .gfx__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-13); }
@@ -700,6 +702,7 @@ a.rc:hover { border-color: var(--line-3); }
   padding: 10px 10px 10px 16px; border-radius: var(--r-3); border: 1px solid var(--ink-3); background: var(--glass-strong); box-shadow: var(--shadow-glass);
   font-size: var(--fs-14); max-width: min(720px, calc(100vw - 24px)); }
 .verify-strip[hidden] { display: none; }
+.verify-strip:has([data-dismiss-email]) { width: max-content; }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
 
 /* Race HUD layout editor. Keep the live panels visible while adjusting them. */
@@ -848,7 +851,7 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .auth-form p, .first-drive p { margin: 0; }
 .auth-form .input { font-size: var(--fs-16); width: 100%; }
 .auth-form [data-g] { display: flex; justify-content: center; min-height: 44px; }
-.auth-form [data-gor], .auth-form [data-gnote] { text-align: center; font-size: var(--fs-13); }
+.auth-form [data-gor], .auth-form [data-gnote], .auth-form [data-email-note] { text-align: center; font-size: var(--fs-13); }
 .auth-form [data-gnote]:empty { display: none; }
 .first-drive fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .first-drive legend { padding: 0; font-size: var(--fs-16); font-weight: var(--fw-bold); }
@@ -906,3 +909,31 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
   .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
 }
 .first-drive .btn--primary, .auth-form .btn--primary { min-height: 44px; }
+
+/* Private bot inspector inside the selected-car card. */
+.decision-toggle, .decision-data { font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.decision-toggle { display:flex; justify-content:space-between; align-items:center; padding:7px 10px; color:inherit; background:var(--ink-2); border:1px solid var(--line-2); border-radius:6px; cursor:pointer; }
+.decision-toggle[aria-pressed="true"] { color:#55edaa; border-color:#55edaa66; }
+.decision-data { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.decision-data strong, .decision-data small { grid-column:1/-1; overflow-wrap:anywhere; }
+.decision-data span { color:var(--text-2); font-size:12px; }
+.decision-data b { display:block; color:var(--text); font-size:13px; }
+.decision-data small { color:#c8a3ff; }
+
+.preview-cars { display: none; }
+@media (max-width: 1024px) {
+  .watch-team { display: flex; gap: 6px; padding: 6px; }
+  .watch-team button { flex: 1; min-height: 42px; }
+  .watch-team button[aria-pressed="true"] { color: var(--good); border-color: currentColor; }
+
+  .preview-cars:not([hidden]) {
+    position: absolute; top: var(--panel-top); left: var(--live-left); max-width: calc(100% - 24px);
+    display: flex; align-items: center; gap: 4px; padding: 4px; width: 272px;
+    font-size: 12px; background: var(--glass-strong); z-index: var(--z-banner);
+  }
+  .preview-cars :is(select,button,a) { font: inherit; color: var(--text); cursor: pointer; padding: 0 5px; white-space: nowrap; }
+  .preview-cars :is(select,button) { min-height: 32px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--ink-2); }
+  .preview-cars select { flex: 1; min-width: 0; }
+  .bc:has(.preview-cars:not([hidden])) .bc__mlock { top: calc(100% + 54px); }
+  .bc:has(.bc__cam.is-open) .preview-cars { visibility: hidden; }
+}

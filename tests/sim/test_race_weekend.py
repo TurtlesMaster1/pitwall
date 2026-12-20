@@ -181,7 +181,7 @@ def test_quali_lap_started_just_before_the_flag_counts():
     c.laps, c.last_lap, c.lap_start = c.laps + 1, now - c.lap_start, now
     S.SIM.t += dt_
     d.on_step()
-    assert d.quali.get("a#1") == pytest.approx(80.0 + 0.5 * dt_)
+    assert d.quali.get("a#1") == pytest.approx(80.0 + 0.5 * dt_, abs=1e-3)   # quali times are kept to the ms
 
 
 def test_restart_after_the_flag_still_classifies():

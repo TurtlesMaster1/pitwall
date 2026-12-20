@@ -23,7 +23,8 @@ BOT_WAKE_S = 90.0            # parked bot processes restart this long before qua
 QUALI_NOW_S = 60             # race control starting qualifying early: the bots get this long to come back
 BOOT_PARK_S = 20.0           # after a (re)start in a break: park the bots the boot loaded, once they've all come up
 RACE_TEAMS = int(os.environ.get("PITWALL_RACE_TEAMS", "11"))   # capacity of each of the first two divisions
-DIVISION_RACE_WAIT_S = 300.0    # qualifying waits this long for an F2 or F3 race that is still running
+DIVISION_RACE_WAIT_S = 300.0    # qualifying waits this long for an F2 or F3 race that is still running, then calls it
+DIVISION_CALL_S = 20.0          # a called race gets this long to save its result: promotions need all three
 DIVISION_QUALI_WAIT_S = 30.0    # the grid waits this much past the run-off for the other divisions' times
 
 
@@ -56,6 +57,7 @@ class Director:
         self.last_results = None
         self.pending = {}           # owner -> script path: joins at the next qualifying
         self.levels = {}            # owner -> division (1, 2, 3) this weekend
+        self.called = None          # race_id whose qualifying called the F2 and F3 races still running
         self.split_quali = False    # this qualifying runs per division (False: one session that seeds them)
         self.weather_cells = weather_cells   # tests: force a rain script [(start_s, dur_s, peak)]
         self.rain_chance = rain_chance
@@ -152,7 +154,7 @@ class Director:
                 self.wake_bots()
             if self.slot and self.revealed == self.slot["race_id"]:
                 due = max(self.slot["quali_at"], getattr(self, "requali_at", 0.0))
-                if now >= due and not (now < due + DIVISION_RACE_WAIT_S and self.divisions_racing()):
+                if now >= due and not self.wait_for_divisions(now, due):
                     self.start_quali()
         elif self.phase == "quali":
             if self.quali_over():
@@ -198,6 +200,24 @@ class Director:
         """F2 or F3 are still racing the last round: their teams can't qualify yet, and their result moves teams."""
         hook = getattr(self, "on_divisions_racing", None)
         return bool(getattr(self, "divisions", False) and hook is not None and hook())
+
+    def wait_for_divisions(self, now, due):
+        """Hold qualifying while F2 or F3 still race. Past the limit their race is called, and qualifying still waits for
+        that result: start_quali promotes on all three, so one missing result would hold every team back a round."""
+        if not self.divisions_racing():
+            return False
+        if now < due + DIVISION_RACE_WAIT_S:
+            return True
+        hook = getattr(self, "on_call_divisions", None)
+        if hook is None:
+            return False
+        if self.called != self.slot["race_id"]:
+            self.called = self.slot["race_id"]
+            try:
+                hook()
+            except Exception:
+                self.S.traceback.print_exc()
+        return now < due + DIVISION_RACE_WAIT_S + DIVISION_CALL_S
 
     def division_times(self):
         """F2's and F3's qualifying times, {} if only this session ran, None while one of them is still running."""
@@ -251,7 +271,10 @@ class Director:
         if self.phase == "quali":
             started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
             ok = lt is not None and c.flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
+            if ok:
+                lt = round(lt, 3)              # laps are whole ticks: drop the float noise so equal laps tie exactly
             if ok and lt < self.quali.get(c.name, 1e9):
+                self.quali.pop(c.name, None)   # re-insert: self.quali stays in the order the times were set (tie-break)
                 self.quali[c.name] = lt
                 S.event("quali", "QUALI %s: %s" % (c.name, S.fmt_time(lt)), car=c.id)
             elif lt is not None and self.lap_bad.get(c.id):
@@ -495,9 +518,10 @@ class Director:
             teams = {}
             for c in sim.cars.values():
                 teams.setdefault(c.owner, []).append(c)
+            first = {name: i for i, name in enumerate(self.quali)}   # equal times: whoever set it first
             def key(owner):
                 lead = min(teams[owner], key=lambda c: c.num)
-                return (self.quali.get(lead.name, 1e9), lead.slot)
+                return (self.quali.get(lead.name, 1e9), first.get(lead.name, 0), lead.slot)
             ranked = sorted(teams, key=key)
             if getattr(self, "divisions", False):
                 if not self.split_quali:

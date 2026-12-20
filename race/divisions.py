@@ -51,10 +51,14 @@ def allocate(directory, rid, ranked, capacity, previous):
     stores = [Store(os.path.join(directory, sub)) for sub in ("", "support", "f3")]
     for job in previous.get("pending", []):
         results = {tier: stores[tier-1].load_race(job["id"], "results") for tier in job["tiers"]}
-        if all(results.values()):
-            teams = advance(teams, results, capacity)
-        else:
-            pending.append(job)
+        done = list(job.get("done", []))
+        # A division moves once its own result and the one above it are in: a long F3 race doesn't hold up F2
+        for tier in job["tiers"]:
+            if tier not in done and results[tier] and results.get(tier - 1, True):
+                teams = advance(teams, {t: results[t] for t in (tier - 1, tier) if t in results}, capacity, (tier,))
+                done.append(tier)
+        if len(done) < len(job["tiers"]):
+            pending.append(dict(job, done=done))
     before = previous.get("teams", {})
     if not teams:
         teams = {name: min(3, 1 + i // capacity) for i, name in enumerate(ranked)}

@@ -15,9 +15,18 @@ export const PRESETS = [
   { key: "high", name: "High", resolution: 1.25, shadows: true, ao: true, bloom: true, shadowRes: 4096, smaa: true },
   { key: "ultra", name: "Ultra", resolution: 1.5, shadows: true, ao: true, bloom: true, shadowRes: 8192, smaa: true },
   { key: "photo", name: "Photo", resolution: 1, shadows: true, ao: true, bloom: true, shadowRes: 4096, smaa: true, photo: true },
-  { key: "hyper", name: "Hyper", resolution: 1.2, shadows: true, ao: true, bloom: true, shadowRes: 4096, smaa: true, photo: true },
+  // Match Ultra's render and shadow resolution while keeping Hyper's photo scene and effects.
+  { key: "hyper", name: "Hyper", resolution: 1.5, shadows: true, ao: true, bloom: true, shadowRes: 8192, smaa: true, photo: true },
 ];
-const DEFAULTS = { preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
+// Fit UHD within the device limits without stretching the circuit on phones
+// or ultrawide displays. The stage is measured in CSS pixels, independent of DPR.
+export function uhdSize(width, height, limit = 3840) {
+  const landscape = width >= height;
+  const scale = Math.min((landscape ? 3840 : 2160) / width,
+    (landscape ? 2160 : 3840) / height, limit / Math.max(width, height));
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+const DEFAULTS = { uhd: false, preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
 
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get(KEY) || "{}")); } catch { return { ...DEFAULTS }; }
@@ -32,13 +41,20 @@ export function sceneMode(query) {
   return p.photo ? p.key : "standard";
 }
 /** Whether any switch or the resolution differs from what the active preset set. */
-export const customised = () => { const p = preset(); return ["resolution", "shadows", "ao", "bloom"].some((k) => prefs[k] !== p[k]); };
+export const customised = () => { const p = preset(); return prefs.uhd || ["resolution", "shadows", "ao", "bloom"].some((k) => prefs[k] !== p[k]); };
 
 const watchers = new Set();
 /** Call fn whenever a graphics setting changes. -> unsubscribe */
 export function onGraphics(fn) { watchers.add(fn); return () => watchers.delete(fn); }
 const notify = () => watchers.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 const save = () => local.set(KEY, JSON.stringify(prefs));
+
+// Upgrade the untouched Hyper defaults saved by earlier versions without
+// overwriting users who changed a graphics setting themselves.
+if (prefs.preset === "hyper" && prefs.resolution === 1.2 && prefs.shadows && prefs.ao && prefs.bloom) {
+  prefs.resolution = preset().resolution;
+  save();
+}
 
 export function setGraphicsPref(k, v) {
   prefs[k] = v;
@@ -49,7 +65,7 @@ export function setGraphicsPref(k, v) {
 export function setPreset(key) {
   const p = PRESETS.find((x) => x.key === key);
   if (!p) return;
-  Object.assign(prefs, { preset: p.key, resolution: p.resolution, shadows: p.shadows, ao: p.ao, bloom: p.bloom });
+  Object.assign(prefs, { uhd: false, preset: p.key, resolution: p.resolution, shadows: p.shadows, ao: p.ao, bloom: p.bloom });
   save();
   notify();
 }

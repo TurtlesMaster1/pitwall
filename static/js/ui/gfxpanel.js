@@ -5,11 +5,11 @@ import { prefs, setGraphicsPref, resetGraphics, onGraphics, PRESETS, preset, set
 import { icon } from "./components.js";
 import { act } from "../track.js";
 
-const TOGGLES = [["shadows", "Shadows"], ["ao", "Ambient occlusion"], ["bloom", "Bloom"]];
+const TOGGLES = [["uhd", "4K rendering"], ["shadows", "Shadows"], ["ao", "Ambient occlusion"], ["bloom", "Bloom"]];
 const isDefault = () => prefs.preset === "medium" && !customised();
 const presetIdx = () => Math.max(0, PRESETS.findIndex((p) => p.key === prefs.preset));
 const presetFill = (i) => i / (PRESETS.length - 1) * 100 + "%";
-const presetLabel = () => preset().name + (customised() ? " · custom" : "");
+const presetLabel = () => preset().name + (prefs.uhd ? " · 4K" : customised() ? " · custom" : "");
 
 /** Paint a settings button (an element with [data-gfx]) for the current state. */
 export function paintGfxBtn(b) {
@@ -38,9 +38,9 @@ export function toggleGfxPanel(anchor, host) {
     <div class="gfx__row"><span>Quality</span><b data-presetv>${presetLabel()}</b></div>
     <label class="slider gfx__q"><input type="range" min="0" max="${PRESETS.length - 1}" step="1" data-preset value="${pi}" style="--fill:${presetFill(pi)}" aria-label="Quality preset" aria-valuetext="${preset().name}"></label>
     <div class="gfx__ticks muted" aria-hidden="true">${PRESETS.map((p) => `<span>${p.name}</span>`).join("")}</div>
-    <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${(res - 50) / 100 * 100}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
+    <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${res - 50}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
     ${TOGGLES.map(([k, n]) => `<div class="gfx__row"><span>${n}</span><label class="sw"><input type="checkbox" data-k="${k}"${prefs[k] ? " checked" : ""} aria-label="${n}"><i></i></label></div>`).join("")}
-    <p class="snd__hint muted">Hyper adds camera focus and wet track reflections. It needs a powerful GPU. Switching to or from Photo or Hyper reloads the view. Stream quality stays the same.</p>`;
+    <p class="snd__hint muted">4K locks the 3D render size up to 3840 × 2160 and can lower frame rate. Turn it off for adaptive resolution. Switching to or from Photo or Hyper reloads the view.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
   const resInput = el.querySelector("[data-res]"), resVal = el.querySelector("[data-resv]");
@@ -64,11 +64,13 @@ export function toggleGfxPanel(anchor, host) {
     qInput.value = i; qInput.style.setProperty("--fill", presetFill(i)); qInput.setAttribute("aria-valuetext", preset().name);
     qVal.textContent = presetLabel();
     resInput.value = Math.round(prefs.resolution * 100);
-    resVal.textContent = resInput.value + "%";
+    resInput.disabled = prefs.uhd;
+    resVal.textContent = prefs.uhd ? "4K" : resInput.value + "%";
     resInput.style.setProperty("--fill", (resInput.value - 50) / 100 * 100 + "%");
     TOGGLES.forEach(([k]) => { el.querySelector(`[data-k="${k}"]`).checked = prefs[k]; });
     paintGfxBtn(anchor);
   }
+  repaint();
   // beside the button: above it when it's low on the screen (camera bar), below when high (phone strip)
   const r = anchor.getBoundingClientRect(), w = Math.min(300, innerWidth - 24);
   el.style.width = w + "px";

@@ -30,7 +30,7 @@ const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
   ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"],
 ];
-const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4 };
+const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4, inter: 0x38c96b, wet: 0x3d8bff };
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 // Photo: the photoreal look (js/three/photoreal.js) - PBR ground built from procedural blade / aggregate textures
 // (grass blades around the action, packed-aggregate asphalt, gravel), leaf-card trees with light transmission, a sky

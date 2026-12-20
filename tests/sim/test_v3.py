@@ -102,6 +102,22 @@ def test_divisions(tmp_path):
     assert allocate(directory, "two", ranked, 3, new) == new
 
 
+def test_late_f3_does_not_hold_up_f2(tmp_path):
+    directory = str(tmp_path)
+    ranked = list("abcdef")
+    state = allocate(directory, "one", ranked, 2, {})
+    for sub, order in zip(("", "support"), ("ab", "cd")):
+        rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate(order[0]+order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "two", ranked, 2, state)    # F3 is still racing "one"
+    assert state["changes"] == dict(c=1, b=2)
+    rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate("eef")]
+    Store(str(tmp_path / "f3")).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "three", ranked, 2, state)
+    assert state["changes"] == dict(e=2, d=3)
+    assert [job["id"] for job in state["pending"]] == ["two", "three"]
+
+
 def test_division_points_keep_old_results(tmp_path):
     store = Store(str(tmp_path))
     for i in (1, 2):

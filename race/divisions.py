@@ -18,14 +18,14 @@ def fast_enough(row, above):
     return mine is None or best is None or best / mine >= CLASSIFIED_FRACTION
 
 
-def advance(teams, results, capacity):
-    """Apply all three results simultaneously. Team order uses its best placed car."""
+def advance(teams, results, capacity, promote=(2, 3)):
+    """Only promote the requested tiers. The tier above supplies pace and relegation order."""
     updated = teams.copy()
     finish = {}
     for tier, result in results.items():
         rows = result.get("rows", [])
         finish[tier] = list(dict.fromkeys(row["owner"] for row in rows))
-        if tier > 1:
+        if tier > 1 and tier in promote:
             above = (results.get(tier - 1) or {}).get("rows") or []
             for row in rows:
                 owner = row["owner"]
@@ -55,7 +55,8 @@ def allocate(directory, rid, ranked, capacity, previous):
         # A division moves once its own result and the one above it are in: a long F3 race doesn't hold up F2
         for tier in job["tiers"]:
             if tier not in done and results[tier] and results.get(tier - 1, True):
-                teams = advance(teams, {t: results[t] for t in (tier - 1, tier) if t in results}, capacity, (tier,))
+                pair = {t: results[t] for t in (tier - 1, tier) if t in results}
+                teams = advance(teams, pair, capacity, promote=(tier,))
                 done.append(tier)
         if len(done) < len(job["tiers"]):
             pending.append(dict(job, done=done))

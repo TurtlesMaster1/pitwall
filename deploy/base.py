@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -26,6 +27,26 @@ def fetch():
     return git("rev-parse", "refs/heads/main").decode().strip()
 
 
+def check_divisions():
+    """Run in a fresh interpreter in the candidate checkout, with disposable race data."""
+    sys.path.insert(0, str(Path.cwd()))
+    from race.divisions import allocate
+    from race.store import Store
+
+    # The first grid only seeds divisions. The next one has results to process.
+    with tempfile.TemporaryDirectory() as data:
+        teams = [f"team{i}" for i in range(27)]
+        first = allocate(data, "one", teams, 11, {})
+        for tier, directory in enumerate(("", "support", "f3"), 1):
+            owners = [name for name in teams if first["teams"][name] == tier]
+            rows = [dict(owner=name, pos=i, classified=True, laps=10, time=600 + i)
+                    for i, name in enumerate(owners, 1)]
+            Store(Path(data) / directory).save_race("one", "results", {"rows": rows})
+        second = allocate(data, "two", teams, 11, first)
+        if sorted(second["teams"].values()) != [1] * 11 + [2] * 11 + [3] * 5:
+            raise RuntimeError("Expected 11, 11 and 5 teams on the second grid")
+
+
 def stage(revision, dest):
     # Export only committed files. Never mix an old release's modules into the new one.
     with tempfile.TemporaryFile(dir=ROOT) as archive:
@@ -40,6 +61,8 @@ def stage(revision, dest):
     subprocess.run([ROOT / "venv/bin/python", "-I", "-m", "compileall", "-q", "server.py",
                     "runner.py", "runner_core.py", "botapi", "markets", "race", "trackgen"],
                    cwd=dest, check=True, timeout=60)
+    subprocess.run([ROOT / "venv/bin/python", "-I", Path(__file__).resolve(), "--check-divisions"],
+                   cwd=dest, check=True, timeout=15)
     (dest / ".revision").write_text(revision + "\n")
 
 
@@ -69,10 +92,14 @@ def healthy():
                 state = snapshot(prefix)
                 if not isinstance(state.get("cars"), list) or not state.get("phase"):
                     raise ValueError("Incomplete snapshot")
+                if prefix in DIVISIONS and state["phase"] == "race" and not state["cars"]:
+                    raise ValueError(f"Waiting for cars in {prefix or 'F1'}")
                 if not prefix:
                     tick = state["t"]
+                    # Director.idle() stops physics without setting the manual pause flag.
+                    idle = state["phase"] in ("overnight", "break", "results")
                     paused = state.get("paused")
-            if first_tick is not None and (paused or tick > first_tick):
+            if first_tick is not None and (idle or paused or tick > first_tick):
                 return
             first_tick = tick
         except (OSError, ValueError, KeyError) as error:
@@ -127,4 +154,9 @@ def deploy(revision):
 
 
 if __name__ == "__main__":
-    deploy(fetch())
+    if sys.argv[1:] == ["--check-divisions"]:
+        check_divisions()
+    elif len(sys.argv) == 1:
+        deploy(fetch())
+    else:
+        raise SystemExit("usage: pitwall-deploy.py [--check-divisions]")

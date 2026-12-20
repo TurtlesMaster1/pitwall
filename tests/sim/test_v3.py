@@ -112,6 +112,28 @@ def test_no_promotion_for_a_podium_too_far_behind(tmp_path):
     new = allocate(directory, "two", list("abcdef"), 2, state)
     assert new["changes"] == dict(c=1, d=1, a=2, b=2)            # F2 ran within 10% of F1's distance: they swap
     assert new["teams"]["e"] == new["teams"]["f"] == 3
+
+
+def test_late_f3_cannot_reopen_a_rejected_f2_promotion(tmp_path):
+    def finish(sub, owner, seconds):
+        row = dict(owner=owner, pos=1, classified=True, laps=10, time=seconds)
+        Store(tmp_path / sub).save_race("one", "results", {"rows": [row]})
+
+    ranked = list("abc")
+    state = allocate(tmp_path, "one", ranked, 1, {})
+    finish("", "a", 100)
+    finish("support", "b", 130)
+    state = allocate(tmp_path, "two", ranked, 1, state)
+    assert state["teams"] == dict(a=1, b=2, c=3)
+    assert state["pending"][0]["done"] == [1, 2]
+
+    # F2's result now sets the pace for F3. It cannot earn another shot at F1.
+    finish("f3", "c", 131)
+    state = allocate(tmp_path, "three", ranked, 1, state)
+    assert state["teams"] == dict(a=1, b=3, c=2)
+    assert [job["id"] for job in state["pending"]] == ["two", "three"]
+
+
 def test_late_f3_does_not_hold_up_f2(tmp_path):
     directory = str(tmp_path)
     ranked = list("abcdef")

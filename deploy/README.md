@@ -40,9 +40,14 @@ division snapshot requests. An unavailable feed blocks deployment until
 the next successful check. A quick restart lets a running race resume
 from its checkpoint. Only `pitwall.service` is stopped and started.
 
-The job exports the fetched commit and compiles the server modules before
-stopping the service. After startup it checks all four snapshot feeds and
-checks that the main simulation clock advances unless paused. If startup
+Before stopping the service, the job exports the fetched commit, compiles
+the server modules and builds two grids with temporary data. The second
+grid processes race results and must still place 11, 11 and 5 teams in
+F1, F2 and F3. If this fails, the running service stays up.
+
+After startup the job checks all four snapshot feeds. Each active race must
+have cars. Practice can be empty. The main simulation clock must advance
+unless paused, overnight, on a break or showing results. If startup
 or these checks fail, it restores `/opt/pitwall/app.previous` and records
 the rejected commit in `/opt/pitwall/failed-revision`. This rolls back
 code only. A newer commit is eligible on the next tick.

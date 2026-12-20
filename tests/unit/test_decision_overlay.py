@@ -18,7 +18,7 @@ def test_decision_overlay(tmp_path):
     subprocess.run(["node", "--input-type=module"], cwd=tmp_path, text=True, check=True, input="""
 import assert from "node:assert/strict";
 import { S } from "./store.js";
-import { startDecisions, invalidateDecisions, stopDecisions, decisionPanel, decisionFor, drawDecision } from "./ui/decisions.js";
+import { startDecisions, invalidateDecisions, stopDecisions, decisionPanel, decisionFor, drawDecision, drawDecisionReadout } from "./ui/decisions.js";
 globalThis.document = { body: {classList:{contains:()=>false}} };
 S.auth = {user:"a",token:"t"};
 S.car = {id:1,owner:"a",s:0,x:20,y:0,v:25,h:0};
@@ -34,6 +34,13 @@ const ctx = {save(){},restore(){},beginPath(){},setLineDash(){},stroke(){},lineT
 drawDecision(ctx, S.car, [], decisionFor(S.car), (x,y)=>[x,y]);
 assert.deepEqual(starts[0],[23,2]);
 assert.deepEqual(starts.at(-1),[50,0]);
+// Both renderers use the same readout, including on a narrow viewport.
+const labels = [];
+const panel = {...ctx, canvas:{clientWidth:390,clientHeight:840},
+  setTransform(){},arcTo(){},closePath(){},fill(){},
+  fillText(text,x,y,width){ labels.push(text); assert.ok(x>=0 && x+width<=390 && y<=840); }};
+drawDecisionReadout(panel, {intent:"Pass",steer:-.2,throttle:.8,brake:0}, 390, 820);
+assert.deepEqual(labels, ["Pass", "Right 20%   Gas 80%   Brake 0%"]);
 invalidateDecisions();
 assert.equal(decisionFor(S.car),null);
 assert.ok(decisionPanel(S.car).includes("Private · On"));

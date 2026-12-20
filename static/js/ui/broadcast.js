@@ -427,6 +427,7 @@ export async function mount(el) {
   const cardEl = $("card");
   subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions));
   let openRequested = !demo && !S.sample && watchQuery.get("decisions") === "1";
+  let requestedCamera = openRequested ? watchQuery.get("camera") || "map" : null;
   let prompted = false;
   function openMyDecisions() {
     if (gone || demo || S.sample) return;
@@ -448,7 +449,8 @@ export async function mount(el) {
     layout.revealCar();
     pick(car.id);
     startDecisions();
-    setCamMode("map", true);
+    if (requestedCamera && CAMS.some(([key]) => key === requestedCamera)) setCamMode(requestedCamera, true);
+    requestedCamera = null;
     if (MOBILE.matches) {
       showSheet(false, "car");
       sheetBody.scrollTop = 0;

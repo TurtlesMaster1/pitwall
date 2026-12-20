@@ -5,7 +5,7 @@
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
 // Asphalt rubber + brake marks (assets/rubber.png) are baked from 30 h of recorded race telemetry.
-import { decisionFor, drawDecision } from "../ui/decisions.js";
+import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
@@ -2037,11 +2037,20 @@ function renderDecision(sel, cars) {
   decisionCanvas.hidden = false;
   const ctx = decisionCanvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
-  drawDecision(ctx, sel, cars, d, (x, y, height = .08) => {
+  const project = (x, y, height = .08) => {
     marker.set(x, height, -y).project(camera);
     if (marker.z < -1 || marker.z > 1) return null;
     return [(1 + marker.x) * w/2, (1 - marker.y) * h/2];
-  });
+  };
+  drawDecision(ctx, sel, cars, d, project);
+  // In-car cameras cannot see the car centre. Keep the controls below
+  // the horizon there, and above the timing sheet on narrow screens.
+  const onboard = ["cockpit", "tcam", "wheel"].includes(curShot());
+  const anchor = onboard ? null : project(sel.x, sel.y);
+  const x = w <= 1024 ? w/2 : Math.max(416, Math.min(w-516, anchor?.[0] ?? w/2));
+  const y = w <= 1024 ? Math.min(130, h*.28)
+    : Math.max(110, Math.min(h-158, anchor ? anchor[1]+44 : h*.72));
+  drawDecisionReadout(ctx, d, x, y);
 }
 
 function loop(now) {

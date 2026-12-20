@@ -1,7 +1,7 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
 import { S, on, interpCars, renderTime, select, local } from "./store.js";
-import { decisionFor, drawDecision, inspecting } from "./ui/decisions.js";
+import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
 import { gestures } from "./gestures.js";
@@ -337,27 +337,7 @@ function setWorldTransform(ctx, dpr, w, h, cx, cy, z, rot = 0, oy = 0.5) {
 function drawMapReadout(ctx, sel, d) {
   const m = ctx.getTransform(), scale = canvas.width / canvas.clientWidth;
   const x = (m.a*sel.x + m.e)/scale, y = (m.d*sel.y + m.f)/scale;
-  const pct = v => Math.round((v ?? 0)*100) + "%";
-  const steer = d.steer > 0 ? "Left" : d.steer < 0 ? "Right" : "Straight";
-  const title = d.intent || (d.pit ? "Pit requested" : "Live decisions");
-  const inputs = steer + (d.steer ? " " + pct(Math.abs(d.steer)) : "") +
-    "   Gas " + pct(d.throttle) + "   Brake " + pct(d.brake);
-  const width = Math.min(226, canvas.clientWidth-12);
-  const left = clamp(x-width/2, 6, canvas.clientWidth-width-6);
-  // Keep the controls behind the car so the path ahead stays clear.
-  const top = clamp(y + (Math.sin(sel.h) < 0 ? -86 : 38), 6, canvas.clientHeight-54);
-  ctx.save();
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.fillStyle = "rgba(9,14,23,.92)";
-  roundRect(ctx, left, top, width, 48, 8);
-  ctx.fill();
-  ctx.fillStyle = "#55edaa";
-  ctx.font = "bold 13px system-ui";
-  ctx.fillText(title, left+10, top+18, width-20);
-  ctx.fillStyle = "#fff";
-  ctx.font = "12px system-ui";
-  ctx.fillText(inputs, left+10, top+36, width-20);
-  ctx.restore();
+  drawDecisionReadout(ctx, d, x, y + (Math.sin(sel.h) < 0 ? -86 : 38), scale);
 }
 
 function renderScene(ctx, z, cars, now, dt, focus, real) {
@@ -381,11 +361,6 @@ function renderScene(ctx, z, cars, now, dt, focus, real) {
   if (S.opts.hitbox) for (const c of cars) drawHitbox(ctx, c, z);
   if (decision) drawMapReadout(ctx, sel, decision);
 }
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
 let lastFrame = performance.now();
 function frame(now) {
   if (!active) return;

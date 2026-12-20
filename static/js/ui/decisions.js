@@ -1,7 +1,7 @@
 // Keep private data out of S.snaps, replays, local storage and public car records.
 import { S, selectedCar } from "../store.js";
 import { api } from "../net.js";
-import { esc } from "../fmt.js";
+import { clamp, esc } from "../fmt.js";
 
 let session = null;
 const canInspect = c => !S.demo && !S.sample && !!S.auth.token && !!S.auth.user && c?.owner === S.auth.user;
@@ -181,5 +181,35 @@ export function drawDecision(ctx, c, cars, d, project) {
       ctx.stroke();
     }
   }
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// Coordinates are CSS pixels in either the strategy map or the 3D guide.
+export function drawDecisionReadout(ctx, d, x, y, scale = 1) {
+  const canvas = ctx.canvas;
+  const pct = v => Math.round((v ?? 0)*100) + "%";
+  const steer = d.steer > 0 ? "Left" : d.steer < 0 ? "Right" : "Straight";
+  const title = d.intent || (d.pit ? "Pit requested" : "Live decisions");
+  const inputs = steer + (d.steer ? " " + pct(Math.abs(d.steer)) : "") +
+    "   Gas " + pct(d.throttle) + "   Brake " + pct(d.brake);
+  const width = Math.min(226, canvas.clientWidth-12);
+  const left = clamp(x-width/2, 6, canvas.clientWidth-width-6);
+  const top = clamp(y, 6, canvas.clientHeight-54);
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.fillStyle = "rgba(9,14,23,.92)";
+  roundRect(ctx, left, top, width, 48, 8);
+  ctx.fill();
+  ctx.fillStyle = "#55edaa";
+  ctx.font = "bold 13px system-ui";
+  ctx.fillText(title, left+10, top+18, width-20);
+  ctx.fillStyle = "#fff";
+  ctx.font = "12px system-ui";
+  ctx.fillText(inputs, left+10, top+36, width-20);
   ctx.restore();
 }

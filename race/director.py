@@ -271,7 +271,10 @@ class Director:
         if self.phase == "quali":
             started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
             ok = lt is not None and c.flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
+            if ok:
+                lt = round(lt, 3)              # laps are whole ticks: drop the float noise so equal laps tie exactly
             if ok and lt < self.quali.get(c.name, 1e9):
+                self.quali.pop(c.name, None)   # re-insert: self.quali stays in the order the times were set (tie-break)
                 self.quali[c.name] = lt
                 S.event("quali", "QUALI %s: %s" % (c.name, S.fmt_time(lt)), car=c.id)
             elif lt is not None and self.lap_bad.get(c.id):
@@ -515,9 +518,10 @@ class Director:
             teams = {}
             for c in sim.cars.values():
                 teams.setdefault(c.owner, []).append(c)
+            first = {name: i for i, name in enumerate(self.quali)}   # equal times: whoever set it first
             def key(owner):
                 lead = min(teams[owner], key=lambda c: c.num)
-                return (self.quali.get(lead.name, 1e9), lead.slot)
+                return (self.quali.get(lead.name, 1e9), first.get(lead.name, 0), lead.slot)
             ranked = sorted(teams, key=key)
             if getattr(self, "divisions", False):
                 if not self.split_quali:

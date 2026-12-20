@@ -66,6 +66,27 @@ def test_only_the_top_teams_race_and_the_rest_sit_out():
     assert any("did not qualify" in e["text"] for e in S.EVENTS)
 
 
+def test_equal_quali_times_go_to_whoever_set_it_first():
+    """Laps are whole ticks but come from subtracting float sim times, so equal laps differ by ~1e-9 s: the
+    float noise must not decide the grid, the team that set the time first starts ahead."""
+    fresh()
+    team_cars(2)
+    d = Director(S, tempfile.mkdtemp(), laps_total=3, grid_s=10.0)
+    S.SIM.director = d
+    d.slot = {"race_id": "2026-12-01-0800", "type": "sprint"}
+    d.phase = "quali"
+    lap = 6370 / 120
+    for name, start in (("t01#1", 518.0), ("t00#1", 776.0)):   # t01 (later box) sets it first; t00's copy is a hair faster
+        c = S.SIM.cars[name]
+        c.flying, c.lap_start = True, start + lap
+        c.last_lap = lap - (1e-9 if name == "t00#1" else 0.0)
+        d.lap_done(c)
+    assert d.quali["t00#1"] == d.quali["t01#1"]
+    d.form_grid()
+    q = d.store.load_race("2026-12-01-0800", "quali")
+    assert [g["car"] for g in q["grid"][:3:2]] == ["t01#1", "t00#1"]
+
+
 def run_stop(api, release="auto"):
     fresh()
     team_cars(1, api)

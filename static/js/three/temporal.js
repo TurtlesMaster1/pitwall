@@ -1,0 +1,109 @@
+import * as THREE from "three";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { CopyShader } from "three/addons/shaders/CopyShader.js";
+
+// Resolve in linear HDR before the lens and bloom passes. Store depth in
+// history alpha so a car revealing the track cannot leave a trail behind it.
+export class TemporalPass extends ShaderPass {
+  constructor(composer, lens, rain, time) {
+    super({
+      uniforms: {
+        tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
+        pixel: { value: new THREE.Vector2() }, valid: { value: false },
+        invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
+        eye: { value: new THREE.Vector3() },
+      },
+      vertexShader: CopyShader.vertexShader,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D tDiffuse, history, tDepth;
+        uniform vec2 pixel;
+        uniform mat4 invVP, prevVP;
+        uniform vec3 eye;
+        uniform bool valid;
+        uniform float rain, time, cameraNear, cameraFar;
+        float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
+        void main() {
+          float z = texture2D(tDepth, vUv).r;
+          float depth = meters(z);
+          vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+          world /= world.w;
+          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
+          for (int i = 0; i < 4; i++) {
+            vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
+            vec3 nearColor = texture2D(tDiffuse, vUv + dir * pixel).rgb;
+            lo = min(lo, nearColor);
+            hi = max(hi, nearColor);
+            // Estimate short-range colour bleed from nearby, brighter surfaces.
+            vec2 uv = vUv + dir * pixel * clamp(240.0 / depth, 3.0, 32.0);
+            float dz = depth - meters(texture2D(tDepth, uv).r);
+            float weight = smoothstep(0.01,0.18,dz) * (1.0 - smoothstep(0.4,1.8,dz));
+            bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);
+          }
+          c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));
+          // Integrate low drifting mist only along the visible part of the ray.
+          if (rain > 0.01 && depth > 3.0) {
+            vec3 ray = world.xyz - eye;
+            ray *= min(1.0, 180.0 / length(ray));
+            float mass = 0.0;
+            for (int i = 0; i < 6; i++) {
+              vec3 p = eye + ray * ((float(i) + 0.5) / 6.0);
+              float wind = sin(p.x * 0.085 + time * 0.55) * sin(p.z * 0.13 + time * 0.24);
+              mass += exp(-max(p.y, 0.0) * 0.25) * (1.0 + wind * 0.48);
+            }
+            c = mix(c, vec3(0.48,0.54,0.60), 1.0 - exp(-mass * length(ray) * rain * 0.00023));
+          }
+          vec3 lighting = c - original;
+          vec4 prior = prevVP * world;
+          vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
+          if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
+            vec4 old = texture2D(history, uv);
+            float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(old.a - prior.w) / prior.w);
+            float motion = length((uv - vUv) / pixel);
+            c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth * mix(0.78,0.24,smoothstep(1.0,20.0,motion)));
+          }
+          gl_FragColor = vec4(c, depth);
+        }`,
+    });
+    for (const name of ["invVP", "prevVP", "tDepth", "cameraNear", "cameraFar"]) this.uniforms[name] = lens.uniforms[name];
+    Object.assign(this.uniforms, { rain, time });
+    this.composer = composer;
+    this.lens = lens;
+    this.needsSwap = false;
+    // Own exactly one extra target. The composer resizes its original two
+    // targets, even when one of them is currently serving as history.
+    this.extra = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.history = this.extra;
+    this.frame = 0;
+  }
+  setSize(w, h) {
+    this.extra.setSize(w, h);
+    this.lens.setSize(w, h);
+    this.uniforms.pixel.value.set(1 / w, 1 / h);
+    this.uniforms.valid.value = false;
+  }
+  jitter(camera) {
+    const p = this.uniforms.pixel.value, i = this.frame++ % 4;
+    camera.projectionMatrix.elements[8] += [-0.25, 0.75, -0.75, 0.25][i] * p.x;
+    camera.projectionMatrix.elements[9] += [-0.75, -0.25, 0.25, 0.75][i] * p.y;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    this.uniforms.eye.value.copy(camera.position);
+  }
+  render(renderer, write, read) {
+    // Resolve into the spare buffer, then put the lens result back in read.
+    // Retire the old history as the next scratch buffer instead of copying
+    // an entire HDR frame. Bloom and grading cannot overwrite the new history.
+    this.uniforms.history.value = this.history.texture;
+    super.render(renderer, write, this.sceneInput || read);
+    this.lens.render(renderer, read, write);
+    this.composer.writeBuffer = this.history;
+    this.history = write;
+    this.uniforms.valid.value = true;
+  }
+  dispose() {
+    this.extra.dispose();
+    this.lens.dispose();
+    super.dispose();
+  }
+}

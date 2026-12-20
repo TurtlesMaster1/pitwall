@@ -76,6 +76,17 @@ export function raceEpoch(rid) {
 }
 
 export const kmh = (v) => Math.round((v || 0) * 3.6);
+// Display units for speeds and temperatures: metric unless the viewer switches to imperial (mph, °F). Saved per browser.
+let imperial = false;
+try { imperial = localStorage.getItem("pw.units") === "imperial"; } catch {}
+export const isImperial = () => imperial;
+export function toggleUnits() { imperial = !imperial; try { localStorage.setItem("pw.units", imperial ? "imperial" : "metric"); } catch {} }
+/** m/s -> whole km/h or mph, and its unit label. */
+export const speed = (v) => Math.round((v || 0) * (imperial ? 2.236936 : 3.6));
+export const speedUnit = () => (imperial ? "mph" : "km/h");
+/** °C -> whole °C or °F, and its unit label. */
+export const temp = (c) => Math.round(imperial ? c * 9 / 5 + 32 : c);
+export const tempUnit = () => (imperial ? "°F" : "°C");
 export const pct = (f) => Math.round(Math.max(0, Math.min(1, f || 0)) * 100);
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 

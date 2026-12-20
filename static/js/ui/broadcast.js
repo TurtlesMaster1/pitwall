@@ -7,7 +7,7 @@ import { finale } from "./finale.js";
 import { api, want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
-import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
+import { esc, lap, gap as fmtGap, countdown, kmh, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
@@ -508,7 +508,7 @@ export async function mount(el) {
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
     cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
-        <div class="cc__spd"><div><div class="cc__v">${kmh(c.v)}</div><div class="label">KM/H</div></div>
+        <div class="cc__spd"><div><div class="cc__v">${speed(c.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
           <div class="cc__gear">${kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44))}</div>
           <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(c.best)}</b></span></div>
           <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
@@ -517,13 +517,13 @@ export async function mount(el) {
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
         ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
-        ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${c.battery_temp} °C${boostLimit}</span></div>` : ""}
+        ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${temp(c.battery_temp)} ${tempUnit()}${boostLimit}</span></div>` : ""}
         <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${wheelTemperatures(c, heatHost)}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
-        <div class="cc__tel"><div class="cc__telh"><span>Speed · this ${demo ? "run" : "lap"} vs last</span><span>${kmh(top)} km/h top</span></div>
+        <div class="cc__tel"><div class="cc__telh"><span>Speed · this ${demo ? "run" : "lap"} vs last</span><span>${speed(top)} ${speedUnit()} top</span></div>
           <svg viewBox="0 0 300 58" preserveAspectRatio="none" role="img" aria-label="Speed trace for the current ${demo ? "run" : "lap"}">
             <line x1="0" y1="14" x2="300" y2="14" class="grid"/><line x1="0" y1="34" x2="300" y2="34" class="grid"/>
             <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
@@ -533,7 +533,11 @@ export async function mount(el) {
   }
   cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
   // the card is redrawn several times a second, so a click can land on a replaced button: act on the press
-  cardEl.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintCard(); } });
+  cardEl.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintCard(); }
+    if (e.target.closest("[data-units]")) { e.preventDefault(); toggleUnits(); paintCard(true); }
+  });
 
   // ---------------------------------------------------------------- time penalties: served in the pit box
   // A car that owes time penalties is held stationary in its box at its next stop, before the crew touches it. When
@@ -635,8 +639,8 @@ export async function mount(el) {
       else if (!s) html = `<div class="bc__panel glass">Loading recorded demo…</div>`;
       else {
         pill = guide(demo, joining, !!S.auth.token);
-        speeds = demo.finished ? `${demo.time.toFixed(3)} s · ${demo.peak} km/h top · ${demo.time < demo.rival ? "1st" : "2nd"}`
-          : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${kmh(s.cars[0].v)} km/h`;
+        speeds = demo.finished ? `${demo.time.toFixed(3)} s · ${speed(demo.peak)} ${speedUnit()} top · ${demo.time < demo.rival ? "1st" : "2nd"}`
+          : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${speed(s.cars[0].v)} ${speedUnit()}`;
       }
     }
     else if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
@@ -776,6 +780,7 @@ export async function mount(el) {
     const t = e.target.closest("[data-tab]");
     if (t) return showSheet(!sheetOpen || t.dataset.tab !== sheetTab, t.dataset.tab);
     if (e.target.closest("[data-lock]")) { toggleLock(); return paintSheet(); }
+    if (e.target.closest("[data-units]")) { toggleUnits(); return paintSheet(); }
     if (e.target.closest('[data-act="script"]')) return PR ? openPractice() : openScript();
     const r = e.target.closest(".trow[data-id]");
     if (r && r.dataset.id) { pick(+r.dataset.id); showSheet(true, "car"); }

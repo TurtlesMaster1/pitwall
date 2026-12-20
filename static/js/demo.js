@@ -1,7 +1,7 @@
 // The same snapshots as a broadcast, recorded offline by tools_web/bake_demo.py.
 // Start the clock only once the viewer has a camera, and pause in background tabs.
 import { ingest, select, setTrack } from "./store.js";
-import { cap, kmh } from "./fmt.js";
+import { cap } from "./fmt.js";
 import { passDistance } from "./ui/starter.js";
 
 export async function loadDemo() {
@@ -32,7 +32,7 @@ export function startDemo(demo, { fields, hz, distance, runs }) {
       const ahead = cars[0].s > cars[1].s;
       cars[0].pos = ahead ? 1 : 2;
       cars[1].pos = ahead ? 2 : 1;
-      demo.peak = Math.max(demo.peak, kmh(cars[0].v));
+      demo.peak = Math.max(demo.peak, cars[0].v || 0);
       demo.finished = frame === clip.frames.length - 1;
       if (demo.finished) clearInterval(timer);
       if (frame % hz === 0 || demo.finished) sequence++;

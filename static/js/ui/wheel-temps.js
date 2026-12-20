@@ -1,3 +1,4 @@
+import { temp, tempUnit } from "../fmt.js";
 // Same operating window as thermal_grip in race/dynamics.py. The simulation
 // sends temperatures in front-left, front-right, rear-left, rear-right order.
 const optimum = { soft: 86, medium: 94, hard: 101, inter: 75, wet: 65 };
@@ -37,19 +38,19 @@ export function wheelTemperatures(car, host) {
   host.classList.toggle("blend-tyres", host.dataset.tyres === key);
   host.dataset.tyres = key;
   temps.forEach((temp, i) => host.style.setProperty(`--tyre-${i}`, target ? wheelColor(temp - target) : "white"));
-  const range = target ? `Target ${low}–${high} °C` : "";
-  const description = temps.map((t, i) => `${wheels[i]} ${t} °C ${states[i]}`).join(", ");
+  const range = target ? `Target ${temp(low)}–${temp(high)} ${tempUnit()}` : "";
+  const description = temps.map((t, i) => `${wheels[i]} ${temp(t)} ${tempUnit()} ${states[i]}`).join(", ");
   const readings = temps.map((t, i) => `
     <div class="cc__reading" style="--heat:var(--tyre-${i})">
       <span>${wheels[i]}${states[i] ? `<small>${states[i]}</small>` : ""}</span>
-      <b>${t}°</b>
+      <b>${temp(t)}°</b>
     </div>`).join("");
   // Crop the transparent margins and turn the NOVA nose up so left and
   // right match the driver's perspective.
   const tyres = wheelCenters.map(([x, y], i) =>
     `<rect fill="var(--tyre-${i})" x="${x - 8}" y="${y - 4.5}" width="16" height="9" rx="2"/>`).join("");
   return `<div class="cc__wheels" role="img" aria-label="Tyre temperatures. ${range ? range + ". " : ""}${description}">
-    <div class="cc__wheel-heading"><span class="label">Tyre temperatures</span><span>${range || "°C"}</span></div>
+    <div class="cc__wheel-heading"><span class="label">Tyre temperatures</span><span>${range || tempUnit()}</span></div>
     <svg class="cc__wheel-map" viewBox="0 0 44 120" aria-hidden="true">
       <g transform="translate(0 180) rotate(-90)">
         <image href="/assets/car_nova_top.png" width="240" height="44" opacity=".55"/>

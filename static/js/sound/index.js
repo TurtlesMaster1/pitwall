@@ -10,6 +10,7 @@ import { EngineVoice } from "./engine.js";
 import { createFleet } from "./fleet.js";
 import { makeShared, SFX, Ambience, placeAt, gainN } from "./synth.js";
 import { BroadcastMusic } from "./music.js";
+import { consent } from "../consent.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.5 };
@@ -133,7 +134,9 @@ function frame(now) {
   const s = S.latest, ph = phase(s);
   // Music follows the feed even if the victory camera hasn't loaded or there are no cars on screen.
   if (prefs.on && prefs.music && prefs.master && !hushed && !document.hidden) {
-    live.music ??= new BroadcastMusic(A, live.host, live.getProfile);
+    // Team anthems load from YouTube or the team's own host: only with the visitor's OK (consent.js).
+    // No profile = no anthem, so the house victory track plays instead.
+    live.music ??= new BroadcastMusic(A, live.host, (owner) => (consent.media ? live.getProfile(owner) : Promise.resolve({})));
     live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music);
   }
   const cars = interpCars(renderTime(now));

@@ -9,7 +9,7 @@ def test_team_profile(server):
     path = "/api/my/profile"
     public = "/api/team/paddock"
     assert post(base, path, {})[0] == 401
-    _, auth = post(base, "/api/signup", {"user": "paddock", "password": "correct horse 42"})
+    _, auth = post(base, "/api/signup", {"agree": True, "user": "paddock", "password": "correct horse 42"})
     token = auth["token"]
     assert get(base, public) == {}
     profile = {"headline": "Full throttle", "about": "First season\n<script>",

@@ -2,13 +2,26 @@
 // batched to the race server's /api/t (analytics.py). Never records what anyone types: an input is described
 // by its type and name only, and nothing inside an editable element is read.
 // A batch is text/plain JSON with no custom headers, so it needs no CORS preflight and can go by sendBeacon.
+// Only with the visitor's say-so (consent.js): nothing is sent, and no visitor id is stored, until analytics are
+// allowed; events wait in memory while an opt-in visitor decides, and are dropped if they say no.
 import { S, on, local, phase } from "./store.js";
+import { consent, onConsent } from "./consent.js";
 
 const rid = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 24);
-let isNew = false;
-const vid = local.get("pw_vid") || (() => { const v = rid(); isNew = true; local.set("pw_vid", v); return v; })();   // this browser
-let sid;                                                                                                            // this tab
-try { sid = sessionStorage.getItem("pw_sid"); if (!sid) { sid = rid(); sessionStorage.setItem("pw_sid", sid); } } catch { sid = rid(); }
+let vid = null, sid = null, startEv = null;   // this browser, this tab: only made once analytics are allowed
+function ids() {
+  if (vid) return;
+  vid = local.get("pw_vid");
+  if (!vid) { vid = rid(); local.set("pw_vid", vid); if (startEv) startEv.new = true; }
+  try { sid = sessionStorage.getItem("pw_sid"); if (!sid) { sid = rid(); sessionStorage.setItem("pw_sid", sid); } } catch { sid = rid(); }
+}
+onConsent((c) => {
+  if (c.analytics) return flush();
+  q.length = 0;                                   // said no: forget what was waiting and the ids
+  vid = sid = null;
+  local.set("pw_vid", null);
+  try { sessionStorage.removeItem("pw_sid"); } catch {}
+});
 
 const q = [];
 let seq = 0;
@@ -22,7 +35,9 @@ export function track(k, data) {
 }
 
 function flush(leaving) {
-  if (!q.length || !ready()) return;
+  if (consent.analytics === false) { q.length = 0; return; }
+  if (!q.length || !ready() || !consent.analytics) return;   // null: an opt-in visitor hasn't answered yet
+  ids();
   const body = JSON.stringify({ tok: S.auth.token || undefined, sid, vid, ev: q.splice(0, 200) });
   const url = S.api + "/api/t";
   if (leaving && navigator.sendBeacon) { try { if (navigator.sendBeacon(url, body)) return; } catch {} }
@@ -37,7 +52,7 @@ for (const [k, v] of params) if (/^(utm_|ref$|src$|via$)/.test(k)) camp[k] = v.s
 const mq = (s) => matchMedia(s).matches;
 const nav = navigator, con = nav.connection || {};
 track("start", {
-  ref: document.referrer.slice(0, 200), camp, new: isNew,
+  ref: document.referrer.slice(0, 200), camp, new: false,
   vw: innerWidth, vh: innerHeight, sw: screen.width, sh: screen.height, dpr: devicePixelRatio,
   tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: nav.language, langs: (nav.languages || []).slice(0, 4),
   touch: nav.maxTouchPoints || 0, mob: mq("(max-width: 760px)"), dark: mq("(prefers-color-scheme: dark)"),
@@ -45,6 +60,7 @@ track("start", {
   mem: nav.deviceMemory, cpu: nav.hardwareConcurrency, net: con.effectiveType, save: con.saveData,
   gpu: gpuName(),
 });
+startEv = q[q.length - 1];
 function gpuName() {
   try {
     const gl = document.createElement("canvas").getContext("webgl");

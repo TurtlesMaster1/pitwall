@@ -97,7 +97,7 @@ def test_v3_history_private(server):
     src = get(base, "/api/template")["code"]
     assert "API = 3" in src
     def signup(name):
-        return post(base, "/api/signup", {"user": name, "password": "correct horse 42"})[1]["token"]
+        return post(base, "/api/signup", {"agree": True, "user": name, "password": "correct horse 42"})[1]["token"]
     token = signup("historyowner")
     other = signup("otherperson")
     assert post(base, "/api/my/bot", {"code": src}, token)[0] == 200

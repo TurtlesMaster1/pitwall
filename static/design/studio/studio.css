@@ -766,3 +766,4 @@ body.focus { overflow:hidden;padding:0 }
   .focus .mini svg { width:90px }
   .focus .cameras button:after { bottom:4px }
 }
+#auth label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; } #auth label.check input { margin-top: 2px; }

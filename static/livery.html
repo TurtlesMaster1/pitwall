@@ -7,13 +7,12 @@
 <title>PITWALL · livery designer</title>
 <meta name="description" content="Design your Grand Prix car's livery: paint it, put your own pictures, shapes and text on a 3-D preview of the car, size and rotate them, and everyone sees them on your car in the race.">
 <meta name="theme-color" content="#090b0f">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/components.css">
 <link rel="stylesheet" href="/css/app.css">
 <link rel="stylesheet" href="/css/livery.css">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 </head>
 <body data-route="live" class="lv">
 <div id="stage"><canvas id="gl" tabindex="0" aria-label="3-D preview of your car"></canvas></div>

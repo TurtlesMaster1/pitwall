@@ -631,6 +631,7 @@ function openLogin(signup) {
     <label class="field">Password<input class="input" name="pass" type="password" required></label>
     <label class="field" data-su>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
     <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3-16 letters, numbers or _ · password 8+ characters.</p>
+    <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
     <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
@@ -650,7 +651,8 @@ function openLogin(signup) {
     const err = $(".err", f);
     try {
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      const j = await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value });
+      if (signup && !f.agree.checked) throw new Error("Please confirm you’re 13 or older and agree to the Terms and Privacy Policy");
+      const j = await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true } : {}) });
       setToken(j.token); S.user = j.user; S.admin = !!j.admin;
       m.close(); paintAcct(); C.toast(`Logged in as ${j.user}.`);
       if (blank()) loadMine(true);

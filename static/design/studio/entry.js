@@ -35,6 +35,7 @@ export async function account(sheet, notify) {
       <form id="auth">
         <p>${localPreview ? 'This preview uses separate local accounts. Use a test password.' : create ? 'Your username will be your team name.' : 'Welcome back to Pitwall.'}</p>
         <label>Username<input name="user" required autocomplete="username" pattern="[A-Za-z][A-Za-z0-9_]{2,15}" title="3–16 letters, numbers or underscores, starting with a letter" maxlength="16" autocapitalize="off" spellcheck="false"></label>
+        ${create ? '<label class="check"><input name="agree" type="checkbox" required> I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</label>' : ''}
         <div id="google"></div>
         <div id="password">
           <label>Password<input name="password" type="password" maxlength="128" required ${create ? 'minlength="8"' : ''} autocomplete="${create ? 'new' : 'current'}-password"></label>
@@ -56,7 +57,7 @@ export async function account(sheet, notify) {
       error.textContent = '';
       try {
         const path = create ? '/api/signup' : '/api/login';
-        const result = await api(path + (credentials.credential ? '/google' : ''), credentials);
+        const result = await api(path + (credentials.credential ? '/google' : ''), create ? { ...credentials, agree: true } : credentials);
         if (form.isConnected && $('dialog').open) done(result);
       } catch (e) {
         showError(e);
@@ -79,7 +80,7 @@ export async function account(sheet, notify) {
           form.onsubmit = (e) => e.preventDefault();
         }
         return googleButton(form.querySelector('#google'), (credential) => {
-          if (!form.isConnected || (create && !form.elements.user.reportValidity())) return;
+          if (!form.isConnected || (create && !(form.elements.user.reportValidity() && form.elements.agree.reportValidity()))) return;
           submit({ user: form.elements.user.value, credential });
         });
       })

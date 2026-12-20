@@ -24,6 +24,7 @@ import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, poseNova, setXray, NOVA, PAINT } from "./nova.js";
 import { prefs as gfx, onGraphics, preset as gfxPreset, sceneMode, uhdSize } from "../graphics.js";
+import { buildFestive } from "./christmas.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
@@ -428,6 +429,7 @@ function buildCircuit() {
     diffuseColor.rgb *= g;`);
   if (hyper) grassMat.userData.tint = 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
+  v3.groundMat = grassMat;   // festive.js lays snow on it
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
@@ -540,7 +542,8 @@ function buildCircuit() {
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
     const posts = [], nearPit = pitNear(T);
-    for (const [w, closed] of [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit))) {
+    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit));   // festive.js strings lights along the top
+    for (const [w, closed] of v3.fenceRuns) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
       scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
@@ -708,6 +711,7 @@ function buildCircuit() {
   const bankMaterial = worldShader(std({ roughness: 1 }), `
     diffuseColor.rgb *= mix(0.56, 1.26, fbm(vWP.xz * 0.13)) * mix(0.65, 1.23, vn(vWP.xz * 6.0));`, { instanced: true });
   bankMaterial.customProgramCacheKey = () => "spectator-bank";
+  v3.bankMat = bankMaterial;   // festive.js snows on the spectator banks
   const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE });
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
@@ -782,6 +786,7 @@ function buildCircuit() {
         });
         can.computeBoundingSphere(); tr.computeBoundingSphere();
         can.castShadow = tr.castShadow = true; can.receiveShadow = true;
+        can.userData.treeKind = kind;   // 0 broadleaf, 1 conifer: festive.js hangs lights on these
         scene.add(can, tr);
       });
     }
@@ -905,6 +910,7 @@ function buildCircuit() {
     scene.add(poles, flags);
   }
   fx = v3.fx = buildFx(); buildRain();
+  v3.festive = buildFestive({ scene, fenceRuns: v3.fenceRuns, mobile: MOBILE, time: TIME, ground: v3.groundMat, banks: v3.bankMat, grass: v3.grass });   // snow + Christmas lights (festive.js)
   // TV camera positions: every ~250 m outside the wall
   for (let i = 0; i < n; i += 55) {
     const sd = T.curvature[i] > 0 ? -1 : 1, p = offset(cl, i, sd * (W + 7));
@@ -1164,12 +1170,13 @@ function buildRain() {
   scene.add(lines);
   WX.drops = lines;
 }
+const DUSK = new THREE.Color(0.32, 0.38, 0.5);
 function updateWeather(dt) {
   const w = (S.latest && S.latest.weather) || { rain: 0, wetness: 0 };
   const tRain = WX.force != null ? WX.force : w.rain || 0, tWet = WX.force != null ? Math.min(1, WX.force * 1.1) : w.wetness || 0;
   WX.rain += (tRain - WX.rain) * Math.min(1, dt * 0.6);
   WX.wet += (tWet - WX.wet) * Math.min(1, dt * 0.4);
-  const r = WX.rain, wt = WX.wet, gloom = Math.min(1, r * 1.2);
+  const r = WX.rain, wt = WX.wet, gloom = Math.min(1, r * 1.2), winter = v3.festive?.overcast() || 0;   // festive: a dimmer winter sun
   if (WX.drops) {
     WX.drops.visible = r > 0.02;
     WX.drops.material.uniforms.inten.value = r;
@@ -1178,7 +1185,7 @@ function updateWeather(dt) {
   WX.cover.value = gloom;
   WX.roadWet.value = wt;
   if (v3.grass) v3.grass.U.uWet.value = wt;
-  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom);
+  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom) * (1 - 0.55 * winter);
   if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + (hyper ? 0.48 : 0.25) * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
   if (scene.fog && WX.fog0) { scene.fog.density = WX.fog0 * (1 + 3.5 * gloom); scene.fog.color.setRGB(0.765 - 0.24 * gloom, 0.824 - 0.25 * gloom, 0.878 - 0.24 * gloom); }
   // Rain obscures distant stands even on circuits with a large bounding box.
@@ -1194,6 +1201,10 @@ function updateWeather(dt) {
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
   if (sky?.material.uniforms.turbidity) sky.material.uniforms.turbidity.value = (hyper ? 3.4 : 3.8) + 10 * gloom;
+  // festive: a winter dusk (lower light, a darker blue-grey haze) so the Christmas lights glow against it
+  renderer.toneMappingExposure = (hyper ? 0.89 - 0.085 * gloom : PHOTO ? 0.72 : 0.66) * (1 - 0.24 * winter);
+  if (WX.hemi) WX.hemi.intensity *= 1 - 0.35 * winter;   // (both of these are set afresh above, every frame)
+  if (scene.fog && WX.fog0 && winter) scene.fog.color.multiplyScalar(1 - 0.3 * winter).lerp(DUSK, 0.25 * winter);
 }
 
 function buildFx() {
@@ -2525,6 +2536,7 @@ function loop(now) {
   updateCrews(cars, dt, now);
   if (!hyper) updateFx(cars, dt);
   updateWeather(dt);
+  v3.festive?.update(camera, renderer, scene.fog, WX.rain);
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);

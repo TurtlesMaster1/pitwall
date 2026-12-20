@@ -180,6 +180,15 @@ every page footer and the More menu. Keep them true to the code:
 - **New assets:** record where every model, texture, sound and font came from, with its license, and add attribution
   to `/credits` when the license asks for it (CC BY does).
 
+## Festive season
+
+From 1 December to 6 January the site dresses up for the holidays (`static/js/festive.js`): a string of
+Christmas lights under the top bar, a Santa hat on the wordmark and light snow over the pages (not on the live
+view, and none of it moves with reduced motion). On the 3D circuit (`static/js/three/christmas.js`) snow falls and
+covers the ground, the spectator banks and the tree tops, the light turns to a winter dusk, the catch fences carry
+strings of coloured bulbs and every tree is wound with lights. Visitors can switch it off with "Festive: snow &
+lights" in the graphics panel (stored as `pw_festive`). `?festive=1` or `?festive=0` forces it on or off for testing.
+
 ## Hosting on Railway (always on)
 
 The repo has a `Dockerfile` and `railway.json`. On Railway: create a service from this repo (or `railway up`),

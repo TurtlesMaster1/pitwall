@@ -219,6 +219,7 @@ const STORAGE = [
   ["pw_consent", "Necessary", "Remembers your privacy choices", "Until you clear it"],
   ["pw_sound, pw_gfx, pw_quality, pw.units, pw.hudOff, pw_tower, HUD layout", "Necessary (your settings)", "Sound, graphics, units and layout you picked", "Until you clear it"],
   ["pw_map_theme, pw_mk_how, pw_verify_snooze, pw_email_dismissed_*", "Necessary (your settings)", "Map theme, hints and reminders you dismissed", "Until you clear it"],
+  ["pw_festive", "Necessary (your settings)", "Whether you turned the holiday snow and lights on or off", "Until you clear it"],
   ["pw_guest, pw_profile_draft:*, pw_fixtures", "Necessary", "A demo driver you haven’t saved yet, unsent profile drafts, developer sample data", "Until saved or cleared"],
   ["pw_vid", "Analytics (optional)", "A random ID for this browser, so visits can be counted", "Until you opt out or clear it"],
   ["pw_sid (session storage)", "Analytics (optional)", "A random ID for this tab", "Until the tab closes"],

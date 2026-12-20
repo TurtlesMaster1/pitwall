@@ -427,6 +427,7 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
       hi.castShadow = lo.castShadow = tr.castShadow = true; hi.receiveShadow = lo.receiveShadow = true; tr.receiveShadow = true;
       hi.userData.noAO = lo.userData.noAO = true;   // the AO pre-pass draws cards as solid quads; leave foliage out of it
+      hi.userData.treeKind = kind;   // 0 broadleaf, 1 conifer: festive.js hangs lights on these
       scene.add(hi, lo, tr);
       near.push({ hi, lo, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });

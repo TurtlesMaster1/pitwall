@@ -5,6 +5,7 @@
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
 // Asphalt rubber + brake marks (assets/rubber.png) are baked from 30 h of recorded race telemetry.
+import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
@@ -69,6 +70,7 @@ stage.append(canvas);
 function set3d(on) {
   v3.on = on;
   canvas.hidden = !on;
+  if (decisionCanvas) decisionCanvas.hidden = true;
   if (on && !v3.built && T) build();
   window.dispatchEvent(new Event("resize"));
 }
@@ -2463,6 +2465,43 @@ applyQuality();
 // Avoid running the full broadcast behind the film or a second WebGL renderer.
 const signingIn = document.getElementsByClassName("auth-form");
 const settingUp = document.getElementsByClassName("first-drive");
+// Draw after postprocessing so the private guide never appears in reflections.
+let decisionCanvas;
+const marker = new THREE.Vector3();
+function renderDecision(sel, cars) {
+  const d = decisionFor(sel);
+  if (!d) {
+    if (decisionCanvas) decisionCanvas.hidden = true;
+    return;
+  }
+  if (!decisionCanvas) {
+    decisionCanvas = document.createElement("canvas");
+    decisionCanvas.id = "decision-guide";
+    decisionCanvas.style.pointerEvents = "none";
+    canvas.after(decisionCanvas);
+  }
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (decisionCanvas.width !== w) decisionCanvas.width = w;
+  if (decisionCanvas.height !== h) decisionCanvas.height = h;
+  decisionCanvas.hidden = false;
+  const ctx = decisionCanvas.getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  const project = (x, y, height = .08) => {
+    marker.set(x, height, -y).project(camera);
+    if (marker.z < -1 || marker.z > 1) return null;
+    return [(1 + marker.x) * w/2, (1 - marker.y) * h/2];
+  };
+  drawDecision(ctx, sel, cars, d, project);
+  // In-car cameras cannot see the car centre. Keep the controls below
+  // the horizon there, and above the timing sheet on narrow screens.
+  const onboard = ["cockpit", "tcam", "wheel"].includes(curShot());
+  const anchor = onboard ? null : project(sel.x, sel.y);
+  const x = w <= 1024 ? w/2 : Math.max(416, Math.min(w-516, anchor?.[0] ?? w/2));
+  const y = w <= 1024 ? Math.min(130, h*.28)
+    : Math.max(110, Math.min(h-158, anchor ? anchor[1]+44 : h*.72));
+  drawDecisionReadout(ctx, d, x, y);
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastT) / 1000, dt = Math.min(0.1, rawDt); lastT = now;
@@ -2513,6 +2552,7 @@ function loop(now) {
   renderMotionBlur(sel, dt);
   composer.render();
   if (v3.temporal) camera.updateProjectionMatrix();
+  renderDecision(sel, cars);
 }
 requestAnimationFrame(loop);
 

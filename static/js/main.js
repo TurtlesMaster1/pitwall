@@ -109,7 +109,8 @@ function paintRaceBar() {
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;
-    parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
+    const rain = w.rain > 0.1, sky = !rain && (w.sky === "cloudy" || w.sky === "sunny") ? cap(w.sky) : "";
+    parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
     parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
@@ -144,6 +145,7 @@ function paintAcct() {
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
+      <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}

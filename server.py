@@ -40,7 +40,7 @@ from track import Track, BOX_QUEUE_M, HALF_WIDTH, KERB, WALL, PIT_SPEED
 from race.timing import Timing
 from race import setup as SETUP
 from race import weather as WX
-from botapi.controls import parse_v2
+from botapi.controls import decision_fields, parse_v2
 from race import dynamics as DYN
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -531,6 +531,8 @@ class Worker:
         self.host = None
         self.lock = threading.Lock()
         self.latest = None      # latest controls dict
+        self.decision = None
+        self.decision_at = 0.
         self.error = None
         self.log = []
         self.ms = 0.0
@@ -567,8 +569,28 @@ class Worker:
         with HOSTS_LOCK:
             self._leave()
 
+    def inspect_decision(self):
+        with self.lock:
+            if (not self.alive or self.error or self.latest is None
+                    or time.monotonic() - self.decision_at > 1):
+                return None
+            out = decision_fields(self.decision)
+            keys = ("steer", "throttle", "brake", "ers", "drs", "pit")
+            controls = {k: self.latest[k] for k in keys if k in self.latest}
+            if self.car.api >= 2:
+                controls, _ = parse_v2(controls)
+            else:
+                controls = {k: clamp(num(v), -1, 1) for k, v in controls.items()
+                            if k in ("steer", "throttle", "brake")}
+                controls["drs"] = clamp(num(self.latest.get("drs")), 0, 100)
+                controls["pit"] = bool(self.latest.get("pit"))
+            out.update(controls)
+            return out
+
     def result(self, msg):
         with self.lock:
+            self.decision = msg.get("decision")
+            self.decision_at = time.monotonic()
             self.ms = msg.get("ms", 0.0)
             if msg.get("log"):
                 self.log = (self.log + msg["log"].rstrip("\n").split("\n"))[-12:]
@@ -3922,6 +3944,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _decisions(self, owner):
+        with SIM.lock:
+            team = list(SIM.team(owner))
+        return self._send(200, {"cars": {str(c.id): c.worker.inspect_decision() for c in team}})
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/":
@@ -4009,6 +4036,26 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/race-b/live":
                 return self._send(200, dict(F3_LIVE if f3 else RB_LIVE, on=SUPPORT_ON))
             return self._send(404, {"error": "not found"})
+        # Decisions never enter snapshots, recordings, or the public feed.
+        if path == "/api/my/decisions" and not (PRACTICE or SUPPORT):
+            owner = session_user(self)
+            if not owner:
+                return self._send(401, {"error": "log in first"})
+            feed = parse_qs(urlparse(self.path).query).get("feed", [""])[0]
+            if feed not in ("", "/race-b", "/f3", "/practice"):
+                return self._send(400, {"error": "unknown feed"})
+            if feed:
+                sub = "/api/internal/decisions?user=" + urllib.parse.quote(owner, safe="")
+                got = (practice_get(sub, timeout=1) if feed == "/practice"
+                       else support_get(sub, timeout=1, f3=feed == "/f3"))
+                if not got or got[0] != 200:
+                    return self._send(503, {"error": "feed unavailable"})
+                return self._send(200, got[2])
+            return self._decisions(owner)
+        if path == "/api/internal/decisions" and (PRACTICE or SUPPORT):
+            if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
+                return self._send(403, {"error": "forbidden"})
+            return self._decisions(parse_qs(urlparse(self.path).query).get("user", [""])[0])
         if PRACTICE and path == "/api/internal/status":   # race server only (shared key): one player's practice car
             if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
                 return self._send(403, {"error": "forbidden"})

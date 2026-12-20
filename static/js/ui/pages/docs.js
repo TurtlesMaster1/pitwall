@@ -65,6 +65,14 @@ def drive(state):
     ["pit", "bool", "Stop for damage, a worn wheel or the wrong weather tyres. Hold true to request a stop yourself."],
     ["tyre", "compound", "Medium, inter or wet according to the weather. Override with any v2 compound."],
     ["manual_pit", "bool", "The crew drives the lane unless you set true. Then use v2 pedals to park. Service and release remain optional."]])}
+  <h2>Private bot decisions</h2>
+  <p>Sign in, follow one of your cars in practice or a live division, then turn on <b>Live decisions</b> in the car card. Live decisions stays on when you switch cameras. In 3D the guides appear on the track, with your inputs below the car or in the onboard view. Map follows your car. Drag to pan or double-click for the whole track. The viewer samples your latest requests up to four times a second. Steering and pedals include the built-in driver's inputs. Actual car responses can differ under assists and pit control.</p>
+  <pre><code>return {
+    "line": -2.5, "target_speed": 60,
+    "debug": {"intent": "Defending the inside", "braking_distance": 45}
+}</code></pre>
+  <p>The green guide follows the requested line. The red bar marks your braking distance along the circuit in metres. Both hide in the pits. The dashed purple path estimates half a second at constant speed and steering, ignoring grip, traffic and braking. Targets use m/s and display as km/h.</p>
+  <p>All <code>debug</code> fields are optional and display only. You can set <code>intent</code> (96 characters), <code>line</code> (metres left of centre), <code>target_speed</code> (m/s), <code>braking_distance</code> (0–500 m), <code>target_car</code> (a car's numeric <code>id</code>, marked in yellow) and <code>risk</code> (your estimate from 0 to 1, shaded orange around the target). Top-level driving targets take precedence. Only your account receives these live annotations.</p>
   <h2>Find time on track</h2>
   <p>Follow closely for less drag. The same wake cuts downforce, so try pulling out before braking. Heavy cornering loads the outer tyres. Slides overheat them. Let them cool before the next attack. On a dry circuit the busy line gains rubber while loose marbles slow you elsewhere. In rain, rubber can cost grip and traffic clears water.</p>
   ${F([["me.wheels", "fl, fr, rl, rr", "Each exposes temp (°C), wear (0–1), load (fraction) and grip (compound, heat and wear multiplier)."],

@@ -1,7 +1,7 @@
 // Keep private data out of S.snaps, replays, local storage and public car records.
 import { S, selectedCar } from "../store.js";
 import { api } from "../net.js";
-import { clamp, esc } from "../fmt.js";
+import { clamp, esc, speed, speedUnit } from "../fmt.js";
 
 let session = null;
 const canInspect = c => !S.demo && !S.sample && !!S.auth.token && !!S.auth.user && c?.owner === S.auth.user;
@@ -85,7 +85,7 @@ export function decisionPanel(c) {
   const rows = [
     ["Steer", percent(d.steer ?? 0)], ["Throttle", percent(d.throttle ?? 0)], ["Brake", percent(d.brake ?? 0)],
     ["Line", d.line != null && d.line.toFixed(1) + " m", "#55edaa"],
-    ["Speed goal", d.target_speed != null && Math.round(d.target_speed * 3.6) + " km/h"],
+    ["Speed goal", d.target_speed != null && speed(d.target_speed) + " " + speedUnit()],
     ["Brake in", d.braking_distance != null && Math.round(d.braking_distance) + " m", "#ff786f"],
     ["Target ID", d.target_car, "#ffd769"], ["Risk", d.risk != null && percent(d.risk), "#ffad65"],
     ["ERS", d.ers != null && percent(d.ers)], ["DRS", d.drs != null && d.drs + "%"], ["Pit", d.pit && "Requested"],

@@ -112,6 +112,8 @@ body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .cc__laps b { color: var(--text); font-weight: var(--fw-semi); }
 .cc__laps b.good { color: var(--good); }
 .cc__spd .pedals { margin-left: auto; }
+.cc__unit { display: block; padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
+.cc__unit:hover { color: var(--text); }
 .cc__wheels {
   display: grid; grid-template-columns: minmax(0, 1fr) 68px minmax(0, 1fr); grid-template-rows: auto 56px 56px;
   padding: var(--s-2) var(--s-3); border: 1px solid var(--hair); border-radius: var(--r-3);

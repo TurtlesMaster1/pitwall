@@ -1,9 +1,11 @@
 // Accounts and your bot: log in / sign up, the script editor, uploads, car setup.
 import { S, emit, local, myCars } from "../store.js";
 import { api } from "../net.js";
-import { modal, toast, toastErr, teamStyle } from "./components.js";
+import { modal, modalOpen, toast, toastErr, teamStyle } from "./components.js";
 import { esc } from "../fmt.js";
 import { authConfig, googleButton } from "./google.js";
+import { openFirstDrive } from "./first-drive.js";
+import { act } from "../track.js";
 
 export async function refreshMe() {
   if (!S.auth.token) { S.auth.user = null; S.auth.admin = false; return emit("auth", S.auth); }
@@ -21,29 +23,39 @@ setInterval(async () => {   // your bot's print() output and errors, while you'r
 }, 4000);
 
 export function openLogin(signup = false) {
-  const m = modal(`<form class="acct" novalidate>
-    <div class="modal__h"><h2></h2></div>
-    <div data-gwrap hidden><div class="gsi" data-g style="display:flex;justify-content:center;min-height:44px"></div>
-      <p class="muted" data-gnote style="margin:6px 0 0;font-size:13px;text-align:center"></p>
-      <p class="muted" data-gor style="margin:10px 0 0;font-size:12px;text-align:center">or with your username and password</p></div>
-    <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required></label>
-    <label class="field" data-pw>Password<input class="input" name="pass" type="password" required></label>
+  const m = modal(`<form class="auth-form" novalidate>
+    <div class="modal__h"><h2></h2><button type="button" class="btn btn--ghost btn--sm" data-close aria-label="Close">✕</button></div>
+    <p class="muted" data-su>Pick a strategy and watch your car on track. No coding required.</p>
+    <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required>
+      <span data-su>Start with a letter. Use 3–16 letters, numbers or underscores.</span></label>
+    <div data-gwrap hidden><div data-g></div>
+      <p class="muted" data-gnote></p>
+      <p class="muted" data-gor>or use your Pitwall password</p></div>
+    <label class="field" data-pw>Password<input class="input" name="pass" type="password" required><span data-su>At least 8 characters</span></label>
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
-    <p class="muted" data-su style="margin:0;font-size:13px">3–16 letters, numbers or _<span data-pw> · password 8+ characters</span>. You get 2 cars, both driven by the script you upload.</p>
-    <p class="err" hidden></p>
-    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
-    <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <a href="#" data-toggle></a></p></form>`, { label: "Log in" });
+    <p class="err" role="alert" hidden></p>
+    <button type="submit" class="btn btn--primary"></button>
+    <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = m.el.querySelector("form");
+  if (S.demo) f.querySelector("p[data-su]").textContent = "Create a team to keep your demo settings. You can review them before joining practice and qualifying.";
+  else if (S.guest) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next qualifying session. Check My team for race results.";
   let gOn = false, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
+  let busy = false, opened = false;
   const set = (on) => {
+    if (on && !opened) { act("signup_open"); opened = true; }
+    if (!on) cred = null;
     signup = on;
-    f.querySelector("h2").textContent = on ? "Create an account" : "Log in";
+    const title = on ? (S.guest || S.demo ? "Save your driver" : "Start your team") : "Log in";
+    m.el.setAttribute("aria-label", title);
+    f.querySelector("h2").textContent = title;
     f.querySelectorAll("[data-su]").forEach((x) => { x.hidden = !on; });
     const noPw = on && (gOnly || cred);   // a Google sign-up has no password
     f.querySelectorAll("[data-pw]").forEach((x) => { x.hidden = noPw || (x.hasAttribute("data-su") && !on); });
     f.querySelector("[data-gor]").hidden = !!noPw;
-    f.querySelector("[data-gnote]").textContent = cred ? "Google account picked. Choose your username and press Sign up."
-      : on && gOnly ? "Pick a username, then continue with Google. One account per person." : on ? "Signing up with Google verifies your account." : "";
+    f.querySelector("[data-g]").hidden = !!cred;
+    f.querySelector('[type="submit"]').hidden = on && gOnly && !cred;
+    f.querySelector("[data-gnote]").textContent = cred ? "Google account selected. Choose your username."
+      : on && gOnly ? "One team per Google account." : on ? "Signing up with Google verifies your account." : "";
     f.querySelector('[type="submit"]').textContent = on ? "Sign up" : "Log in";
     f.pass.autocomplete = on ? "new-password" : "current-password";
     f.querySelector("[data-sw]").textContent = on ? "Have an account?" : "New here?";
@@ -51,20 +63,35 @@ export function openLogin(signup = false) {
   };
   set(signup);
   f.user.focus();
-  const done = (j) => {
+  const done = (j, created = false) => {
     S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified };
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
-    toast(myCars().length ? `Welcome back, ${j.user}` : `Logged in as ${j.user}. Open My script and deploy to put your cars on track.`);
+    if (created) {
+      act("signup_complete", { google: !!j.verified });
+      return openFirstDrive(() => openScript({ editor: true }), { claim: !!S.guest && !S.demo });
+    }
+    toast(`Welcome back, ${j.user}`);
+    // Resume after an interrupted signup. Existing drivers keep their usual landing page.
+    api("/api/my/bot").then((mine) => {
+      if (S.auth.token === j.token && mine.code === null && !modalOpen()) {
+        openFirstDrive(() => openScript({ editor: true }));
+      }
+    }).catch(() => {});
   };
   const showErr = (x) => { const err = f.querySelector(".err"); err.hidden = false; err.textContent = x.message || String(x); };
   const googleSignup = async () => {
     if (!f.user.value.trim()) { set(true); f.user.focus(); return showErr(new Error("Pick a username for your new account, then press Sign up")); }
-    done(await api("/api/signup/google", { user: f.user.value, credential: cred }));
+    done(await api("/api/signup/google", { user: f.user.value, credential: cred }), true);
   };
   authConfig().then(async (c) => {
+    if (!f.isConnected) return;
     gOnly = !!c.google_signup_only;
+    set(signup);
+    f.querySelector("[data-gwrap]").hidden = !c.google_client_id;
     gOn = await googleButton(f.querySelector("[data-g]"), async (credential) => {
+      if (busy || !f.isConnected) return;
+      busy = true;
       f.querySelector(".err").hidden = true;
       try {
         if (signup) { cred = credential; set(true); return await googleSignup(); }
@@ -73,22 +100,25 @@ export function openLogin(signup = false) {
           if (!(x.status === 404 || /no Pitwall account/.test(x.message))) throw x;
           cred = credential; set(true); f.user.focus();   // a new player: same Google pick, now choose a name
         }
-      } catch (x) { showErr(x); }
+      } catch (x) { showErr(x); } finally { busy = false; }
     }, "continue_with").catch((x) => { showErr(x); return false; });
     f.querySelector("[data-gwrap]").hidden = !gOn;
     set(signup);
   });
   f.querySelector("[data-close]").addEventListener("click", m.close);
-  f.querySelector("[data-toggle]").addEventListener("click", (e) => { e.preventDefault(); set(!signup); });
+  f.querySelector("[data-toggle]").addEventListener("click", () => { if (!busy) { f.querySelector(".err").hidden = true; set(!signup); } });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const err = f.querySelector(".err");
+    if (busy) return;
+    busy = true;
+    const submit = f.querySelector('[type="submit"]');
+    submit.disabled = true;
     try {
       if (signup && cred) return await googleSignup();
       if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value }));
-    } catch (x) { err.hidden = false; err.textContent = x.message; }
+      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value }), signup);
+    } catch (x) { showErr(x); } finally { busy = false; submit.disabled = false; }
   });
 }
 
@@ -118,11 +148,13 @@ export async function logout() {
   emit("auth", S.auth);
 }
 
-export async function openScript() {
+export async function openScript({ editor = false } = {}) {
   if (!S.auth.user) return openLogin(false);
   let code, queued = false;
   try {
     const mine = await api("/api/my/bot");
+    // A player who closed setup can resume from My script, even after logging back in.
+    if (!editor && mine.code == null) return openFirstDrive(() => openScript({ editor: true }));
     queued = !!mine.queued;
     code = mine.code || (await api("/api/template")).code;
   } catch (e) { return toastErr(e); }
@@ -151,7 +183,7 @@ export async function openPractice() {
   const stopBtn = `<button class="btn btn--ghost" data-stop ${running ? "" : "hidden"}>Stop</button>`;
   const ed = scriptEditor({
     title: `practice/${S.auth.user}.py`, code, label: "Practice script", deployLabel: (running ? "Restart" : "Run in practice") + " ⌘S",
-    note: `Practice runs on ${me.track || "the next race's track"}, the next Grand Prix's track, all day, apart from the races: nothing here counts, and your race script isn't touched. API v2 cars get their setup (your locked Car setup, else setup(ctx)) and a full battery, as in a race. Saving restarts your car with the new code. ${me.cars}/${me.max} cars on track; a car stops 24 h after its last save, and when practice is full the car saved longest ago makes room.`,
+    note: `Practice runs on ${me.track || "the next race's track"}, the next Grand Prix's track, all day, apart from the races: nothing here counts, and your race script isn't touched. API v2 and v3 cars get their setup (your locked Car setup, else setup(ctx)) and a full battery, as in a race. Saving restarts your car with the new code. ${me.cars}/${me.max} cars on track; a car stops 24 h after its last save, and when practice is full the car saved longest ago makes room.`,
     extra: stopBtn,
     deploy: async (src) => {
       await api("/api/practice/bot", { code: src });
@@ -183,6 +215,10 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   const m = modal(`<div class="ed" style="${teamStyle(color)}">
     <div class="modal__h"><h2>${esc(title)}</h2><span class="muted ed__status"></span></div>
     ${note ? `<p class="muted ed__note">${esc(note)}</p>` : ""}
+    <div class="row"><select class="input" data-versions aria-label="Load saved script" style="width:auto;max-width:100%">
+      <option value="">Load a script…</option><option value="starter">API v3 starter</option>
+      <option value="original">Revert to opening version</option></select>
+      <span class="muted">No sharing scripts or trained models, including in DMs.</span></div>
     <div class="ed__body"><pre class="ed__gutter" aria-hidden="true"></pre><textarea class="ed__code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Bot script"></textarea></div>
     <pre class="ed__log" aria-label="Your bot's output"></pre>
     <p class="err" hidden></p>
@@ -193,6 +229,25 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   ed.value = code; sync(); ed.focus(); ed.setSelectionRange(0, 0);
   ed.addEventListener("input", sync);
   ed.addEventListener("scroll", () => { gut.scrollTop = ed.scrollTop; });
+  const versions = m.el.querySelector("[data-versions]");
+  api("/api/my/versions").then(({ versions: files }) => {
+    for (const file of files) {
+      const stamp = file.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/, "$1-$2-$3 $4:$5:$6 UTC · ");
+      versions.add(new Option(stamp.slice(0, -3), file));
+    }
+  }).catch(() => { status.textContent = "Script history unavailable"; });
+  versions.onchange = async () => {
+    const id = versions.value;
+    versions.value = "";
+    if (!id) return;
+    try {
+      const src = id === "original" ? code : (await api(id === "starter" ? "/api/template" : "/api/my/versions?id=" + encodeURIComponent(id))).code;
+      if (ed.value !== code && !confirm("Replace the editor contents? Unsaved edits will be lost.")) return;
+      ed.value = src;
+      sync();
+      status.textContent = "Loaded for review · not deployed";
+    } catch (e) { toastErr(e); }
+  };
   const run = async (src = ed.value, name = "your script") => {
     status.textContent = "saving…";
     try { const what = await deploy(src); status.textContent = what + " " + new Date().toLocaleTimeString(); err.hidden = true; toast(what === "queued" ? `Queued ${name}: your team joins at the next qualifying` : what === "swapped" ? `Swapped ${name} into your cars, live` : `${what === "deployed" ? "Deployed" : "Running"} ${name}`); }

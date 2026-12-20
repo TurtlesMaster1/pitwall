@@ -1,26 +1,81 @@
-# PITWALL: bot racing with Python
+# Pitwall · API v3
 
-An F1-style racing sim where **every car is driven by a Python script**. Each player has an account and
-a team of **2 cars that both run the same script**. Your first upload puts both on track, each from its
-own pit box. Every upload after that takes over both instantly, mid-lap. The race never stops, and
-lap counts are all-time totals, per car and per team. Restarting the server resumes every car where it was.
+Write one Python bot for your two cars. Start with the [v3 starter](examples/v3_template.py) and change one decision at a time. Keep your racing scripts and trained models private, including in direct messages. Discuss techniques and help others debug.
+
+```python
+API = 3
+
+def drive(state):
+    # Try moving one metre left. The built-in driver handles speed and steering.
+    return {"line": 1.0}
+```
+
+Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes care of ERS, DRS, tyre selection and stops until you override them. Set `manual_pit=True` in the returned controls to drive the pit lane. See **API → API v3** on the site for the new sensors and controls. V1 and v2 scripts still run. Everyone races with the same evolving surface, wind, wakes, tyre and battery temperatures.
+
+The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. From then on each division has its own qualifying, at the same time and on the same track, which sets its grid. One classified podium by either car promotes the team one level at the next qualifying after results are available. Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
+
+## Private testing
+
+Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit with the same starting conditions for each file.
+
+```sh
+python3 test_drive.py examples/v3_template.py --laps 2
+python3 test_drive.py my_bot.py previous.py
+```
+
+Open `data/private-test/comparison.html` to compare speed, grip, hottest tyre, battery temperature and corner times. Omit the second file to compare against the saved personal best. Use another `--out` directory for a separate record. The site’s Practice track is shared. **My script → Load a script** lets you review a saved race script before deploying it again.
+
+## Hosting divisions
+
+The main server manages both support processes. F2 keeps the existing Race B files and URL. F3 uses `data/f3`, `/f3` and localhost port 18768 (override with `PITWALL_F3_PORT`). Keep the data volume across deployments. `divisions.json` records the current grid and pending results. Set `PITWALL_ADAPTIVE=0` to disable the new physics for the entire field on restart.
 
 ![cars, lidar, pit lane, standings](https://img.shields.io/badge/physics-grip%20%C2%B7%20slides%20%C2%B7%20DRS%20%C2%B7%20tyres%20%C2%B7%20collisions-ff2d3f)
 
+## Try the guest flow on localhost
+
+With Node installed, start Pitwall's normal race and practice servers in a separate local data directory. For a fresh track, seed two opponents from the example drivers once.
+
+```sh
+export PITWALL_DATA="$PWD/data/guest-preview"
+python3 manage.py init
+mkdir -p "$PITWALL_DATA/practice/bots"
+for grid in bots practice/bots; do
+  cp -n examples/apex.py "$PITWALL_DATA/$grid/sid.py"
+  cp -n examples/comet.py "$PITWALL_DATA/$grid/logan.py"
+done
+```
+
+Run the server and open [localhost:4174](http://localhost:4174/). Reuse the same data directory on later runs to keep accounts and results.
+
+```sh
+PITWALL_DATA="$PWD/data/guest-preview" PITWALL_LOCAL_GUESTS=1 HOST=127.0.0.1 PORT=4174 \
+  PITWALL_PRACTICE_PORT=18774 PITWALL_SUPPORT=0 PITWALL_LAPS=3 PITWALL_QUALI_S=100 python3 server.py
+```
+
+The site opens on the live race. Choose **Launch my bot** in the top bar or the broadcast prompt to open the [recorded demo](http://localhost:4174/demo). You can try all nine combinations in the regular 3D viewer without connecting to practice or creating a guest.
+
+1. Watch the blue Python bot chase a rival for 600 m. Choose **Try Speed** to compare its finish time with Balanced on the same stretch of track.
+2. Choose **Time your pass** and pick **Early** or **Late** in the garage. Expand **See the Python** to watch the passing distance change. **Watch this run** plays the recording for those settings.
+3. **Replay** repeats the sprint. **Tune bot** lets you experiment further. **Join live practice** starts a guest with your chosen settings and follows it on the real practice track.
+4. Tune again and compare full laps in practice. **Save & compete** creates a local account and enters your driver for qualifying. Return to **My team & results** to check finishes.
+
+Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing the starters or simulation. This runs the generated Python against the same rival on Classic and saves the telemetry to `static/fixtures/first-drive.json`.
+
+Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
+
 ## Playing
 
-1. Open the race site and click **Log in** (the host gives you your username and password).
-2. Click **My script**. It opens a working starter bot ([`examples/template.py`](examples/template.py)).
-   Tweak it, then hit **Deploy** (or ⌘S). Or use **Upload .py** to send a file from your computer.
-3. Your 2 cars leave the pits on your first deploy. Every deploy after that hot-swaps the code on all of
+1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.
+2. Choose a car setup and when to pull out for a pass. Click **Start my team & watch** to follow one car in live practice and enter your team for the next qualifying. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
+3. To code directly, choose **Write my own script** instead. **My script** opens the first-lap setup if you have no race script yet. Otherwise it opens your saved race bot. Edit it, then hit **Deploy** (or ⌘S), or use **Upload .py**. A new team's cars join at the next qualifying. Every deploy after that hot-swaps the code on all of
    them, in qualifying and mid-race too; laps, positions, tyres, battery and API v2 memory carry over. The new
    script first loads in its own sandbox and drives one tick of the live race: if it fails to load, crashes,
    or takes over 8 s, the deploy is rejected with the error and your old script keeps driving. `state["me"]["car_number"]` (1–2) lets one script give each
    car a different job, and `teammate` marks your other cars in `state["cars"]`.
-4. Click your car to see its telemetry, onboard camera, lidar and your `print()` output.
+4. Click your car to see its speed, tyre wear, onboard camera, lidar and your `print()` output.
    Only you can see your own logs and code.
 
-## Writing a bot
+## Direct controls
 
 Your file defines `drive(state) -> dict`. It's called about 20× per second:
 
@@ -74,6 +129,8 @@ pip install numpy
 python3 manage.py init      # creates accounts; passwords land in data/ACCOUNTS.local.txt
 python3 server.py           # http://localhost:8765
 ```
+
+The [live race benchmark](benchmarks/README.md) measures page load times and browser, server and bot CPU usage with a full 22-car grid.
 
 - **Making it public from your own machine:** `./go_live.sh` keeps your Mac awake, runs the server, and opens a
   free [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/).

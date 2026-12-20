@@ -84,7 +84,10 @@ def test_short_race_day_end_to_end():
     want = sum(POINTS[i] for i, r in enumerate(rows) if i < 10 and r["classified"]) + any(r["fastest_lap"] for r in rows)
     assert sum(r["points"] for r in rows) == want and rows[0]["points"] >= 25
     assert rows[0]["laps"] == 3 and rows[0]["time"] is not None
+    # when it really ran (back to back, a race can run days ahead of its id's slot time)
+    assert q["at"] <= res["at"] <= S.SIM.clock() + 1 and res["at"] > SC.day(dt.date(2026, 12, 1))[0]["quali_at"]
     season = d.store.season("2026-12")
+    assert season["constructors"][0]["history"][-1]["at"] == res["at"]
     assert sum(t["points"] for t in season["constructors"]) == sum(r["points"] for r in rows)
 
 
@@ -156,6 +159,29 @@ def test_garage_cars_are_not_recreated_during_quali():
     from tests.sim.race_tools import bot
     added = S.SIM.add_team("g", bot("template"))      # what scan_bots does every half second
     assert added == [] and sorted(c.num for c in S.SIM.cars.values()) == [1]
+
+
+def test_quali_does_not_wait_for_a_lap_that_cannot_improve():
+    """After the flag, a car crawling round on a lap already slower than its best doesn't hold up the grid
+    for the whole runoff: it can't change its grid slot."""
+    from race.director import QUALI_RUNOFF_S
+    d, seen, _ = run_day([("crawler", "a"), ("template", "b")], laps=2, quali_s=120.0, until=("grid",), max_sim=2000)
+    assert seen[-1] == "grid" and "a#1" in d.quali
+    assert S.SIM.t - 120.0 < QUALI_RUNOFF_S - 30.0, S.SIM.t
+
+
+def test_quali_lap_started_just_before_the_flag_counts():
+    """A lap that began a moment before the chequered flag sets a grid time, like the runoff waits for it to."""
+    d, seen, _ = run_day([("template", "a")], until=("quali",))
+    c, dt_ = S.SIM.cars["a#1"], 1.0 / S.PHYS_HZ
+    d.quali_end = S.SIM.t
+    c.lap_start, c.flying, d.lap_bad[c.id] = S.SIM.t - 0.5 * dt_, True, False   # crossed the line in the last step
+    S.SIM.t += 80.0                                     # ... and comes round again, after the flag
+    now = S.SIM.t                                       # what Car.after_move does on the line, then the step ends
+    c.laps, c.last_lap, c.lap_start = c.laps + 1, now - c.lap_start, now
+    S.SIM.t += dt_
+    d.on_step()
+    assert d.quali.get("a#1") == pytest.approx(80.0 + 0.5 * dt_)
 
 
 def test_restart_after_the_flag_still_classifies():

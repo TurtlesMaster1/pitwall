@@ -8,6 +8,7 @@ HALF_WIDTH = 7.5        # asphalt half width (15 m wide track)
 KERB = 1.4              # kerb width outside the white line
 WALL = 22.0             # wall distance from centerline
 PIT_OFFSET = -36.0      # pit fast-lane offset from centerline (negative = right side)
+BOX_QUEUE_M = 6.0       # space for a waiting teammate in the inner lane
 BOX_OFFSET = -42.0      # pit box offset
 PIT_SPEED = 22.2        # pit limiter, m/s (80 km/h)
 SPACING = 4.0
@@ -206,6 +207,34 @@ class Track:
         best = min(range(self.n), key=lambda i: (x - self.pts[i][0]) ** 2 + (y - self.pts[i][1]) ** 2)
         return self.project(x, y, best, 3)
 
+    def touches_road(self, ax, ay, bx, by, hint):
+        """Does any part of segment AB touch the road, including either white line?"""
+        # Each pair of cross-sections bounds a counter-clockwise convex quad.
+        # Clip AB to its four inside half-planes. A single point counts as contact.
+        # Samples are ~4 m apart; start at the car, wrapping at the finish line.
+        for shift in (0, -1, 1, -2, 2, -3, 3):
+            i = (hint + shift) % self.n
+            j = (i + 1) % self.n
+            lo, hi = 0.0, 1.0
+            px, py = self.left[i]
+            for qx, qy in (self.right[i], self.right[j], self.left[j], self.left[i]):
+                dx, dy = qx - px, qy - py
+                # Allow for round-off at an exact touch.
+                a = dx * (ay - py) - dy * (ax - px) + 1e-9
+                b = dx * (by - py) - dy * (bx - px) + 1e-9
+                if a < 0 and b < 0:
+                    break
+                if a < 0:
+                    lo = max(lo, a / (a - b))
+                elif b < 0:
+                    hi = min(hi, a / (a - b))
+                if lo > hi:
+                    break
+                px, py = qx, qy
+            else:
+                return True
+        return False
+
     # ---- pit lane (parameterised by pit-path distance u from the entry) ----
     def pit_s(self, u):
         return self.wrap(self.pit_entry_s + u)
@@ -215,7 +244,9 @@ class Track:
         o = PIT_OFFSET * _smoothstep(u / r) * _smoothstep((self.pit_len - u) / r)
         if box_u is not None:
             # pull into the box lane around the box location
-            w = _smoothstep(1 - abs(u - box_u) / 22.0) if abs(u - box_u) < 22 else 0.0
+            # Finish pulling in before the waiting mark, then stay alongside the garages.
+            distance = max(box_u - BOX_QUEUE_M - u, u - box_u, 0.0)
+            w = _smoothstep(1 - distance / 22.0) if distance < 22 else 0.0
             o += (BOX_OFFSET - PIT_OFFSET) * w
         return o
 

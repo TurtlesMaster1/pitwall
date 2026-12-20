@@ -1,4 +1,5 @@
 """A real server process on a temp data dir: v2 endpoints answer, uploads are gated, nothing crashes."""
+import gzip
 import json
 import os
 import shutil
@@ -23,11 +24,14 @@ def free_port():
 
 
 @pytest.fixture(scope="module")
-def server():
+def server(request):
     tmp = tempfile.mkdtemp()
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
-               PITWALL_PRACTICE="1", PITWALL_PRACTICE_PORT=str(free_port()))
+               PITWALL_PRACTICE="1", PITWALL_PRACTICE_PORT=str(free_port()),
+               PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()))
+    if getattr(request, "param", None) == "local_guests":
+        env.update(HOST="127.0.0.1", PITWALL_LOCAL_GUESTS="1", PITWALL_PRACTICE_MAX="1")
     p = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     base = "http://127.0.0.1:%d" % port
     for _ in range(100):
@@ -62,6 +66,16 @@ def post(base, path, body, token=None):
         return e.code, json.loads(e.read() or b"{}")
 
 
+def test_music_is_cacheable_audio(server):
+    base, _ = server
+    req = urllib.request.Request(base + "/assets/music/never-miss.mp3", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.headers.get_content_type() == "audio/mpeg"
+        assert "max-age" in r.headers["Cache-Control"]
+        assert "Content-Encoding" not in r.headers
+        assert r.read().startswith(b"ID3")
+
+
 def test_v2_endpoints(server):
     base, _ = server
     sched = get(base, "/api/schedule")
@@ -83,9 +97,12 @@ def test_signup_upload_and_setup(server):
     assert code == 200, r
     tok = r["token"]
     src = open(os.path.join(ROOT, "examples", "v2_template.py")).read()
-    code, r = post(base, "/api/my/bot", {"code": src}, tok)
+    code, r = post(base, "/api/my/bot", {"code": src, "create_only": True}, tok)
     phase = get(base, "/api/schedule")["phase"]
     assert code == 200 and bool(r.get("queued")) == (phase not in ("overnight", "break")), (code, r, phase)   # queued in a session
+    assert post(base, "/api/my/bot", {"code": "pass", "create_only": True}, tok)[0] == 409
+    req = urllib.request.Request(base + "/api/my/bot", headers={"Authorization": "Bearer " + tok})
+    assert json.loads(urllib.request.urlopen(req, timeout=5).read())["code"] == src
     code, r = post(base, "/api/my/setup", {"levels": {"downforce": 10, "drag": 10}}, tok)
     assert code in (400, 409)
     if phase in ("overnight", "break"):
@@ -140,7 +157,8 @@ def test_livery_upload_serve_remove(server):
     assert me["livery"] == ver
     time.sleep(3.1)
     big = b"\x89PNG\r\n\x1a\n" + os.urandom(300 * 1024)
-    assert put_png(base, big, tok)[0] == 413
+    code, r = put_png(base, big, tok)
+    assert code == 413 and "too large" in r["error"], r                    # the reason reaches the player
     code, r = post(base, "/api/my/livery/remove", {}, tok)
     assert code == 200 and r["livery"] is None
     with pytest.raises(urllib.error.HTTPError):
@@ -159,8 +177,9 @@ def test_practice_track(server):
     assert post(base, "/api/practice/bot", {"code": "def drive(:"}, tok)[0] == 400
     with open(os.path.join(ROOT, "examples", "template.py")) as f:
         code = f.read()
-    st, j = post(base, "/api/practice/bot", {"code": code}, tok)
+    st, j = post(base, "/api/practice/bot", {"code": code, "create_only": True}, tok)
     assert st == 200, j
+    assert post(base, "/api/practice/bot", {"code": "pass", "create_only": True}, tok)[0] == 409
     car = None
     for _ in range(100):
         try:
@@ -312,6 +331,21 @@ def test_markets_api(server):
         assert get(base, "/api/markets/" + m["id"])["hist"]["t"]
     with pytest.raises(urllib.error.HTTPError):
         get(base, "/api/bets")                                  # the v1 pool is gone
+    # boxes: a free one a day, or 500 coins for a better one; themes you own can go on your map
+    assert lst["boxes"]["price"] == 500 and lst["boxes"]["themes"]
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"})
+    assert code == 401
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"}, tok)
+    assert code == 200 and r["wallet"]["items"] == [r["box"]["item"]] and not r["wallet"]["daily_box"], r
+    item, cash = r["box"]["item"], r["wallet"]["cash"]
+    code, r = post(base, "/api/boxes/open", {"kind": "daily"}, tok)
+    assert code == 409, r                                       # one free box a day
+    code, r = post(base, "/api/boxes/open", {"kind": "premium"}, tok)
+    assert code == 200 and r["wallet"]["cash"] == cash - 500, r
+    code, r = post(base, "/api/boxes/equip", {"item": "not-a-theme"}, tok)
+    assert code == 404, r
+    code, r = post(base, "/api/boxes/equip", {"item": item}, tok)
+    assert code == 200 and r["theme"] == item, r
 
 
 def test_wallet_transfer_api(server):
@@ -353,3 +387,102 @@ def test_removed_names_cant_sign_up_again(server):
         json.dump(["oldalt"], f)
     code, r = post(base, "/api/signup", {"user": "oldalt", "password": "correct horse 42"})
     assert code == 403 and "isn't available" in r["error"]
+
+
+def test_races_list_keeps_all_history(server):
+    """/api/races shows the newest 50 by default, but every finished race is kept and reachable with limit=all."""
+    base, tmp = server
+    for i in range(60):
+        rid = "2026-01-%02d-%04d" % (i // 24 + 1, (i % 24) * 100)
+        d = os.path.join(tmp, "races", rid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "results.json"), "w") as f:
+            json.dump({"race_id": rid, "rows": [{"car": "a#1"}]}, f)
+    default = get(base, "/api/races")
+    assert len(default["races"]) == 50 and default["total"] >= 60
+    assert len(get(base, "/api/races?limit=5")["races"]) == 5
+    everything = get(base, "/api/races?limit=all")["races"]
+    assert len(everything) >= 60 and everything == sorted(everything) and default["races"] == everything[-50:]
+    assert len(get(base, "/api/races?limit=junk")["races"]) == 50
+
+
+def test_viewer_cache_revalidation(server):
+    base, _ = server
+    for path in ("/api/track", "/assets/car_nova_l2.glb", "/js/main.js"):
+        request = urllib.request.Request(base + path, headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(request, timeout=5) as r:
+            tag = r.headers["ETag"]
+            assert tag and r.headers["Cache-Control"] == "no-cache"
+            assert r.headers["Content-Encoding"] == "gzip"
+            body = gzip.decompress(r.read())
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.headers["ETag"] == tag and r.read() == body
+        request.add_header("If-None-Match", tag)
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(request, timeout=5)
+        assert exc.value.code == 304 and not exc.value.read()
+        request.add_header("If-None-Match", '"old"')
+        with urllib.request.urlopen(request, timeout=5) as r:
+            assert r.status == 200 and r.read()
+    image = urllib.request.Request(base + "/assets/rubber.png", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(image, timeout=5) as r:
+        assert r.headers.get("Content-Encoding") is None
+        assert r.read().startswith(b"\x89PNG")
+    for path in ("/api/snapshot", "/config.js"):
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.headers["Cache-Control"] == "no-store"
+
+
+def test_guest_practice_off_by_default(server):
+    base, _ = server
+    assert post(base, "/api/practice/guest", {})[0] == 401
+    assert b"LOCAL_GUESTS" not in urllib.request.urlopen(base + "/config.js").read()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Local guest preview needs Node")
+@pytest.mark.parametrize("server", ["local_guests"], indirect=True)
+def test_local_guest_practice(server):
+    base, tmp = server
+    assert b"PITWALL_LOCAL_GUESTS = true" in urllib.request.urlopen(base + "/config.js").read()
+
+    def guest(**fields):
+        data = {"key": "a" * 32, "setup": "balanced", "pass": "normal", **fields}
+        req = urllib.request.Request(base + "/api/practice/guest", data=json.dumps(data).encode(),
+                                     headers={"Origin": base, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    assert post(base, "/api/practice/guest", {})[0] == 403  # no same-origin browser
+    assert guest(code="arbitrary")[0] == 400
+    assert guest(setup="unknown")[0] == 400
+    assert guest(key="../")[0] == 400
+    status, body = guest()
+    assert status == 200
+    owner = body["owner"]
+    assert guest(key="b" * 32)[0] == 409  # never evict a running car
+
+    def driving(wing):
+        for _ in range(100):
+            try:
+                cars = get(base, "/practice/api/snapshot")["cars"]
+            except urllib.error.HTTPError:
+                cars = []
+            for car in cars:
+                if car["owner"] == owner and car["v"] > 5 and (car.get("setup") or {}).get("downforce") == wing:
+                    return car["id"]
+            time.sleep(0.1)
+        pytest.fail("Guest car did not drive with the requested setup")
+
+    car_id = driving(5)
+    assert guest(setup="speed", **{"pass": "late"}) == (200, body)
+    assert driving(3) == car_id
+    assert not any(c["owner"] == owner for c in get(base, "/api/snapshot")["cars"])
+    assert not os.path.exists(os.path.join(tmp, "accounts.json"))
+    path = os.path.join(tmp, "practice", "bots", owner + ".py")
+    with open(path) as f:
+        assert "PASS_DISTANCE = 22" in f.read()
+    assert guest(stop=True)[0] == 200
+    assert not os.path.exists(path)

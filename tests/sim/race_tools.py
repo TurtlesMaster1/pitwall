@@ -12,11 +12,11 @@ def bot(name):
     raise FileNotFoundError(name)
 
 
-def grid(S, entries, rules="practice", setup=None):
+def grid(S, entries, rules="practice", setup=None, track=None):
     """entries: [(bot name, owner)] -> cars boxed in slots 0.., leaving 1 s apart."""
     from tests.support.inproc import InProcWorker
     from race import setup as SETUP
-    S.set_world()            # the Classic (another test may have left a generated track loaded)
+    S.set_world(track)       # default to the Classic even if another test left a generated track loaded
     S.SIM.__init__()
     S.SIM.rules = rules
     S.EVENTS.clear()
@@ -25,7 +25,7 @@ def grid(S, entries, rules="practice", setup=None):
     for k, (b, owner) in enumerate(entries):
         car = S.Car(1 + k, owner, 1, bot(b), k, "#fff")
         car.worker = InProcWorker(bot(b), S, car_id=car.id, name=car.name)
-        if car.api == 2:
+        if car.api >= 2:
             lv, err = SETUP.validate(setup or SETUP.NEUTRAL)
             assert err is None, err
             car.apply_setup(lv)

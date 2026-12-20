@@ -54,6 +54,8 @@ def main():
             lines.append("%-8s %s%s" % (name, set_pw(acc, name), "   (admin)" if admin else ""))
     elif cmd == "add":
         name = sys.argv[2].lower()
+        if name in acc:
+            sys.exit("%s already exists (to reset the password: python3 manage.py passwd %s)" % (name, name))
         acc[name] = {"admin": "--admin" in sys.argv, "color": None}
         lines.append("%-8s %s" % (name, set_pw(acc, name)))
     elif cmd == "passwd":

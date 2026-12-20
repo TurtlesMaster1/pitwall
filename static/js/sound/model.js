@@ -45,6 +45,7 @@ export function musicLevel(s, now) {
   const r = s.race || {}, ph = r.phase || s.phase || "race";
   if (ph === "quali") return 1;
   if (ph === "grid") return 2;
+  if (ph === "results" && r.results?.rows?.[0]?.classified) return 5;
   if (ph !== "race") return 0;
   if (r.flag) return 5;
   if (r.lights_out_at && now < r.lights_out_at) return 2;
@@ -56,4 +57,24 @@ export function musicLevel(s, now) {
 /** Start lights lit (0-5) with `left` seconds to lights out, matching the broadcast's lights panel. */
 export function lightsLit(left) {
   return left > 0 && left <= 5 ? Math.min(5, 6 - Math.ceil(left)) : 0;
+}
+
+/** Look up the leader at the last sector, then bring the anthem in for the final 12%.
+ * The live order keeps changing after the flag. Follow the first finisher until classification. */
+export function anthemCue(s, length) {
+  const r = s?.race;
+  if (!r) return null;
+  const ownerOf = (name) => s.cars.find(c => c.name === name)?.owner || name?.split("#")[0];
+  if (r.phase === "results") {
+    const win = r.results?.rows?.[0];
+    return win?.classified ? { owner: win.owner || ownerOf(win.car), play: true } : null;
+  }
+  if (r.phase !== "race") return null;
+  if (r.flag) return r.flag_car ? { owner: ownerOf(r.flag_car), play: true } : null;
+  if (!r.laps_total || r.lap !== r.laps_total || !(length > 0)) return null;
+  const leader = s.cars.find(c => c.pos === 1 && running(c));
+  if (!leader || leader.laps !== r.laps_total - 1 || !(leader.s >= length * 0.75)) return null;
+  // A one-lap grid starts just behind the line, also near 100% of the circuit.
+  if (!leader.laps && leader.lt == null) return null;
+  return { owner: leader.owner, play: leader.s >= length * 0.88 };
 }

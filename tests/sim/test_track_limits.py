@@ -1,6 +1,8 @@
 """Track limits in a race: all four wheels past the white line = +5 s, once per excursion."""
 import math
 
+import pytest
+
 import server as S
 from tests.sim.race_tools import grid, run_until
 
@@ -46,6 +48,41 @@ def test_kerb_with_two_wheels_is_fine_four_wheels_off_is_five_seconds():
     assert any(e.get("kind") == "penalty" and "track limits" in e.get("text", "") for e in S.EVENTS)
 
 
+@pytest.mark.parametrize("segment,offset,yaw,off", [
+    (819, -8.574, 4, False),  # front left still overlaps the road by 8.6 cm
+    (820,  8.674, -4, True),  # front right clears the line by 6.9 cm
+])
+def test_classic_corner_uses_the_edge_at_each_wheel(segment, offset, yaw, off):
+    car = _car_on_track()
+    car.idx = segment
+    car.s = S.track.s[segment] + 0.75 * S.track.ds[segment]
+    _place(car, offset, math.radians(yaw))
+    _tick(car)
+    assert car.off_track is off
+    assert car.penalty == (5.0 if off else 0.0)
+
+
+@pytest.mark.parametrize("yaw,limit", [(0, 8.5), (math.pi / 2, 9.3)])
+def test_last_tyre_touching_either_line_is_legal(yaw, limit):
+    car = _car_on_track()
+    # Sideways, the tread runs parallel to the line so adds no lateral reach.
+    for side in (-1, 1):
+        for delta, off in [(-0.001, False), (0, False), (0.001, True)]:
+            car.s = S.track.length - 100
+            car.idx = S.track.idx_at(car.s)
+            _place(car, side * (limit + delta), yaw)
+            assert car.four_wheels_off() is off
+
+
+def test_contact_across_finish_line_seam():
+    t = S.track
+    for side, edge in ((1, t.left), (-1, t.right)):
+        # A wheel just behind the finish while the car's centre is past it.
+        x, y = ((a + b) / 2 for a, b in zip(edge[-1], edge[0]))
+        assert t.touches_road(x, y, x, y + side * 0.4, 0)
+        assert not t.touches_road(x, y + side * 0.001, x, y + side * 0.401, 0)
+
+
 def test_one_penalty_per_excursion():
     car = _car_on_track()
     _place(car, 9.5)
@@ -79,3 +116,42 @@ def test_bot_state_shows_track_limits():
     me = x2["cars"][str(car.id)] if "cars" in x2 else x2[str(car.id)]
     assert me["track_limits"] == 1 and me["off_track"] is True and me["penalty_s"] == 5.0
     assert S.V2["track_limits_penalty_s"] == 5.0          # v2 bots see the number in state["rules"]
+
+
+def test_telemetry_records_where_the_penalty_was_and_the_laps():
+    car = _car_on_track()
+    car.lap_log, car.viol_log = [], []
+    _place(car, -9.2)
+    _tick(car)
+    (v,) = car.viol_log
+    assert v["kind"] == "track limits" and v["pen"] == 5.0 and v["lap"] == car.laps + 1
+    assert math.isclose(v["x"], car.x, abs_tol=0.1) and math.isclose(v["y"], car.y, abs_tol=0.1)
+    car.cp, car.lap_start, car.s = [True] * 3, S.SIM.t - 80.0, 0.9 * S.L
+    car.after_move(0.95 * S.L)           # across the line: a timed lap
+    car.s = 0.05 * S.L
+    car.after_move(0.95 * S.L)
+    assert car.lap_log and car.lap_log[-1]["time"] is not None
+    t = S.telemetry(car.owner)
+    mine = [c for c in t["cars"] if c["name"] == car.name][0]
+    assert mine["laps"] == car.lap_log and mine["violations"] == car.viol_log
+    assert len(t["centerline"]) > 2 and "fastest" in t
+    S.SIM._reset_car(car)                # the next race starts clean
+    assert car.lap_log == [] and car.viol_log == []
+
+
+def test_wheels_follow_the_curve_in_a_corner():
+    """Each wheel is measured where it really is: on the inside of a corner the wheels ahead and behind sit
+    nearer the line than a straight-track shortcut says, on the outside further out."""
+    car = _car_on_track()
+    i = max(range(S.track.n), key=lambda i: abs(S.track.k[i]))     # tightest corner
+    out = -1.0 if S.track.k[i] > 0 else 1.0                            # left turn: the outside is on the right
+    car.idx, car.s = i, S.track.s[i]
+    for side, lat, off in ((-out, 8.55, False), (out, 8.46, True)):
+        _place(car, side * lat)
+        for lx, ly, w in zip((1, 1, -1, -1), (1, -1, 1, -1), car.wheels_lat()):
+            c, s = math.cos(car.h), math.sin(car.h)
+            wx = car.x + c * lx * S.TL_WHEEL_X - s * ly * S.TL_WHEEL_Y
+            wy = car.y + s * lx * S.TL_WHEEL_X + c * ly * S.TL_WHEEL_Y
+            assert math.isclose(w, S.track.global_project(wx, wy)[2], abs_tol=0.01)
+        _tick(car)
+        assert car.off_track is off, (side, lat)

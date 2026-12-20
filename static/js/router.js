@@ -2,8 +2,8 @@
 // mount(el, params) -> unmount(). Same-origin <a href="/..."> clicks navigate without a reload.
 const routes = [];
 let outlet = null, current = null, curPath = null;
-// /practice and /race-b stream a different server feed than every other page: crossing between feeds is a full page load
-const feedOf = (p) => /^\/practice\/?$/.test(p) ? "/practice" : /^\/race-b\/?$/.test(p) ? "/race-b" : "";
+// Crossing between a recording and any of the live feeds needs a fresh store and clock.
+const feedOf = (p) => p.match(/^\/(demo|f3|practice|race-b)\/?$/)?.[1] || "";
 const bootFeed = feedOf(location.pathname);
 
 export function route(pattern, load, opts = {}) {

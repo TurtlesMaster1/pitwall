@@ -1,0 +1,131 @@
+import json
+
+import pytest
+
+import server as S
+from race import dynamics as D
+from race.divisions import allocate
+from race.store import Store
+from tests.sim.race_tools import grid, run_until
+from trackgen.generator import generate
+
+
+@pytest.fixture
+def field():
+    cars = grid(S, [("v3_template", "rookie"), ("v2_template", "veteran")])
+    S.SIM.adaptive = True
+    yield cars
+    S.SIM.__init__()
+
+
+def test_assists_and_manual_overrides(field):
+    c, old = field
+    c.status = "track"
+    c.vx, c.vy = 60, 0
+    c.wears[1] = .8
+    S.SIM.apply_controls(c, {"throttle": 1})
+    assert c.ers_cmd == 1 and c.pit_req and not c.manual_pit
+    S.SIM.apply_controls(c, {"ers": 0, "pit": False, "brake_bias": .62, "manual_pit": True, "tyre": "hard"})
+    assert c.ers_cmd == 0 and not c.pit_req and c.brake_bias == .62 and c.manual_pit
+    assert c.service["compound"] == "hard"
+    S.SIM.apply_controls(old, {"brake": 1})
+    assert old.ers_cmd == 0 and not old.pit_req
+    c.battery_temp = 85
+    S.SIM.update_conditions(field)
+    assert c.ers_limit < 1
+
+
+def test_starter_and_service(field):
+    c, old = field
+    del S.SIM.cars[old.name]
+    assert run_until(S, lambda: c.laps >= 2, 190)
+    assert c.collisions == 0 and c.worker.error is None
+    assert len(set(c.temps)) == len(set(c.wears)) == 4
+    assert abs(sum(c.loads) - 1) < .0001
+    world = json.loads(S.SIM.world_line([c]))
+    st = c.worker.bots.state_for(world, c.id)
+    assert st["api"] == 3 and "temp" in st["me"]["ers"]
+    assert st["me"]["wheels"]["fr"]["temp"] == c.temps[1]
+    assert "rubber" in st["ahead"][-1]["lines"]["left"]
+    c.wears = [.74] * 4
+    assert run_until(S, lambda: c.pit_stops and c.status == "pit_out", 315)
+    assert c.penalty == 0 and c.wears == [0] * 4 and c.temps == [72] * 4
+
+
+def test_starter_holds_the_road_at_valdoro():
+    # The old driver ran wide while braking into the linked turns around 2850 m.
+    circuit = generate({"race_id": "2026-12-19-0800", "type": "street"})
+    try:
+        car, = grid(S, [("v3_template", "rookie")], track=circuit)
+        S.SIM.adaptive = True
+        while car.laps < 2 and S.SIM.t < 180:
+            S.SIM.step(1 / S.PHYS_HZ)
+            assert not car.worker.error
+            if car.status == "track":
+                assert not car.sliding, (car.s, car.speed, car.slip)
+                assert car.surface != "grass"
+        assert car.laps == 2 and car.collisions == 0
+    finally:
+        S.set_world()
+        S.SIM.__init__()
+
+
+def test_wake_and_surface(field):
+    a, b = field
+    for c in field:
+        c.x = c.y = c.h = c.lat = c.vy = 0.
+        c.vx = 65
+        c.status, c.ghost, c.surface = "track", False, "asphalt"
+    b.x = 14
+    S.SIM.update_conditions(field)
+    assert a.wake > 0 and b.wake == 0
+    g = a.grip()
+    b.y = 6
+    S.SIM.update_conditions(field)
+    assert a.wake == 0 and a.grip() > g
+    env = S.SIM.conditions
+    i = env.index(a.s)
+    assert env.sample(i, 1)[2] > 0 and env.sample(i, 0)[3] > 0
+    assert D.thermal_grip(94, "medium") > D.thermal_grip(148, "medium")
+
+
+def test_divisions(tmp_path):
+    directory = str(tmp_path)
+    ranked = list("abcdefghi")
+    state = allocate(directory, "one", ranked, 3, {})
+    for sub, order in zip(("", "support", "f3"), ("abc", "def", "ghi")):
+        rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate(order[0]+order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    new = allocate(directory, "two", ranked[::-1]+["j"], 3, state)
+    assert new["changes"] == dict(d=1, g=2, c=2, f=3)
+    assert new["teams"]["j"] == 3 and new["teams"]["b"] == 1
+    assert allocate(directory, "two", ranked, 3, new) == new
+
+
+def test_late_f3_does_not_hold_up_f2(tmp_path):
+    directory = str(tmp_path)
+    ranked = list("abcdef")
+    state = allocate(directory, "one", ranked, 2, {})
+    for sub, order in zip(("", "support"), ("ab", "cd")):
+        rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate(order[0]+order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "two", ranked, 2, state)    # F3 is still racing "one"
+    assert state["changes"] == dict(c=1, b=2)
+    rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate("eef")]
+    Store(str(tmp_path / "f3")).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "three", ranked, 2, state)
+    assert state["changes"] == dict(e=2, d=3)
+    assert [job["id"] for job in state["pending"]] == ["two", "three"]
+
+
+def test_division_points_keep_old_results(tmp_path):
+    store = Store(str(tmp_path))
+    for i in (1, 2):
+        rid = "2026-12-13-0%d00" % i
+        res = dict(race_id=rid, rows=[dict(car="hero#1", owner="hero", pos=1, points=25)])
+        if i == 2:
+            res["division"] = "F1"
+        store.save_race(rid, "results", res)
+    assert store.rebuild("2026-12")["drivers"][0]["points"] == 50
+    assert store.v3_season("2026-12")["drivers"][0]["points"] == 25
+    assert store.alltime()["races"] == 2

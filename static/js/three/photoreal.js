@@ -111,7 +111,7 @@ export function asphaltTextures(N = 1024) {
   const pick = () => { let k = R() * wsum; for (const q of pal) { k -= q[3]; if (k <= 0) return q; } return pal[0]; };
   const layers = [[4200, 3.2, 4.7], [15000, 2.2, 3.3], [32000, 1.4, 2.3]];   // [count, min radius, max radius] in texels
   for (const [count, r0, r1] of layers) for (let i = 0; i < count; i++) {
-    const r = r0 + R() * (r1 - r0), px = R() * N, py = R() * N, q = pick(), j = (R() - 0.5) * 16, sq = 0.72 + R() * 0.28, rot = R() * 3.14, hgt = 70 + R() * 150 | 0;
+    const r = (r0 + R() * (r1 - r0)) * (N / 1024), px = R() * N, py = R() * N, q = pick(), j = (R() - 0.5) * 16, sq = 0.72 + R() * 0.28, rot = R() * 3.14, hgt = 70 + R() * 150 | 0;
     for (const dx of wrapOffsets(px - r, px + r, N)) for (const dy of wrapOffsets(py - r, py + r, N)) {
       if (r > 2.0) { x.fillStyle = "rgba(20,19,18,0.5)"; x.beginPath(); x.ellipse(px + dx + 0.5, py + dy + 0.7, r * 1.08, r * sq * 1.08, rot, 0, 7); x.fill(); }   // contact shadow
       x.fillStyle = `rgb(${q[0] + j | 0},${q[1] + j | 0},${q[2] + j | 0})`; x.beginPath(); x.ellipse(px + dx, py + dy, r, r * sq, rot, 0, 7); x.fill();
@@ -184,8 +184,9 @@ function toDataTexture(canvas, bleed) {
   t.anisotropy = 8; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
   return t;
 }
-function leafCardTexture(R, N = 512) {
-  const c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
+function leafCardTexture(R, scale = 1) {
+  const N = 512, c = mk(N * scale), x = c.getContext("2d", { willReadFrequently: true });
+  x.scale(scale, scale);
   x.lineCap = "round";
   x.strokeStyle = "rgba(54,40,26,0.9)"; x.lineWidth = 4;   // a twig or two, mostly hidden
   for (let i = 0; i < 3; i++) { x.beginPath(); x.moveTo(N / 2 + (R() - 0.5) * 80, N * 0.94); x.quadraticCurveTo(N / 2 + (R() - 0.5) * 160, N / 2, N / 2 + (R() - 0.5) * 300, N * (0.2 + R() * 0.3)); x.stroke(); }
@@ -364,7 +365,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
 export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
-  const R = rng(99), leaf = leafCardTexture(R), frond = frondTexture(R, !!treeModels);
+  const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
     broad: [broadleafGeo(R, mobile ? 26 : 70, 0.34), broadleafGeo(R, 40, 0.42)],
@@ -462,12 +463,16 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
       .replace("#include <common>", "#include <common>\nvarying vec3 vWP; uniform sampler2D nrmTex;" + (rubber ? "\nuniform sampler2D rubber; varying vec2 vUvR;" : "") + GLSL_NOISE + defs)
       .replace("#include <map_fragment>", `
         vec2 wp = vWP.xz; float dcam = length(vWP - cameraPosition);
-        vec2 p1 = wp / ${f1(tile)};
+        const float fineTile = ${f1(tile)}, coarseTile = ${f1(tile * tile2)};
+        vec2 p1 = wp / fineTile;
         // anti-tiling: warp the lookup, add a rotated coarser layer, and let noise (not a constant) decide the blend, so no lattice ever lines up
         vec2 warp = 0.18 * vec2(vn(wp * 0.37), vn(wp * 0.31 + 4.0)) - 0.09;
-        vec2 q = mat2(0.80, -0.60, 0.60, 0.80) * wp;
-        vec3 ga = texture2D(map, p1 + warp).rgb, gb = texture2D(map, q / ${f1(tile * tile2)} + vec2(0.37, 0.71)).rgb;
-        vec3 g = mix(ga, gb, 0.3 + 0.4 * vn(wp * 0.06));
+        const mat2 grainRotation = mat2(0.80, -0.60, 0.60, 0.80);
+        vec2 q = grainRotation * wp;
+        vec2 fineUv = p1 + warp, coarseUv = q / coarseTile + vec2(0.37, 0.71);
+        vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
+        float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
+        vec3 g = mix(ga, gb, blendStone);
         vec3 rb = ${rubber ? "texture2D(rubber, vUvR).rgb" : "vec3(0.0)"};
         ${albedo}
         diffuseColor.rgb *= g;`)
@@ -605,8 +610,55 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection } = {}) {
-  const { map, normal } = asphaltTextures();
+const fract = x => x - Math.floor(x);
+function puddleHash(x, y) {
+  let px = fract(x * 123.34), py = fract(y * 456.21);
+  const d = px * (px + 45.32) + py * (py + 45.32);
+  px += d; py += d;
+  return fract(px * py);
+}
+// Match the GPU's single precision at each stage of h21. At circuit-scale
+// coordinates double-precision fract() otherwise places spray in dry patches.
+function shaderHash(x, y) {
+  const f = Math.fround;
+  let px = fract(f(x * f(123.34))), py = fract(f(y * f(456.21)));
+  const d = f(f(px * f(px + f(45.32))) + f(py * f(py + f(45.32))));
+  return fract(f(f(px + d) * f(py + d)));
+}
+function puddleNoise(x, y, hash) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const sx = fract(x), sy = fract(y);
+  const fx = sx * sx * (3 - 2 * sx), fy = sy * sy * (3 - 2 * sy);
+  const a = hash(ix, iy), b = hash(ix + 1, iy);
+  const c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+function puddleFbm(x, y, hash) {
+  let amplitude = 0.5, sum = 0;
+  for (let i = 0; i < 4; i++) {
+    sum += amplitude * puddleNoise(x, y, hash);
+    x = x * 2.03 + 17.1; y = y * 2.03 + 17.1;
+    amplitude *= 0.5;
+  }
+  return sum;
+}
+function smooth01(a, b, x) {
+  const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+export function basinAt(x, z) {
+  return puddleFbm(x * 0.33 + 11, z * 0.33 + 11, shaderHash);
+}
+// CPU mirror of the asphalt shader's basin mask so wheel splashes match visible puddles.
+export function puddleAt(x, z, wet, offLine = 0.5, matchShader = false) {
+  const moisture = THREE.MathUtils.clamp(wet, 0, 1);
+  const amount = smooth01(0.06, 0.27, moisture);
+  const basin = matchShader ? basinAt(x, z) : puddleFbm(x * 0.33 + 11, z * 0.33 + 11, puddleHash);
+  const waterline = 0.615 - 0.19 * moisture + 0.055 * (1 - offLine);
+  return amount * smooth01(waterline, waterline + 0.063, basin);
+}
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 1024, reflection } = {}) {
+  const { map, normal } = asphaltTextures(size);
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
     normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex, bumpScale: "(1.0 - 0.7 * puddle)", tile2: 1.37,   // the second, rotated layer of the anti-tiling blend: nearly the same scale, so stones stay stones (grass can afford a coarse one)
@@ -659,7 +711,13 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       float basin = fbm(wp * 0.33 + 11.0);
       float waterline = 0.615 - 0.19 * uWetA + 0.055 * (1.0 - offLine);
       float puddle = smoothstep(0.06, 0.27, uWetA) * smoothstep(waterline, waterline + 0.063, basin);
-      g *= 1.0 - 0.25 * puddle;`,
+      ${reflection ? `// Water depth in metres. Keep the damp shoulder outside the waterline.
+      // A sloping shelf leading into a deeper centre. Keep the original
+      // footprint so the tyre simulation still intersects the same pools.
+      float poolDepth = 0.18 * smoothstep(0.0, 0.23, basin - waterline) * puddle;
+      float bank = smoothstep(-0.043, 0.0, basin - waterline) * (1.0 - puddle)
+        * smoothstep(0.08, 0.35, uWetA);
+      g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
     rough: `roughnessFactor *= (1.0 - 0.3 * rb.r) * mix(0.9, 1.08, fbm(wp * 0.6));
       roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);`,
   });

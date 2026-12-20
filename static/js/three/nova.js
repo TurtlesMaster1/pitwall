@@ -179,6 +179,7 @@ ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
   roughnessFactor = mix(0.3, 0.42, carbon);`)
       .replace("#include <dithering_fragment>", `#include <dithering_fragment>
   if (xray > 0.0) { float f = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.25, 0.75, 1.0) * (0.3 + 1.6 * f), xray * 0.85); gl_FragColor.a = mix(1.0, 0.08 + 0.55 * f, xray); }`);
+    PAINT.finish?.(sh);
   };
   m.customProgramCacheKey = () => "pw-nova-livery-" + (liv ? 1 : 0);
   return m;

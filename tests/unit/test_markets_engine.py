@@ -338,3 +338,52 @@ def test_team_form():
            {"abandoned": True, "rows": [{"owner": "b", "pos": 1}, {"owner": "a", "pos": 2}]}]
     f = W.team_form(res, prior=2.0)
     assert f["a"] == pytest.approx(2 / 3, abs=1e-4) and f["b"] == pytest.approx(1 / 3, abs=1e-4)
+
+
+def test_daily_box_is_free_once_a_day_and_never_repeats_until_a_rarity_is_complete(mk):
+    from markets import boxes as BX
+    before = mk.wallet("sid")["cash"]
+    got = mk.open_box("sid", "daily")
+    assert mk.wallet("sid")["cash"] == before and mk.wallet("sid")["items"] == [got["item"]] and not got["duplicate"]
+    with pytest.raises(E.TradeError):
+        mk.open_box("sid", "daily")                 # one a UTC day
+    assert mk.portfolio("sid")["daily_box"] is False
+    mk.clock.t += 86400
+    assert mk.portfolio("sid")["daily_box"] is True
+    commons = [t["id"] for t in BX.THEMES if t["rarity"] == "common"]
+    seen = [BX.roll("daily", commons[:i], _Common())[0]["id"] for i in range(len(commons))]
+    assert seen == commons                          # each roll picks one you don't own yet
+    assert BX.roll("daily", commons, _Common())[1] is True     # all owned: a duplicate
+
+
+class _Common:
+    """A stand-in rng: always the first rarity (common) and the first item offered."""
+    def choices(self, pop, weights):
+        return [pop[0]]
+
+    def choice(self, seq):
+        return seq[0]
+
+
+def test_premium_box_costs_coins_and_themes_are_equipped_only_when_owned(mk):
+    from markets import boxes as BX
+    with pytest.raises(E.TradeError):
+        mk.open_box("sid", "free")
+    with pytest.raises(E.TradeError):
+        mk.equip("sid", "gold")                     # not yours
+    got = mk.open_box("sid", "premium")
+    assert mk.wallet("sid")["cash"] == pytest.approx(1000.0 - BX.PREMIUM_PRICE)
+    mk.open_box("sid", "premium")                   # 500 left is enough; 0 isn't
+    with pytest.raises(E.TradeError):
+        mk.open_box("sid", "premium")
+    assert mk.equip("sid", got["item"]) == got["item"] and mk.portfolio("sid")["theme"] == got["item"]
+    assert mk.equip("sid", None) is None and mk.portfolio("sid")["theme"] is None
+    assert all(sum(o.values()) == 100 for o in BX.ODDS.values())
+
+
+def test_box_items_survive_a_season_reset(mk):
+    got = mk.open_box("sid", "daily")
+    mk.equip("sid", got["item"])
+    mk.new_season(["sid", "will"])
+    w = mk.wallet("sid")
+    assert w["cash"] == E.START and w["items"] == [got["item"]] and w["theme"] == got["item"]

@@ -1,5 +1,5 @@
 // Shared Web Audio pieces: noise, the engine's waveform, a reverb, the crowd / rain beds, and every one-shot
-// effect (start beeps, lights-out boom, whooshes, crashes, wheel guns, battery surges, chimes, the fanfare).
+// effect (start beeps, lights-out boom, whooshes, crashes, wheel guns, battery surges, chimes).
 // Everything is synthesized: no audio files to download.
 
 export function makeShared(ctx) {
@@ -239,20 +239,6 @@ export const SFX = {
     [[520, 0.8, 1], [1350, 1.2, 0.6]].forEach(([f, q, k]) => {
       const n = noiseSrc(A, t, dur), g = gainN(ctx); env(g, t, 0.2 * amt * k, 0.35, dur - 0.5, 0.15);
       chain(n, filt(ctx, "bandpass", f, q), g, wave);
-    });
-  },
-  /** Chequered flag: brass stabs into a held D major chord over timpani. */
-  fanfare(A, t) {
-    const ctx = A.ctx, out = wet(A, A.buses.fx, 0.5);
-    const chord = [146.83, 220, 293.66, 369.99, 440, 587.33];
-    [[0, 0.22], [0.32, 0.22], [0.64, 2.4]].forEach(([dt, len]) => {
-      const at = t + dt;
-      for (const f of chord) for (const det of [-9, 0, 9]) {
-        const o = osc(ctx, "sawtooth", f, at, len + 0.4); o.detune.value = det;
-        const lp = filt(ctx, "lowpass", 400, 1.2); lp.frequency.setValueAtTime(400, at); lp.frequency.exponentialRampToValueAtTime(3000, at + 0.06); lp.frequency.exponentialRampToValueAtTime(1300, at + 0.4);
-        const g = gainN(ctx); env(g, at, 0.016, 0.03, 0.35, Math.max(0, len - 0.2)); chain(o, lp, g, out);
-      }
-      SFX.boom(A, at, dt < 0.6 ? 0.35 : 0.6);
     });
   },
 };

@@ -382,3 +382,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .gridstrip a { color: var(--text-2); text-decoration: none; font-size: var(--fs-14); }
 .gridstrip a:hover { color: var(--text); text-decoration: underline; }
 @media (max-width: 760px) { .gridstrip { flex-direction: column; gap: var(--s-2); } }
+
+/* team telemetry: penalties on the track map, lap times */
+.telemap { position: relative; margin-top: var(--s-3); background: var(--ink-2); border-radius: var(--r-3); }
+.telemap svg { display: block; width: 100%; height: auto; }
+.telemap path { fill: none; stroke: var(--text); stroke-width: 4; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.telemap__dot { fill: var(--alert); stroke: var(--ink-1, #000); stroke-width: 2; cursor: pointer; outline: none; }
+.telemap__dot:hover, .telemap__dot:focus, .telemap__dot.on { stroke: var(--text); stroke-width: 3; }
+.telemap__tip { position: absolute; z-index: 2; width: 210px; padding: var(--s-2) var(--s-3); border-radius: var(--r-2, 8px); font-size: var(--fs-13); line-height: 1.4; pointer-events: none; }
+.lt { font-style: normal; font-variant-numeric: tabular-nums; }
+.lt--fastest { color: var(--fastest); font-weight: var(--fw-bold); }
+.lt--pb { color: var(--good); }

@@ -1,6 +1,7 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
-import { S, on, interpCars, renderTime, select } from "./store.js";
+import { S, on, interpCars, renderTime, select, local } from "./store.js";
+import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
 import { gestures } from "./gestures.js";
@@ -8,7 +9,12 @@ import { gestures } from "./gestures.js";
 const TYRE_COL = { soft: "#ff3b3b", medium: "#ffd43b", hard: "#f1f1f1", inter: "#38c96b", wet: "#3d8bff" };
 const HIT_COL = { e: "#3ee6ff", w: "#ffa53e", c: "#ff4fd8", "-": "rgba(255,255,255,0.10)" };
 const CAR_L = 5.6, CAR_W = 2.0;
+// Map theme: a box item (markets/boxes.py) the markets page saves under pw_map_theme. Missing keys: the standard look.
+const STD = { bg: "#0c120e", grass: ["#1f4a26", "#235229"], barrier: "#cfd5de", kerb: ["#e0262f", "#f4f4f4"], asphalt: "#353941", line: "#f3f5f8" };
+const theme = () => { try { return { ...STD, ...JSON.parse(local.get("pw_map_theme")) }; } catch { return STD; } };
+let pal = theme();
 let T = S.track, paths = null, skids = [], sparks = [], active = false;
+let frameId = null, backdrop = null;
 const view = { cx: 0, cy: 0, z: 1, fitted: false };
 const lastRear = new Map();
 const canvas = Object.assign(document.createElement("canvas"), { id: "map2d", hidden: true });
@@ -22,12 +28,20 @@ on("snap", (s) => {
     sparks.push({ x: sp.x, y: sp.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life });
   }
 });
+on("maptheme", () => { pal = theme(); paths = null; });
 on("select", ({ id }) => { if (active) setLidarCar(S.opts.lidar ? id : null); });
 
 export function setMap(onoff) {
   active = onoff; canvas.hidden = !onoff;
   setLidarCar(onoff && S.opts.lidar ? S.selected : null);
-  if (onoff) { view.fitted = false; requestAnimationFrame(frame); }
+  if (onoff) {
+    view.fitted = false;
+    view.follow = null;
+    if (frameId === null) frameId = requestAnimationFrame(frame);
+  } else {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = backdrop = null;
+  }
 }
 export const mapOn = () => active;
 
@@ -59,8 +73,8 @@ function buildPaths() {
   const n = T.centerline.length;
   paths = {};
   paths.center = polyPath(T.centerline);
-  paths.left = polyPath(T.left);
-  paths.right = polyPath(T.right);
+  paths.road = polyPath(T.left);
+  paths.road.addPath(polyPath(T.right));
   // kerbs: runs where curvature is high, on both edges
   paths.kerbs = new Path2D();
   const thr = 1 / 260;
@@ -94,10 +108,10 @@ function buildPaths() {
   // grass pattern
   const pc = document.createElement("canvas"); pc.width = pc.height = 64;
   const g = pc.getContext("2d");
-  g.fillStyle = "#1f4a26"; g.fillRect(0, 0, 64, 64);
-  g.fillStyle = "#235229"; g.fillRect(0, 0, 32, 64);
-  paths.grass = g;
-  paths.grassCanvas = pc;
+  g.fillStyle = pal.grass[0]; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = pal.grass[1]; g.fillRect(0, 0, 32, 64);
+  paths.grass = ctx.createPattern(pc, "repeat");
+  paths.grass.setTransform(new DOMMatrix().rotate(35).scale(0.55));
   // bounds
   let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
   for (const p of T.wall_left.concat(T.wall_right, T.pit.path)) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); }
@@ -106,7 +120,7 @@ function buildPaths() {
 
 function fitView() {
   const r = canvas.getBoundingClientRect(), b = paths.bounds;
-  const pad = 40;
+  const pad = innerWidth <= 1024 ? 22 : 40;
   view.z = Math.min((r.width - pad * 2) / (b.maxx - b.minx), (r.height - pad * 2) / (b.maxy - b.miny));
   view.cx = (b.minx + b.maxx) / 2; view.cy = (b.miny + b.maxy) / 2;
   view.fitted = true; view.user = false;
@@ -115,23 +129,15 @@ function fitView() {
 // ------------------------------------------------------------ drawing
 function drawTrack(ctx, z) {
   const px = 1 / z; // one screen pixel in metres
-  // grass inside the barriers
-  if (!paths.patterns) paths.patterns = new Map();
-  let pattern = paths.patterns.get(ctx);
-  if (!pattern) {
-    pattern = ctx.createPattern(paths.grassCanvas, "repeat");
-    pattern.setTransform(new DOMMatrix().rotate(35).scale(0.55));
-    paths.patterns.set(ctx, pattern);
-  }
   ctx.lineJoin = "round"; ctx.lineCap = "round";
   // pit lane apron (under everything so the barrier gap looks clean)
   ctx.strokeStyle = "#2a2e35"; ctx.lineWidth = 12; ctx.stroke(paths.pit);
   ctx.strokeStyle = "#2c3038"; ctx.lineWidth = 9; ctx.stroke(paths.boxLane);
   ctx.strokeStyle = "#1c2027"; ctx.lineWidth = 8; ctx.stroke(paths.garage);
   // barrier then grass
-  ctx.strokeStyle = "#cfd5de"; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
+  ctx.strokeStyle = pal.barrier; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = "#7c2a2a"; ctx.lineWidth = 2 * T.wall + Math.max(0.5, 0.8 * px); ctx.stroke(paths.center);
-  ctx.strokeStyle = pattern; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
+  ctx.strokeStyle = paths.grass; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
   // runoff tarmac strip next to the kerbs
   ctx.strokeStyle = "rgba(120,128,110,0.22)"; ctx.lineWidth = 2 * (T.half_width + T.kerb + 3); ctx.stroke(paths.center);
   // pit lane surface on top of grass
@@ -141,25 +147,16 @@ function drawTrack(ctx, z) {
   ctx.strokeStyle = "#d8dde5"; ctx.lineWidth = Math.max(0.8, 1.5 * px); ctx.stroke(paths.pitWall);
   // kerbs
   ctx.lineCap = "butt";
-  ctx.strokeStyle = "#e0262f"; ctx.lineWidth = T.kerb; ctx.stroke(paths.kerbs);
-  ctx.strokeStyle = "#f4f4f4"; ctx.setLineDash([2.2, 2.2]); ctx.stroke(paths.kerbs); ctx.setLineDash([]);
+  ctx.strokeStyle = pal.kerb[0]; ctx.lineWidth = T.kerb; ctx.stroke(paths.kerbs);
+  ctx.strokeStyle = pal.kerb[1]; ctx.setLineDash([2.2, 2.2]); ctx.stroke(paths.kerbs); ctx.setLineDash([]);
   ctx.lineCap = "round";
   // asphalt
-  ctx.strokeStyle = "#353941"; ctx.lineWidth = 2 * T.half_width; ctx.stroke(paths.center);
+  ctx.fillStyle = pal.asphalt; ctx.fill(paths.road, "evenodd");
   ctx.strokeStyle = "rgba(0,0,0,0.12)"; ctx.lineWidth = 5.5; ctx.stroke(paths.center); // rubbered-in line
-  // white edges
-  ctx.strokeStyle = "#f3f5f8"; ctx.lineWidth = Math.max(0.3, 0.9 * px);
-  ctx.stroke(paths.left); ctx.stroke(paths.right);
-  // pit boxes
-  for (const b of T.pit.boxes) {
-    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.heading);
-    const car = S.latest && S.latest.cars.find((c) => c.slot === b.slot);
-    ctx.fillStyle = car ? car.color + "55" : "rgba(255,255,255,0.05)";
-    ctx.fillRect(-4, -2.2, 8, 4.4);
-    ctx.strokeStyle = car ? car.color : "rgba(255,255,255,0.35)"; ctx.lineWidth = Math.max(0.18, px);
-    ctx.strokeRect(-4, -2.2, 8, 4.4);
-    ctx.restore();
-  }
+  // Keep the outer edge fixed even when the paint widens at low zoom.
+  ctx.save(); ctx.clip(paths.road, "evenodd");
+  ctx.strokeStyle = pal.line; ctx.lineWidth = 2 * Math.max(0.25, 0.9 * px);
+  ctx.stroke(paths.road); ctx.restore();
   // start / finish chequers
   const c0 = T.centerline[0], h0 = T.heading[0];
   ctx.save(); ctx.translate(c0[0], c0[1]); ctx.rotate(h0);
@@ -175,6 +172,44 @@ function drawTrack(ctx, z) {
     const c = T.centerline[i], h = T.heading[i];
     ctx.save(); ctx.translate(c[0], c[1]); ctx.rotate(h);
     ctx.fillStyle = "rgba(255,210,60,0.55)"; ctx.fillRect(-0.3, -T.half_width, 0.6, 2 * T.half_width);
+    ctx.restore();
+  }
+}
+
+// The circuit only changes on a reveal, pan, zoom or resize. Keep the
+// current viewport at native resolution and draw changing pit colours on top.
+function drawBackdrop({ w, h, dpr }) {
+  const { cx, cy, z } = view;
+  // A margin lets the map scroll with the bot without repainting the
+  // entire circuit every frame. Keep the normal overview at its old size.
+  const pad = view.follow != null ? 112 : 0;
+  const b = backdrop;
+  if (!b || b.paths !== paths || b.w !== w || b.h !== h || b.dpr !== dpr ||
+      b.pad !== pad || b.z !== z || Math.abs(cx-b.cx)*z > pad || Math.abs(cy-b.cy)*z > pad) {
+    const layer = b?.layer || document.createElement("canvas");
+    const extra = Math.ceil(pad * dpr * 2);
+    if (layer.width !== canvas.width + extra) layer.width = canvas.width + extra;
+    if (layer.height !== canvas.height + extra) layer.height = canvas.height + extra;
+    const g = layer.getContext("2d", { alpha: false });
+    g.resetTransform();
+    g.fillStyle = pal.bg; g.fillRect(0, 0, layer.width, layer.height);
+    setWorldTransform(g, dpr, w + pad*2, h + pad*2, cx, cy, z);
+    drawTrack(g, z);
+    backdrop = { layer, paths, w, h, dpr, cx, cy, z, pad };
+  }
+  ctx.resetTransform();
+  ctx.drawImage(backdrop.layer, ((backdrop.cx-cx)*z-pad)*dpr, ((cy-backdrop.cy)*z-pad)*dpr);
+  setWorldTransform(ctx, dpr, w, h, cx, cy, z);
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  const px = 1 / z;
+  // pit boxes
+  for (const b of T.pit.boxes) {
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.heading);
+    const car = S.latest && S.latest.cars.find((c) => c.slot === b.slot);
+    ctx.fillStyle = car ? car.color + "55" : "rgba(255,255,255,0.05)";
+    ctx.fillRect(-4, -2.2, 8, 4.4);
+    ctx.strokeStyle = car ? car.color : "rgba(255,255,255,0.35)"; ctx.lineWidth = Math.max(0.18, px);
+    ctx.strokeRect(-4, -2.2, 8, 4.4);
     ctx.restore();
   }
 }
@@ -215,16 +250,17 @@ function drawCar(ctx, c, k, isSel) {
   }
   // tyres
   const tc = TYRE_COL[c.tyre] || "#999";
-  ctx.fillStyle = "#121214";
-  ctx.fillRect(1.35, 0.6, 0.7, 0.38); ctx.fillRect(1.35, -0.98, 0.7, 0.38);
-  ctx.fillRect(-2.05, 0.56, 0.8, 0.46); ctx.fillRect(-2.05, -1.02, 0.8, 0.46);
-  ctx.fillStyle = tc;
-  ctx.fillRect(1.62, 0.6, 0.16, 0.38); ctx.fillRect(1.62, -0.98, 0.16, 0.38);
-  ctx.fillRect(-1.73, 0.56, 0.16, 0.46); ctx.fillRect(-1.73, -1.02, 0.16, 0.46);
+  for (const x of [1.8, -1.8]) {
+    const len = x > 0 ? 0.7 : 0.8;
+    ctx.fillStyle = "#121214";
+    ctx.fillRect(x - len / 2, 0.6, len, 0.4); ctx.fillRect(x - len / 2, -1, len, 0.4);
+    ctx.fillStyle = tc;
+    ctx.fillRect(x - 0.08, 0.6, 0.16, 0.4); ctx.fillRect(x - 0.08, -1, 0.16, 0.4);
+  }
   // suspension arms
   ctx.strokeStyle = "#2a2a2e"; ctx.lineWidth = 0.07;
-  ctx.beginPath(); ctx.moveTo(1.7, 0.6); ctx.lineTo(1.0, 0.25); ctx.moveTo(1.7, -0.6); ctx.lineTo(1.0, -0.25);
-  ctx.moveTo(-1.65, 0.56); ctx.lineTo(-1.2, 0.4); ctx.moveTo(-1.65, -0.56); ctx.lineTo(-1.2, -0.4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1.8, 0.6); ctx.lineTo(1.0, 0.25); ctx.moveTo(1.8, -0.6); ctx.lineTo(1.0, -0.25);
+  ctx.moveTo(-1.8, 0.6); ctx.lineTo(-1.2, 0.4); ctx.moveTo(-1.8, -0.6); ctx.lineTo(-1.2, -0.4); ctx.stroke();
   // body
   carPath(ctx);
   ctx.fillStyle = c.color; ctx.fill();
@@ -298,46 +334,74 @@ function setWorldTransform(ctx, dpr, w, h, cx, cy, z, rot = 0, oy = 0.5) {
   ctx.translate(-cx, -cy);
 }
 
+function drawMapReadout(ctx, sel, d) {
+  const m = ctx.getTransform(), scale = canvas.width / canvas.clientWidth;
+  const x = (m.a*sel.x + m.e)/scale, y = (m.d*sel.y + m.f)/scale;
+  drawDecisionReadout(ctx, d, x, y + (Math.sin(sel.h) < 0 ? -86 : 38), scale);
+}
+
 function renderScene(ctx, z, cars, now, dt, focus, real) {
-  drawTrack(ctx, z);
   drawSkids(ctx, z, now);
   const k = real ? 1 : Math.max(1, 15 / (CAR_L * z));
   const sel = cars.find((c) => c.id === S.selected);
   if (S.opts.lidar && sel && S.quality !== "low") drawLidar(ctx, sel, z);   // Low quality: the server sends no lidar
+  const decision = decisionFor(sel);
+  if (decision) {
+    const m = ctx.getTransform(), dpr = canvas.width / canvas.clientWidth;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawDecision(ctx, sel, cars, decision, (x, y) =>
+      [(m.a*x + m.c*y + m.e)/dpr, (m.b*x + m.d*y + m.f)/dpr]);
+    ctx.restore();
+  }
   // draw boxed/pit cars first, then track cars, S.selected on top
   const order = cars.slice().sort((a, b) => (a.id === S.selected) - (b.id === S.selected) || (a.st === "track") - (b.st === "track"));
   for (const c of order) drawCar(ctx, c, k, c.id === S.selected);
   drawSparks(ctx, dt);
   if (S.opts.hitbox) for (const c of cars) drawHitbox(ctx, c, z);
+  if (decision) drawMapReadout(ctx, sel, decision);
 }
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
 let lastFrame = performance.now();
 function frame(now) {
   if (!active) return;
-  requestAnimationFrame(frame);
+  frameId = requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
   if (!T) return;
   if (!paths) buildPaths();
   const cars = interpCars(renderTime(now));
   for (const c of cars) {   // skid marks from sliding cars (rear axle)
-    const rx = c.x - Math.cos(c.h) * 1.65, ry = c.y - Math.sin(c.h) * 1.65, prev = lastRear.get(c.id);
+    const rx = c.x - Math.cos(c.h) * 1.8, ry = c.y - Math.sin(c.h) * 1.8, prev = lastRear.get(c.id);
     const d = prev ? Math.hypot(rx - prev.x, ry - prev.y) : 0;
     if (c.slide && prev && d < 8 && d > 0.3) {
-      const nx = -Math.sin(c.h) * 0.75, ny = Math.cos(c.h) * 0.75;
+      const nx = -Math.sin(c.h) * 0.8, ny = Math.cos(c.h) * 0.8;
       skids.push({ x1: prev.x + nx, y1: prev.y + ny, x2: rx + nx, y2: ry + ny, t: now }, { x1: prev.x - nx, y1: prev.y - ny, x2: rx - nx, y2: ry - ny, t: now });
     }
     if (!prev || d > 0.3) lastRear.set(c.id, { x: rx, y: ry });
   }
+  while (skids.length && now - skids[0].t > 40000) skids.shift();
   if (skids.length > 6000) skids = skids.slice(-5000);
   const W = fitCanvas(canvas);
-  if (!view.fitted) fitView();
-  ctx.setTransform(W.dpr, 0, 0, W.dpr, 0, 0);
-  ctx.fillStyle = "#0c120e"; ctx.fillRect(0, 0, W.w, W.h);
-  setWorldTransform(ctx, W.dpr, W.w, W.h, view.cx, view.cy, view.z);
+  // The phone HUD also changes the usable canvas height without a window resize.
+  if (!view.fitted || (!view.user && backdrop && backdrop.h !== W.h)) fitView();
+  const selected = cars.find(c => c.id === S.selected);
+  if (inspecting(selected)) {
+    if (view.follow !== selected.id) {
+      view.follow = selected.id;
+      view.detached = false;
+      view.user = false;
+    }
+    if (!view.detached) {
+      const room = W.w > 1024 ? W.w - 720 : W.w;
+      if (!view.user) view.z = clamp(Math.min(room, W.h) / 125, 3, 8);
+      const lead = Math.min(22, selected.v * .27);
+      view.cx = selected.x + lead*Math.cos(selected.h) + (W.w > 1024 ? 54/view.z : 0);
+      view.cy = selected.y + lead*Math.sin(selected.h);
+    }
+  } else if (view.follow != null) {
+    view.follow = null;
+    if (!view.detached) fitView();
+  }
+  drawBackdrop(W);
   renderScene(ctx, view.z, cars, now, dt, null, false);
 }
 
@@ -349,7 +413,7 @@ function zoomAt(k, mx, my) {   // (mx, my): screen point relative to the canvas 
   view.user = true;
 }
 gestures(canvas, {
-  drag(dx, dy) { view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true; },
+  drag(dx, dy) { view.detached = true; view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true; },
   pinch(k, x, y, dx, dy) {
     const r = canvas.getBoundingClientRect();
     view.cx -= dx / view.z; view.cy += dy / view.z;
@@ -371,7 +435,7 @@ canvas.addEventListener("wheel", (e) => {
   const r = canvas.getBoundingClientRect();
   zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
 }, { passive: false });
-canvas.addEventListener("dblclick", () => { if (paths) fitView(); });
+canvas.addEventListener("dblclick", () => { if (paths) { view.detached = true; fitView(); } });
 // refit on resize, but a phone's browser bars sliding in and out must not throw away the user's zoom
 let lastW = innerWidth;
 window.addEventListener("resize", () => { if (paths && (!view.user || innerWidth !== lastW)) view.fitted = false; lastW = innerWidth; });

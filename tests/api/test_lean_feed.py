@@ -4,6 +4,7 @@ what they got before. Runs the real Handler in-process over a frozen 22-car fiel
 import base64
 import json
 import os
+import pathlib
 import socket
 import struct
 import threading
@@ -63,17 +64,22 @@ def ws_send(s, obj):
     s.sendall(bytes([0x81, 0x80 | len(pl)]) + m + bytes(b ^ m[i % 4] for i, b in enumerate(pl)))
 
 
-def ws_read(f, secs):
+def ws_read(f, secs, *, window_only=False):
     """[(opcode, payload, wire bytes)] for `secs` seconds."""
-    out, end = [], time.time() + secs
-    while time.time() < end:
+    out, end = [], time.monotonic() + secs
+    while time.monotonic() < end:
         h = f.read(2)
         n, hl = h[1] & 0x7F, 2
         if n == 126:
             n, hl = int.from_bytes(f.read(2), "big"), 4
         elif n == 127:
             n, hl = int.from_bytes(f.read(8), "big"), 10
-        out.append((h[0] & 0x0F, f.read(n), n + hl))
+        payload = f.read(n)
+        # A blocking read can finish well beyond the sample window. Only drop
+        # that last frame for a terminal rate sample, never mid-deflate stream.
+        if window_only and time.monotonic() >= end:
+            break
+        out.append((h[0] & 0x0F, payload, n + hl))
     return out
 
 
@@ -340,7 +346,7 @@ def test_ws_view_toggle_spam_is_rate_limited(http):
                 time.sleep(0.01)
         th = threading.Thread(target=spam)
         th.start()
-        fr = ws_read(f, 1.2)
+        fr = ws_read(f, 1.2, window_only=True)
         stop.set()
         th.join()
         n_state = sum(1 for op, p, _ in fr if op == 2 and p[0] in (2, 4))
@@ -361,6 +367,7 @@ def test_ws_v4_states_carry_the_server_clock(http):
 
 # ---------------------------------------------------------------- client: js/quality.js in node
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT_URL = pathlib.Path(ROOT).as_uri()      # node can't import() a Windows path like C:\..., only a file:// URL
 QUALITY_JS = r"""
 let nowMs = 0; const timers = [];
 globalThis.performance = { now: () => nowMs };
@@ -420,7 +427,7 @@ def test_quality_auto_ignores_server_lag_but_catches_slow_links():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    r = subprocess.run([node, "--input-type=module", "-e", QUALITY_JS, ROOT], capture_output=True, text=True,
+    r = subprocess.run([node, "--input-type=module", "-e", QUALITY_JS, ROOT_URL], capture_output=True, text=True,
                        timeout=120, cwd=ROOT)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
@@ -437,7 +444,7 @@ def node_js(script, timeout=120):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    r = subprocess.run([node, "--input-type=module", "-e", script, ROOT], capture_output=True, text=True,
+    r = subprocess.run([node, "--input-type=module", "-e", script, ROOT_URL], capture_output=True, text=True,
                        timeout=timeout, cwd=ROOT)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout.strip().splitlines()[-1])

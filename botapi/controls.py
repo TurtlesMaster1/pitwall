@@ -89,3 +89,22 @@ def parse_v2(c, compounds=COMPOUNDS):
     if unknown:
         warn.append("unknown control(s) ignored: %s" % ", ".join(map(str, unknown[:8])))
     return out, warn
+
+
+def decision_fields(data):
+    """Bound the optional, private display fields. Never interpret these as controls."""
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for key, low, high in (("line", -50, 50), ("target_speed", 0, 1000),
+                           ("braking_distance", 0, 500), ("risk", 0, 1)):
+        v = data.get(key)
+        if type(v) in (float, int) and low <= v <= high:
+            out[key] = v
+    target = data.get("target_car")
+    if type(target) is int and 0 <= target <= 2**31 - 1:
+        out["target_car"] = target
+    intent = data.get("intent")
+    if isinstance(intent, str):
+        out["intent"] = " ".join(intent[:96].split())
+    return out

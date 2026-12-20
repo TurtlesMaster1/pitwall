@@ -13,7 +13,8 @@
 import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
-export const NET_DELAY = 0.35;  // render this far (sim s) behind the newest frame; positions arrive 5x/s (v4)
+export const NET_DELAY = 0.35;  // initial interpolation buffer in wall seconds
+const STABLE_DELAY = 0.24;     // one 5 Hz position interval plus 40 ms of jitter
 const NET_DELAY_LOW = 0.9;      // ...and further on Low quality, where they arrive 2x/s and late more often
 
 export const S = {
@@ -55,6 +56,14 @@ export const local = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 S.auth.token = local.get("pw_token");
+export const guestMode = !!globalThis.PITWALL_LOCAL_GUESTS;
+if (guestMode) {
+  try {
+    const g = JSON.parse(local.get("pw_guest"));
+    if (/^guest_[a-f0-9]{6}$/.test(g?.owner) && /^[a-f0-9]{32}$/.test(g.key)
+        && ["grip", "balanced", "speed"].includes(g.setup) && ["early", "normal", "late"].includes(g.pass)) S.guest = g;
+  } catch { /* Unreadable local settings. Start fresh on the next click. */ }
+}
 
 // ---------------------------------------------------------------- selection
 export function select(id, by = "user") {
@@ -71,7 +80,10 @@ export function unlock() {
   emit("lock", null);
 }
 export const selectedCar = () => (S.latest && S.selected != null ? S.latest.cars.find((c) => c.id === S.selected) : null) || null;
-export const myCars = () => (S.latest && S.auth.user ? S.latest.cars.filter((c) => c.owner === S.auth.user) : []);
+export function myCars() {
+  const owner = S.demo?.owner || S.auth.user || (S.feed === "/practice" && S.guest?.owner);
+  return owner && S.latest ? S.latest.cars.filter((c) => c.owner === owner) : [];
+}
 export const multiCar = () => ((S.latest && S.latest.cars_per_player) || 1) > 1;
 
 // ---------------------------------------------------------------- derived race facts
@@ -101,7 +113,10 @@ export function ingest(s) {
   const c = S.clock;
   if (!c.init || rate !== c.rate || Math.abs(target - c.offset) > 0.4) { c.offset = target; c.rate = rate; c.init = true; }
   else c.offset += (target - c.offset) * 0.08;
-  const want = S.quality === "low" ? NET_DELAY_LOW : NET_DELAY;   // ease, so the cars never jump back or ahead
+  // Ease down only on a stable live stream. A late frame restores the extra
+  // margin for the next few seconds. Keep polling and Low's larger buffers.
+  const want = S.quality === "low" ? NET_DELAY_LOW :
+    S.conn === "live" && S.net?.steady ? STABLE_DELAY : NET_DELAY;
   S.netDelay += Math.max(-0.03, Math.min(0.03, want - S.netDelay));
   S.snaps.push(s);
   while (S.snaps.length > 2 && (S.snaps[1].t < s.t - 2 || S.snaps.length > 100)) S.snaps.shift();

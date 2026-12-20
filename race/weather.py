@@ -1,8 +1,10 @@
 """Weather for one race: a seeded rain script, track wetness that builds and dries, wet grip per compound.
 
   rain r(t) in 0..1: up to two rain cells (start, length, peak) with 2-minute ramps, seeded per race.
-  wetness w: dw/dt = 0.004 r (1 - w) - 0.0016 (1 - r) w (0.4 + 0.6 traffic)     (traffic = cars on track / 33)
-             -> about 3 min of full rain to reach w 0.5; about 15 laps to dry from 0.8 to 0.2.
+  wetness w: dw/dt = 0.004 r (1 - w) - 0.0016 (1 - r) w (0.4 + 0.6 traffic) sky     (traffic = cars on track / 33)
+             -> about 3 min of full rain to reach w 0.5; about 15 laps to dry from 0.8 to 0.2 under a fair sky.
+  rain kind: heavy rain (r >= 0.6) soaks the track faster than light rain, since wetting scales with r.
+  sky: seeded per race: cloudy dries the track slower (x0.6), sunny faster (x1.5), fair as before.
   grip multiplier by compound vs w (piecewise linear), crossovers: slicks -> inters at w~0.22, inters -> wets
   at w~0.78. Inters/wets overheat and wear fast on a dry track.
   forecast: one entry a minute for 20 minutes, noisier further ahead, the same for every bot.
@@ -19,6 +21,12 @@ GRIP = {
 }
 WET_TYRES = {"inter": (0.86, 1.6), "wet": (0.76, 1.3)}   # (dry grip, wear rate) like server.TYRES
 RAMP = 120.0
+SKY = {"cloudy": 0.6, "fair": 1.0, "sunny": 1.5}   # drying-rate multiplier
+HEAVY = 0.6
+
+
+def rain_kind(r):
+    return "heavy" if r >= HEAVY else "light" if r > 0.05 else "none"
 
 
 def grip_at(compound, w):
@@ -48,8 +56,9 @@ def surface_wet(surface, base, w):
 
 
 class Weather:
-    def __init__(self, seed, length_s=95 * 60.0, chance=0.35, cells=None):
-        """cells: explicit [(start_s, duration_s, peak)] (tests); otherwise seeded: rain with `chance`."""
+    def __init__(self, seed, length_s=95 * 60.0, chance=0.35, cells=None, sky=None):
+        """cells: explicit [(start_s, duration_s, peak)] (tests); otherwise seeded: rain with `chance`.
+        sky: one of SKY (tests); otherwise seeded from `seed` alone, so a restored session keeps it."""
         rng = random.Random(seed)
         if cells is None:
             cells = []
@@ -58,6 +67,7 @@ class Weather:
                     cells.append((rng.uniform(0, 0.55 * length_s), rng.uniform(6, 25) * 60.0, rng.uniform(0.3, 1.0)))
         self.cells = sorted(cells)
         self.seed = seed
+        self.sky = sky or random.Random("sky-%s" % (seed,)).choices(list(SKY), (0.3, 0.4, 0.3))[0]
         self.t = 0.0
         self.w = 0.0
 
@@ -72,7 +82,7 @@ class Weather:
 
     def step(self, dt, traffic):
         r = self.rain(self.t)
-        self.w += (0.004 * r * (1 - self.w) - 0.0016 * (1 - r) * self.w * (0.4 + 0.6 * traffic)) * dt
+        self.w += (0.004 * r * (1 - self.w) - 0.0016 * (1 - r) * self.w * (0.4 + 0.6 * traffic) * SKY[self.sky]) * dt
         self.w = 0.0 if self.w < 1e-6 else 1.0 if self.w > 1 else self.w
         self.t += dt
 
@@ -89,7 +99,8 @@ class Weather:
         return out
 
     def public(self):
-        return {"rain": self.rain(self.t), "wetness": self.w,
+        r = self.rain(self.t)
+        return {"rain": r, "wetness": self.w, "kind": rain_kind(r), "sky": self.sky,
                 "grip": {k: grip_at(k, self.w) for k in GRIP}}
 
     def legacy_tyre(self, wanted):

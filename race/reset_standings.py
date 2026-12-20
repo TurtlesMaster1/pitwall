@@ -8,7 +8,7 @@ from race.store import Store
 def reset(root):
     if not (root / "races").is_dir():
         raise ValueError("Expected the main server data directory containing races/")
-    for path in (root, root / "support"):
+    for path in (root, root / "support", root / "f3"):
         if (path / "races").is_dir():
             store = Store(path)
             store.reset_standings()

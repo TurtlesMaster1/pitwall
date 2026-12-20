@@ -44,6 +44,54 @@ def test_three_grids(tmp_path):
         proc.wait(timeout=12)
 
 
+def test_three_qualifyings(tmp_path):
+    """Once divisions exist, each one qualifies in its own server at the same time, then all three grids form together."""
+    (tmp_path / "bots").mkdir()
+    levels = dict(alpha=1, bravo=2, charlie=3)
+    (tmp_path / "accounts.json").write_text(json.dumps({k: {"color": "#777777"} for k in levels}))
+    (tmp_path / "divisions.json").write_text(json.dumps(dict(race_id="before", teams=levels, pending=[], changes={})))
+    setup = dict(downforce=6, drag=4, battery=4, tyres=5, weight=5)
+    for name in levels:
+        (tmp_path / "bots" / (name + ".py")).write_text(
+            "API=3\ndef setup(ctx): return %r\ndef drive(s): return {'line':0}\n" % setup)
+    port = free_port()
+    env = dict(os.environ, PITWALL_DATA=str(tmp_path), PORT=str(port), PITWALL_CARS="2",
+               PITWALL_NO_PREGEN="1", PITWALL_PRACTICE="0", PITWALL_RACE_TEAMS="1",
+               PITWALL_LAUNCH_AT=str(time.time()+6), PITWALL_BREAKS="1", PITWALL_QUALI_S="15",
+               PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()))
+    base = "http://127.0.0.1:%d" % port
+    proc = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env)
+    try:
+        qualified = None
+        for _ in range(240):
+            time.sleep(.25)
+            try:
+                feeds = [get(base, path + "/api/snapshot") for path in ("", "/race-b", "/f3")]
+            except OSError:
+                continue                       # still starting
+            phases = {f["phase"] for f in feeds}
+            if phases == {"quali"} and all(f["cars"] for f in feeds):
+                assert [[c["name"] for c in f["cars"]] for f in feeds] == [["alpha#1"], ["bravo#1"], ["charlie#1"]]
+                assert len({f["race"]["race_id"] for f in feeds}) == 1
+                ends = [f["race"]["quali_ends_at"] for f in feeds]
+                assert max(ends) - min(ends) < .01
+                qualified = [f["cars"][0]["id"] for f in feeds]
+            if phases == {"grid"} and all(len(f["cars"]) == 2 for f in feeds):
+                assert qualified, "the grids formed without three separate qualifyings"
+                for f, owner in zip(feeds, levels):
+                    assert {c["owner"] for c in f["cars"]} == {owner}
+                    assert all(c["setup"] == setup for c in f["cars"])
+                # the cars that qualified are the ones on the grid: their bots were never restarted
+                assert [next(c["id"] for c in f["cars"] if c["num"] == 1) for f in feeds] == qualified
+                lights = [f["race"]["lights_out_at"] for f in feeds]
+                assert max(lights) - min(lights) < .01
+                return
+        raise AssertionError("not all three divisions qualified and lined up")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=12)
+
+
 def test_v3_history_private(server):
     base, _ = server
     src = get(base, "/api/template")["code"]

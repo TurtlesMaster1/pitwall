@@ -156,6 +156,30 @@ Pitwall saves the verified email returned by Google when a player signs up, sign
 
 On the server, run `python3 manage.py list --emails` with the same `PITWALL_DATA` or `PITWALL_ACCOUNTS_FILE` as the race service. The private list shows a username and address, `pending` for linked players who have yet to confirm, or `unlinked` for accounts without Google. The default list omits emails. Keep the output out of shared logs and Git.
 
+## Privacy and legal pages
+
+The site has a Privacy Policy, Terms of Use, Cookies & storage, Credits & licenses and Accessibility pages
+(`/privacy`, `/terms`, `/cookies`, `/credits`, `/accessibility`, all in `static/js/ui/pages/legal.js`), linked from
+every page footer and the More menu. Keep them true to the code:
+
+- **Set `CONTACT_EMAIL`** at the top of `legal.js` to a private inbox. Until then the pages send privacy, copyright and
+  legal requests to GitHub issues.
+- **Consent** (`static/js/consent.js`): visitors whose time zone is in the EU/EEA, UK or Switzerland get nothing
+  optional (site analytics, team anthems on the broadcast) until they allow it. Everyone else gets a notice with a
+  one-click opt-out, and a Global Privacy Control or Do Not Track signal turns analytics off. The server also drops
+  analytics batches sent with `Sec-GPC: 1`.
+- **Players' rights:** `GET /api/my/data` downloads everything stored about the logged-in account, and
+  `POST /api/my/delete {confirm: <username>}` deletes it (scripts and their history, livery, profile, bot memory, other
+  divisions' and rally files, market items). The name is retired like a kick, and past results keep it. The buttons
+  are on `/privacy`.
+- **Sign-up** needs `"agree": true` (the "13 or older, Terms and Privacy Policy" checkbox). The account records the
+  accepted `TERMS_VERSION` (server.py) and when. Bump it, and `UPDATED` in `legal.js`, when the Terms change.
+- **No third-party requests on page load:** Titillium Web is in `static/assets/fonts/` and three.js in `static/vendor/three/`
+  (the same for rally in `rally/web/fonts/` and `rally/web/vendor/`). Don't add Google Fonts, CDNs or trackers back
+  without updating the Privacy Policy and the consent banner.
+- **New assets:** record where every model, texture, sound and font came from, with its license, and add attribution
+  to `/credits` when the license asks for it (CC BY does).
+
 ## Hosting on Railway (always on)
 
 The repo has a `Dockerfile` and `railway.json`. On Railway: create a service from this repo (or `railway up`),

@@ -167,10 +167,10 @@ def call(base, method, path, body=None, token=None, raw=None, ctype="application
 def test_design_routes(server):
     base, tmp = server
     D = "/api/my/livery/design"
-    code, r = call(base, "POST", "/api/signup", {"user": "designer", "password": "correct horse 51"})
+    code, r = call(base, "POST", "/api/signup", {"agree": True, "user": "designer", "password": "correct horse 51"})
     assert code == 200, r
     tok = r["token"]
-    code, other = call(base, "POST", "/api/signup", {"user": "bystander", "password": "correct horse 52"})
+    code, other = call(base, "POST", "/api/signup", {"agree": True, "user": "bystander", "password": "correct horse 52"})
     tok2 = other["token"]
 
     assert call(base, "GET", D)[0] == 401 and call(base, "POST", D, {"design": design()})[0] == 401   # logged out

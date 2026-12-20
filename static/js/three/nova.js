@@ -42,7 +42,7 @@ const FIT_GLSL = (pos) => `vec3(${pos}.x * ${f4(FIT_K[0])} + ${f4(FIT_B[0])}, ${
 const LODS = ["l0", "l1", "l2"];
 const PARTS = ["body", "tub", "drs", "swheel", "hubs", "steer_FL", "steer_FR", "spin_FL", "spin_FR", "spin_RL", "spin_RR"];
 let proto = null, inside = null, insideLoading = null, maskTex = null;
-const loader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/"));
+const loader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/examples/jsm/libs/draco/gltf/"));
 
 function pivotOf(part) {
   if (part.startsWith("spin_")) return WHEEL[part.slice(5)];

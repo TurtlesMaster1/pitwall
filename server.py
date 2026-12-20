@@ -14,6 +14,7 @@ import json
 import math
 import secrets
 import os
+import shutil
 import queue
 import random
 import re
@@ -2982,7 +2983,7 @@ def copied_from(user, code):
     return None
 
 
-def kick_player(user):
+def kick_player(user, note=None):
     """Remove a player completely, live: cars off the track, account, script, boxes, sessions."""
     d = SIM.director
     with SIM.lock:
@@ -3015,7 +3016,76 @@ def kick_player(user):
             os.remove(fp)
         except OSError:
             pass
-    event("info", "Race control: %s removed" % user)
+    event("info", note or "Race control: %s removed" % user)
+
+
+# ---------------- privacy: a player's own copy of their data, and deleting their account (static/js/ui/pages/legal.js)
+TERMS_VERSION = "2026-12-20"   # bump with the Terms / Privacy Policy dates on the site; signups record the version they accepted
+ACCOUNT_PRIVATE = ("salt", "hash", "google", "ip")   # secrets and hashes: never sent back, not even to the owner
+
+
+def _user_files(user):
+    """Every file this server keeps under the player's name (scripts, liveries, bot memory, other divisions, rally)."""
+    out = [bot_path(user), queued_path(user), livery_path(user), LDS.path(LIVERY_DIR, user),
+           os.path.join(PRACTICE_BOTS, user + ".py"), os.path.join(SUPPORT_BOTS, user + ".py"),
+           os.path.join(F3_BOTS, user + ".py"), os.path.join(MEM_DIR, user + ".json")]
+    rally = os.path.join(DATA_DIR, "rally")
+    for sub in ("bots", "memory", "liveries"):
+        d = os.path.join(rally, sub)
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        out += [os.path.join(d, n) for n in names if n == user or n.startswith(user + ".")]   # names are [a-z0-9_]
+    return out
+
+
+def account_export(user):
+    """-> everything stored about one player, as one JSON-able dict (GET /api/my/data)."""
+    acc = {k: v for k, v in (ACCOUNTS.get(user) or {}).items() if k not in ACCOUNT_PRIVATE}
+    files = {}
+    for fp in _user_files(user):
+        if not os.path.isfile(fp) or fp.endswith(".png") or os.path.getsize(fp) > 2_000_000:
+            continue
+        with open(fp, encoding="utf-8", errors="replace") as f:
+            files[os.path.relpath(fp, DATA_DIR).replace(os.sep, "/")] = f.read()
+    versions = {}
+    d = os.path.join(SCRIPT_ARCHIVE, user)
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+            versions[name] = f.read()
+    try:
+        wallet = MARKETS.portfolio(user)
+    except Exception:
+        wallet = None
+    return {"exported_at": round(time.time()), "user": user, "account": acc,
+            "livery_png": "/api/livery/%s.png" % user if os.path.isfile(livery_path(user)) else None,
+            "files": files, "script_versions": versions, "markets": wallet,
+            "note": "Race results and standings are public records of past races and are not included here. "
+                    "Site analytics are kept for %d days under a random browser id, not your account, unless you were "
+                    "logged in; ask the maintainers for those." % ANL.KEEP_DAYS}
+
+
+def delete_account(user):
+    """A player deleting their own account: cars off the track, account, sessions, every file under their name,
+    their script history. The name stays retired (banned.json, like a kick) so nobody else can take over its race
+    history; past results and standings keep it as the public record."""
+    kick_player(user, "%s deleted their account" % user)
+    for fp in _user_files(user):
+        try:
+            os.remove(fp)
+        except OSError:
+            pass
+    shutil.rmtree(os.path.join(SCRIPT_ARCHIVE, user), ignore_errors=True)
+    try:
+        with MARKETS.lock:
+            w = MARKETS.wallets.get(user)
+            if w is not None:
+                w.pop("items", None)
+                w.pop("theme", None)
+        MARKETS.save()
+    except Exception:
+        traceback.print_exc()
 
 
 def queued_path(user):
@@ -3894,6 +3964,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        super().end_headers()
+
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
@@ -4270,6 +4345,11 @@ class Handler(BaseHTTPRequestHandler):
                 out = MARKETS.public(m, user, hist=True)
                 out["recent"] = [t for t in reversed(MARKETS.recent) if t["market"] == m["id"]][:25]
             return self._send(200, out)
+        if path == "/api/my/data":   # privacy: download everything stored about my account (legal.js)
+            user = session_user(self)
+            if not user:
+                return self._send(401, {"error": "log in first"})
+            return self._send(200, account_export(user))
         if path == "/api/portfolio":
             user = session_user(self)
             if not user:
@@ -4294,7 +4374,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'none'")
             self.send_header("Cache-Control", "public, max-age=31536000, immutable" if q.get("v") else "no-cache")
             self._cors()
@@ -4349,7 +4428,8 @@ class Handler(BaseHTTPRequestHandler):
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",
-                     "webp": "image/webp", "mp4": "video/mp4", "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
+                     "webp": "image/webp", "mp4": "video/mp4", "mp3": "audio/mpeg",
+                     "wasm": "application/wasm", "woff2": "font/woff2", "txt": "text/plain"}.get(fp.rsplit(".", 1)[-1], "application/octet-stream")
             with open(fp, "rb") as f:
                 if ctype == "audio/mpeg":  # the playlist is fresh for a day
                     return self._send(200, f.read(), ctype)
@@ -4396,6 +4476,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(413, {"error": "batch too large"})
         try:
             body = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
+            if self.headers.get("Sec-GPC", "").strip() == "1":   # Global Privacy Control: the browser opted out, keep nothing
+                return self._send(200, {"ok": 0})
             tok = body.get("tok") if isinstance(body, dict) else None
             user = None
             if isinstance(tok, str) and tok:
@@ -4641,6 +4723,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "that Google account already has a Pitwall account: log in with Google instead"})
             elif GOOGLE_CLIENT_ID and GOOGLE_SIGNUP_ONLY:
                 return self._send(403, {"error": "new accounts sign up with Google (one account per person)"})
+            if data.get("agree") is not True:   # the sign-up box's checkbox: Terms + Privacy Policy, 13 or older
+                return self._send(400, {"error": "please confirm you're 13 or older and agree to the Terms and Privacy Policy"})
             if user in set(load_json(BANNED_FILE, [])) and not trusted(user):
                 return self._send(403, {"error": "that username isn't available"})
             recent = [t for t in SIGNUPS.get(ip, []) if now - t < 3600]
@@ -4665,7 +4749,8 @@ class Handler(BaseHTTPRequestHandler):
                 if gid and google_owner(gid):
                     return self._send(409, {"error": "that Google account already has a Pitwall account: log in with Google instead"})
                 ACCOUNTS[user] = {"admin": False, "color": None, "salt": salt, "hash": h, "created": round(now),
-                                 "ip": ANALYTICS.ip_hash(ip)}   # salted, like the analytics: for spotting alts
+                                 "ip": ANALYTICS.ip_hash(ip),   # salted, like the analytics: for spotting alts
+                                 "terms": TERMS_VERSION, "terms_at": round(now)}   # what they agreed to, and when
                 if gid:
                     ACCOUNTS[user].update(google=gid, google_email=email, verified_at=round(now))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
@@ -4694,6 +4779,13 @@ class Handler(BaseHTTPRequestHandler):
                 ACCOUNTS[user]["profile"] = profile
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
             return self._send(200, profile)
+        if path == "/api/my/delete":   # privacy: {confirm: <my username>} deletes my account for good (legal.js)
+            if str(data.get("confirm", "")).strip().lower() != user:
+                return self._send(400, {"error": "type your username to confirm"})
+            if ACCOUNTS.get(user, {}).get("admin"):
+                return self._send(403, {"error": "admin accounts are removed by hand on the server"})
+            delete_account(user)
+            return self._send(200, {"ok": True, "deleted": user})
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
         if path in ("/api/practice/bot", "/api/practice/stop", "/api/my/bot"):

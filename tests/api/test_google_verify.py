@@ -111,17 +111,17 @@ def test_google_login_backfills_legacy_email(server):
 def test_google_signup_login_and_one_account_each(server, monkeypatch):
     base, _ = server
     assert get(base, "/api/auth/config") == {"google_client_id": CLIENT, "google_signup_only": True, "verify_by": "2026-12-18T15:42:00Z"}
-    code, r = post(base, "/api/signup", {"user": "pwonly", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "pwonly", "password": "correct horse 42"})
     assert code == 403 and "Google" in r["error"]                       # password-only sign-ups are closed
-    code, r = post(base, "/api/signup/google", {"user": "gina", "credential": tok("111")})
+    code, r = post(base, "/api/signup/google", {"agree": True, "user": "gina", "credential": tok("111")})
     assert code == 200 and r["user"] == "gina" and r["verified"], r
     assert "@example.com" not in json.dumps(r)
     assert stored_email(server, "gina") == "111@example.com"
     assert post(base, "/api/login/google", {"credential": tok("missing")})[0] == 400
-    assert post(base, "/api/signup/google", {"user": "unverified", "credential": tok("unverified")})[0] == 400
+    assert post(base, "/api/signup/google", {"agree": True, "user": "unverified", "credential": tok("unverified")})[0] == 400
     assert "@example.com" not in json.dumps(me(base, r["token"]))
     assert "@example.com" not in json.dumps(get(base, "/api/team/gina"))
-    code, r = post(base, "/api/signup/google", {"user": "gina2", "credential": tok("111")})
+    code, r = post(base, "/api/signup/google", {"agree": True, "user": "gina2", "credential": tok("111")})
     assert code == 409                                                  # same Google account: no second Pitwall account
     monkeypatch.setitem(FakeGoogle.emails, "111", "changed@example.com")
     code, r = post(base, "/api/login/google", {"credential": tok("111"), "email": "fake@example.com"})

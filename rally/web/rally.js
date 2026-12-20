@@ -628,7 +628,7 @@ function paintAcct() {
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(mine?.color || "var(--text-2)")}"></i>${esc(S.user)}${C.icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="build">Car build</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/livery.html">Livery designer</a><a role="menuitem" href="/docs">Rally API</a>
-      <hr>${S.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : S.googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}<a role="menuitem" href="${GP}/">Grand Prix</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+      <hr>${S.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : S.googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}<a role="menuitem" href="${GP}/">Grand Prix</a><hr><a role="menuitem" href="${GP}/privacy">Privacy &amp; your data</a><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
@@ -677,6 +677,7 @@ function openLogin(signup = false) {
     <label class="field" data-pw>Password<input class="input" name="pass" type="password" required></label>
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
     <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3–16 letters, numbers or _<span data-pw> · password 8+ characters</span>.</p>
+    <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="${GP}/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="${GP}/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
     <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <a href="#" data-toggle></a></p></form>`, { label: "Log in" });
@@ -706,7 +707,8 @@ function openLogin(signup = false) {
   const showErr = (x) => { const err = $(".err", f); err.hidden = false; err.textContent = x.message || String(x); };
   const googleSignup = async () => {
     if (!f.user.value.trim()) { set(true); f.user.focus(); return showErr(new Error("Pick a username for your new account, then press Sign up")); }
-    done(await api("/api/signup/google", { user: f.user.value, credential: cred }));
+    if (!f.agree.checked) { f.agree.focus(); return showErr(new Error("Please confirm you’re 13 or older and agree to the Terms and Privacy Policy")); }
+    done(await api("/api/signup/google", { user: f.user.value, credential: cred, agree: true }));
   };
   authConfig(api).then(async (c) => {
     gOnly = !!c.google_signup_only;
@@ -732,7 +734,8 @@ function openLogin(signup = false) {
       if (signup && cred) return await googleSignup();
       if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value }));
+      if (signup && !f.agree.checked) throw new Error("Please confirm you’re 13 or older and agree to the Terms and Privacy Policy");
+      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true } : {}) }));
     } catch (x) { showErr(x); }
   });
 }

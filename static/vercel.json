@@ -1,5 +1,18 @@
 {
   "rewrites": [
-    { "source": "/((?!css/|js/|assets/|fixtures/|design/|models/|docs/v1\\.html|livery\\.html|config\\.js).*)", "destination": "/index.html" }
+    { "source": "/((?!css/|js/|assets/|fixtures/|design/|models/|vendor/|docs/v1\\.html|livery\\.html|config\\.js).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), browsing-topics=(), fullscreen=(self \"https://www.youtube-nocookie.com\"), autoplay=(self \"https://www.youtube-nocookie.com\")" }
+      ]
+    }
   ]
 }

@@ -7,7 +7,8 @@ import { authConfig } from "./ui/google.js";
 import { at, until, esc, cap, pct } from "./fmt.js";
 import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
-import "./track.js";   // site analytics (what people click and watch), see analytics.py
+import "./consent.js";   // privacy choices: the first-visit banner and the "Privacy choices" dialog
+import "./track.js";   // site analytics (what people click and watch), see analytics.py; only with consent
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
 if (guestMode) {
@@ -32,16 +33,21 @@ route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.ap
 route("/docs/api/v3", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
 route("/docs/api/v2", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
 route("/docs/api/v1", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV1 })), { name: "docs" });
+route("/privacy", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.privacy })), { name: "legal" });
+route("/terms", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.terms })), { name: "legal" });
+route("/cookies", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.cookies })), { name: "legal" });
+route("/credits", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.credits })), { name: "legal" });
+route("/accessibility", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.accessibility })), { name: "legal" });
 route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFound })), { name: "404", notFound: true });
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
 const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
-const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"]];   // rarely needed: tucked under "More" to keep the bar short
+const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
-      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
+      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}<a href="/privacy" data-privacy-choices>Privacy choices</a></div></div></div></nav>
   <div class="topbar__sp"></div>
   <div class="topbar__race glass" id="racebar" hidden></div>
   <div class="topbar__acct" id="acct"></div>
@@ -157,7 +163,7 @@ function paintAcct() {
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
-      <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+      <hr><a role="menuitem" href="/privacy#your-data">Privacy &amp; your data</a><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;

@@ -13,7 +13,7 @@ def test_decisions_private(server):
     base, _ = server
 
     def signup(name):
-        return post(base, "/api/signup", {"user": name, "password": "correct horse 42"})[1]["token"]
+        return post(base, "/api/signup", {"agree": True, "user": name, "password": "correct horse 42"})[1]["token"]
 
     def read(token, feed="/practice"):
         req = urllib.request.Request(base + "/api/my/decisions?user=inspector&feed=" + feed,

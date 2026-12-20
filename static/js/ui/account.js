@@ -34,6 +34,7 @@ export function openLogin(signup = false) {
       <p class="muted" data-gor>or use your Pitwall password</p></div>
     <label class="field" data-pw>Password<input class="input" name="pass" type="password" required><span data-su>At least 8 characters</span></label>
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
+    <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <p class="err" role="alert" hidden></p>
     <button type="submit" class="btn btn--primary"></button>
     <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
@@ -81,9 +82,16 @@ export function openLogin(signup = false) {
     }).catch(() => {});
   };
   const showErr = (x) => { const err = f.querySelector(".err"); err.hidden = false; err.textContent = x.message || String(x); };
+  const agreed = () => {   // the server refuses a sign-up without it, too
+    if (f.agree.checked) return true;
+    f.agree.focus();
+    showErr(new Error("Please confirm you’re 13 or older and agree to the Terms and Privacy Policy"));
+    return false;
+  };
   const googleSignup = async () => {
     if (!f.user.value.trim()) { set(true); f.user.focus(); return showErr(new Error("Pick a username for your new account, then press Sign up")); }
-    done(await api("/api/signup/google", { user: f.user.value, credential: cred }), true);
+    if (!agreed()) return;
+    done(await api("/api/signup/google", { user: f.user.value, credential: cred, agree: true }), true);
   };
   authConfig().then(async (c) => {
     if (!f.isConnected) return;
@@ -118,7 +126,8 @@ export function openLogin(signup = false) {
       if (signup && cred) return await googleSignup();
       if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value }), signup);
+      if (signup && !agreed()) return;
+      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true } : {}) }), signup);
     } catch (x) { showErr(x); } finally { busy = false; submit.disabled = false; }
   });
 }

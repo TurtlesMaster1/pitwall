@@ -93,7 +93,7 @@ def test_v2_endpoints(server):
 
 def test_signup_upload_and_setup(server):
     base, _ = server
-    code, r = post(base, "/api/signup", {"user": "tester", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "tester", "password": "correct horse 42"})
     assert code == 200, r
     tok = r["token"]
     src = open(os.path.join(ROOT, "examples", "v2_template.py")).read()
@@ -137,7 +137,7 @@ def test_livery_upload_serve_remove(server):
     import struct
     import zlib
     base, tmp = server
-    code, r = post(base, "/api/signup", {"user": "painter", "password": "correct horse 43"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "painter", "password": "correct horse 43"})
     assert code == 200, r
     tok = r["token"]
     assert put_png(base, _png(1024, 1024))[0] == 401                       # logged out
@@ -310,7 +310,7 @@ def test_markets_api(server):
     assert lst["start"] == 10000 and lst["reset_to"] == 100 and lst["wallet"] is None and "leaderboard" in lst
     code, r = post(base, "/api/markets/trade", {"market": "x", "car": "a#1", "side": "buy", "coins": 10})
     assert code == 401
-    code, r = post(base, "/api/signup", {"user": "trader", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "trader", "password": "correct horse 42"})
     tok = r["token"]
     code, r = post(base, "/api/markets/trade", {"market": "nope", "car": "a#1", "side": "buy", "coins": 10}, tok)
     assert code == 404, r
@@ -353,7 +353,7 @@ def test_wallet_transfer_api(server):
     assert get(base, "/api/book")["season"] == 2
     code, r = post(base, "/api/wallet/transfer", {"to": "x", "coins": 10})
     assert code == 401
-    code, a = post(base, "/api/signup", {"user": "giver", "password": "correct horse 42"})
+    code, a = post(base, "/api/signup", {"agree": True, "user": "giver", "password": "correct horse 42"})
     code, r = post(base, "/api/wallet/transfer", {"to": "nobody", "coins": 10}, a["token"])
     assert code == 404
     code, r = post(base, "/api/wallet/transfer", {"to": "trader", "coins": 250}, a["token"])
@@ -362,7 +362,7 @@ def test_wallet_transfer_api(server):
 
 def test_site_analytics_intake(server):
     base, tmp = server
-    code, r = post(base, "/api/signup", {"user": "watcher", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "watcher", "password": "correct horse 42"})
     tok = r["token"]
     body = {"tok": tok, "sid": "tab0000001", "vid": "browser001",
             "ev": [{"k": "start", "t": 1, "p": "/"}, {"k": "click", "t": 2, "p": "/", "el": "button", "txt": "Chase"}]}
@@ -385,7 +385,7 @@ def test_removed_names_cant_sign_up_again(server):
     base, tmp = server
     with open(os.path.join(tmp, "banned.json"), "w") as f:
         json.dump(["oldalt"], f)
-    code, r = post(base, "/api/signup", {"user": "oldalt", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "user": "oldalt", "password": "correct horse 42"})
     assert code == 403 and "isn't available" in r["error"]
 
 

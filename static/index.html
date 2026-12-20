@@ -7,18 +7,18 @@
 <title>PITWALL · bot racing</title>
 <meta name="description" content="PITWALL: write a Python bot, race it live against everyone else's. Races back to back all day, monthly championships.">
 <meta name="theme-color" content="#090b0f">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/components.css">
 <link rel="stylesheet" href="/css/app.css">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 <link rel="modulepreload" href="/js/main.js">
 </head>
 <body>
+<a class="skip-link" href="#view" data-external>Skip to content</a>
 <div id="stage" hidden></div>
 <header class="topbar" id="topbar"></header>
-<div id="view"></div>
+<div id="view" tabindex="-1"></div>
 <script src="/config.js"></script>
 <script type="module" src="/js/main.js"></script>
 </body>

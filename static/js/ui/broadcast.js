@@ -4,7 +4,7 @@
 import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
-import { want, setView, getData } from "../net.js";
+import { api, want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
@@ -74,6 +74,11 @@ export async function mount(el) {
 
   el.innerHTML = `<div class="bc bc--race">
     <div class="bc__scrim"></div>
+    <div class="preview-cars glass" id="preview-cars" hidden>
+      <select aria-label="Watch car"></select>
+      <button type="button">Standings</button>
+      <a href="/practice" data-external>Live practice</a>
+    </div>
     <div class="bc__tower glass" id="tower"></div>
     <div class="bc__top"><div class="bc__pillslot" id="pill"></div><div class="bc__banner" id="banner"></div><div class="bc__pen glass" id="penclock" role="status" hidden></div></div>
     <div class="bc__finish glass" role="status"></div>
@@ -163,8 +168,97 @@ export async function mount(el) {
   const towerEl = $("tower");
   let towerMode = "int", towerPicked = false, collapsed = localStorage.getItem("pw_tower") === "min";
   const rowEls = new Map(), flashes = new Map();
-  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
+  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div id="watch-team"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
+  // The rain fixture has no signed-in team. Keep a picker outside the
+  // configurable HUD so even a hidden timing tower can be recovered.
+  const preview = $("preview-cars"), picker = preview.querySelector("select");
+  function paintPreview() {
+    if (!S.sample || !S.latest || demo) return;
+    if (preview.hidden) {
+      const cars = S.latest.cars.slice().sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+      if (!cars.length) return;
+      picker.add(new Option("Watch car", ""));
+      for (const c of cars) picker.add(new Option(c.name, c.id));
+      preview.hidden = false;
+    }
+    if (document.activeElement !== picker) picker.value = S.locked ?? "";
+  }
+  function revealPreview(tab) {
+    if (hudOff) { hudOff = false; paintHud(); }
+    layout.revealTiming();
+    if (MOBILE.matches) showSheet(true, tab);
+    else {
+      collapsed = false;
+      towerEl.scrollTop = 0;
+      paint();
+      paintCard();
+    }
+  }
+  preview.querySelector("button").addEventListener("click", () => revealPreview("standings"));
+  picker.addEventListener("change", () => {
+    if (!picker.value) return unlock();
+    pick(Number(picker.value));
+    revealPreview("car");
+    if (cam === "auto" || cam === "map" || cam === "orbit") setCamMode("chase", true);
+  });
+  const watchTeam = $("watch-team");
+  let rosterKey, otherDivision;
+  const watchQuery = new URLSearchParams(location.search);
+  let autoWatch = watchQuery.get("watch") === "mine";
+  function watchCar(id) {
+    const car = myCars().find(c => c.id === id);
+    if (!car || out(car)) return;
+    pick(id);
+    if (cam === "auto" || cam === "orbit" || cam === "map") setCamMode("chase", true);
+    if (MOBILE.matches) showSheet(false, "car");
+  }
+  function watchButtons() {
+    if (demo || S.sample || !S.auth.user) return "";
+    const cars = myCars().sort((a,b) => a.num - b.num);
+    if (!cars.length) {
+      if (PR || !otherDivision) return "";
+      const url = ["", "/", "/race-b", "/f3"][otherDivision];
+      return `<a class="watch-team btn btn--sm" href="${url}?watch=mine" data-external>Watch my team in F${otherDivision} ›</a>`;
+    }
+    return '<div class="watch-team">' + cars.map(c => {
+      const name = cars.length > 1 ? "Car " + c.num : "my car";
+      return `<button class="btn btn--sm" data-watch="${c.id}" aria-pressed="${S.locked === c.id}" ${out(c) ? "disabled" : ""}>${out(c) ? name + " · Out" : "Watch " + name}</button>`;
+    }).join("") + '</div>';
+  }
+  function updateWatch() {
+    const owner = S.auth.user;
+    if (!owner || demo || S.sample || !S.latest) {
+      rosterKey = otherDivision = null;
+    } else if (!PR && !myCars().length) {
+      const key = owner + "/" + S.latest.race?.race_id + "/" + phase();
+      if (key !== rosterKey) {
+        rosterKey = key;
+        otherDivision = null;
+        api("/api/divisions").then(({teams}) => {
+          const level = teams?.[owner];
+          if (!gone && key === rosterKey && [1,2,3].includes(level) && level !== (F3 ? 3 : RB ? 2 : 1))
+            otherDivision = level;
+        }).catch(() => {});
+      }
+    }
+    if (autoWatch && owner && !demo && !S.sample) {
+      const car = myCars().find(c => !out(c));
+      if (car) {
+        autoWatch = false;
+        watchQuery.delete("watch");
+        history.replaceState(null, "", location.pathname + (watchQuery.size ? "?" + watchQuery : "") + location.hash);
+        watchCar(car.id);
+      }
+    }
+    const html = MOBILE.matches ? "" : watchButtons();
+    if (watchTeam._h !== html) { watchTeam.innerHTML = html; watchTeam._h = html; }
+  }
+  function watchClick(e) {
+    const button = e.target.closest("[data-watch]");
+    if (button) watchCar(+button.dataset.watch);
+  }
+  towerEl.addEventListener("click", watchClick);
   towerEl.addEventListener("click", (e) => {
     const m = e.target.closest("[data-mode]");
     if (m) { towerMode = m.dataset.mode; towerPicked = true; return paint(); }
@@ -246,6 +340,7 @@ export async function mount(el) {
     const ph = phase(s), inQ = ph === "quali" || PR;
     loadGrid(s);
     if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
+    if (twl.matches(":active")) return;
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
@@ -644,6 +739,7 @@ export async function mount(el) {
     if (dragged) showSheet(dy < 0);
   });
   handle.addEventListener("click", e => { if (!dragged || !e.detail) showSheet(!sheetOpen); });
+  sheet.addEventListener("click", watchClick);
   sheet.addEventListener("click", decisionClick);
   sheet.addEventListener("click", e => {
     const t = e.target.closest("[data-tab]");
@@ -689,6 +785,7 @@ export async function mount(el) {
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;
     }
+    if (sheetTab === "standings" || sheetTab === "grid") html = watchButtons() + html;
     if (!html) html = '<div class="empty">Waiting for cars to join.</div>';
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
@@ -787,7 +884,7 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
-    paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
+    paintPreview(); updateWatch(); paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
   };
   subs.push(on("snap", tick));

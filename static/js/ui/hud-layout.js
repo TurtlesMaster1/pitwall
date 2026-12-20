@@ -290,6 +290,13 @@ export function hudLayout(root, mobile, showSheet) {
   apply();
   return {
     open, cancel: close, editing: () => !!draft,
+    revealTiming() {
+      if (draft) close();
+      // Session-only recovery. Leave the stored custom layout intact.
+      for (const id of ["tower", "card"]) if (saved.desktop[id]) delete saved.desktop[id].hidden;
+      for (const id of ["standings", "car"]) if (saved.mobile[id]) delete saved.mobile[id].hidden;
+      apply();
+    },
     availableTab(id) {
       if (draft || !saved.mobile[id]?.hidden) return id;
       return tabButtons.find(b => !b.hidden && !saved.mobile[b.dataset.tab]?.hidden)?.dataset.tab ?? id;

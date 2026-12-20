@@ -56,6 +56,14 @@ export const local = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 S.auth.token = local.get("pw_token");
+export const guestMode = !!globalThis.PITWALL_LOCAL_GUESTS;
+if (guestMode) {
+  try {
+    const g = JSON.parse(local.get("pw_guest"));
+    if (/^guest_[a-f0-9]{6}$/.test(g?.owner) && /^[a-f0-9]{32}$/.test(g.key)
+        && ["grip", "balanced", "speed"].includes(g.setup) && ["early", "normal", "late"].includes(g.pass)) S.guest = g;
+  } catch { /* Unreadable local settings. Start fresh on the next click. */ }
+}
 
 // ---------------------------------------------------------------- selection
 export function select(id, by = "user") {
@@ -72,7 +80,10 @@ export function unlock() {
   emit("lock", null);
 }
 export const selectedCar = () => (S.latest && S.selected != null ? S.latest.cars.find((c) => c.id === S.selected) : null) || null;
-export const myCars = () => (S.latest && S.auth.user ? S.latest.cars.filter((c) => c.owner === S.auth.user) : []);
+export function myCars() {
+  const owner = S.demo?.owner || S.auth.user || (S.feed === "/practice" && S.guest?.owner);
+  return owner && S.latest ? S.latest.cars.filter((c) => c.owner === owner) : [];
+}
 export const multiCar = () => ((S.latest && S.latest.cars_per_player) || 1) > 1;
 
 // ---------------------------------------------------------------- derived race facts

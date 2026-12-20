@@ -40,7 +40,7 @@ from track import Track, BOX_QUEUE_M, HALF_WIDTH, KERB, WALL, PIT_SPEED
 from race.timing import Timing
 from race import setup as SETUP
 from race import weather as WX
-from botapi.controls import parse_v2
+from botapi.controls import decision_fields, parse_v2
 from race import dynamics as DYN
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -531,6 +531,8 @@ class Worker:
         self.host = None
         self.lock = threading.Lock()
         self.latest = None      # latest controls dict
+        self.decision = None
+        self.decision_at = 0.
         self.error = None
         self.log = []
         self.ms = 0.0
@@ -567,8 +569,28 @@ class Worker:
         with HOSTS_LOCK:
             self._leave()
 
+    def inspect_decision(self):
+        with self.lock:
+            if (not self.alive or self.error or self.latest is None
+                    or time.monotonic() - self.decision_at > 1):
+                return None
+            out = decision_fields(self.decision)
+            keys = ("steer", "throttle", "brake", "ers", "drs", "pit")
+            controls = {k: self.latest[k] for k in keys if k in self.latest}
+            if self.car.api >= 2:
+                controls, _ = parse_v2(controls)
+            else:
+                controls = {k: clamp(num(v), -1, 1) for k, v in controls.items()
+                            if k in ("steer", "throttle", "brake")}
+                controls["drs"] = clamp(num(self.latest.get("drs")), 0, 100)
+                controls["pit"] = bool(self.latest.get("pit"))
+            out.update(controls)
+            return out
+
     def result(self, msg):
         with self.lock:
+            self.decision = msg.get("decision")
+            self.decision_at = time.monotonic()
             self.ms = msg.get("ms", 0.0)
             if msg.get("log"):
                 self.log = (self.log + msg["log"].rstrip("\n").split("\n"))[-12:]
@@ -796,18 +818,28 @@ class Car:
             out.append((self.x + c * lx - s * ly, self.y + s * lx + c * ly))
         return out
 
+    def wheel_centres(self, c, s):
+        """World positions in FL, FR, RL, RR order for cos/sin of the car heading."""
+        for axle in (TL_WHEEL_X, -TL_WHEEL_X):
+            x, y = self.x + axle * c, self.y + axle * s
+            yield x - TL_WHEEL_Y * s, y + TL_WHEEL_Y * c
+            yield x + TL_WHEEL_Y * s, y - TL_WHEEL_Y * c
+
     def wheels_lat(self):
-        """Lateral offset (+ = left of the centreline) of each wheel centre, from the car's centre offset and its
-        heading relative to the track."""
-        d = wrap_angle(self.h - track.hd[self.idx])
-        sd, cd = math.sin(d), math.cos(d)
-        return [self.lat + lx * sd + ly * cd
-                for lx, ly in ((TL_WHEEL_X, TL_WHEEL_Y), (TL_WHEEL_X, -TL_WHEEL_Y),
-                               (-TL_WHEEL_X, TL_WHEEL_Y), (-TL_WHEEL_X, -TL_WHEEL_Y))]
+        """Project each wheel independently, positive to the left of the centreline."""
+        return [track.project(x, y, self.idx, 3)[2]
+                for x, y in self.wheel_centres(math.cos(self.h), math.sin(self.h))]
 
     def four_wheels_off(self):
         """All four tyres completely past the white line (kerbs and grass both count as off)."""
-        return all(abs(w) > HALF_WIDTH + TL_TYRE_HALF for w in self.wheels_lat())
+        # Test the full tread across each axle at the current pose. The cached
+        # centre offset alone misses bends and can predate collision resolution.
+        c, s = math.cos(self.h), math.sin(self.h)
+        dx, dy = -s * TL_TYRE_HALF, c * TL_TYRE_HALF
+        for x, y in self.wheel_centres(c, s):
+            if track.touches_road(x - dx, y - dy, x + dx, y + dy, self.idx):
+                return False
+        return True
 
     def contact_grip(self):
         if SIM.adaptive:
@@ -1567,11 +1599,11 @@ def lidar_scan(car, cars):
 
 
 WRECK_PENALTY_S = 30.0   # 100% damage: towed back to the box and rebuilt, plus this much on race time
-# Track limits: a wheel is off when its whole tyre is past the white line (|lateral| > HALF_WIDTH). All four off
+# Track limits: a wheel is off when its full tread clears the outer edge of the white line. All four off
 # in a race = +5 s. One penalty per excursion: the car must have a wheel back on track for TL_REARM_S first.
-TL_WHEEL_X = 1.8         # wheel centres: +-half the wheelbase...
-TL_WHEEL_Y = 0.8         # ...and +-this across the car
 TL_TYRE_HALF = 0.2       # half a tyre's width
+TL_WHEEL_X = P["wheelbase"] / 2
+TL_WHEEL_Y = P["width"] / 2 - TL_TYRE_HALF
 TL_REARM_S = 1.0
 
 # ---------------- simulation ----------------
@@ -1797,7 +1829,7 @@ class Sim:
                 self._fc = fc = (self.t, self.weather.forecast())
             out["weather"] = dict(self.weather.public(), forecast=fc[1])
         else:
-            out["weather"] = {"rain": 0.0, "wetness": 0.0, "grip": {k: WX.grip_at(k, 0.0) for k in WX.GRIP}, "forecast": []}
+            out["weather"] = {"rain": 0.0, "wetness": 0.0, "kind": "none", "sky": "fair", "grip": {k: WX.grip_at(k, 0.0) for k in WX.GRIP}, "forecast": []}
         session["sc"] = {"on": self.sc_on, "ending": bool(self.sc.get("ending")) if self.sc_on else False}
         session["drs_from_lap"] = self.drs_from_lap
         return out
@@ -2238,7 +2270,8 @@ class Sim:
             return {"t": round(self.t, 3), "paused": self.paused, "speed": self.speed, "rate": round(self.rate, 2), "start_at": self.start_at, "now": self.clock(), "phase": self.phase, "cars_per_player": CARS_PER_PLAYER,
                     "quali": self.director.quali if self.director is not None else self.quali, "cars": out, "sparks": [],
                     "race": self.director.snapshot() if self.director is not None else None,
-                    "weather": {"rain": round(self.weather.rain(self.weather.t), 2), "wetness": round(self.weather.w, 3)} if self.weather else None,
+                    "weather": {"rain": round(self.weather.rain(self.weather.t), 2), "wetness": round(self.weather.w, 3),
+                                "kind": WX.rain_kind(self.weather.rain(self.weather.t)), "sky": self.weather.sky} if self.weather else None,
                     "sc": {"on": self.sc_on, "ending": bool(self.sc.get("ending"))} if self.sc_on else None,
                     "track_id": getattr(track, "id", "classic"),
                     "track_name": track.meta.get("name") or "Classic",
@@ -3358,6 +3391,61 @@ def scan_bots():
 
 
 # ---------------- practice ----------------
+# Opt-in local development only. Run the same nine first-drive presets as the browser.
+# A guest is a practice file, never a player account or an arbitrary script upload.
+GUEST_STARTERS = {}
+GUEST_LOCK = threading.Lock()
+GUESTS = {}  # private browser key -> public practice name
+
+
+def local_guest_starters():
+    if os.environ.get("PITWALL_LOCAL_GUESTS") != "1":
+        return
+    if (os.environ.get("HOST", "127.0.0.1") != "127.0.0.1" or not PRACTICE_ON or
+            os.environ.get("PITWALL_V2", "1") != "1"):
+        raise ValueError("Local guests require a loopback race server with practice enabled")
+    with open(os.path.join(STATIC, "js", "ui", "starter.js")) as f:
+        source = f.read() + """
+        for (const setup of ["grip", "balanced", "speed"])
+            for (const pass of ["early", "normal", "late"])
+                console.log(JSON.stringify([setup, pass, starterCode(setup, pass)]));
+        """
+    rows = subprocess.check_output(["node", "--input-type=module"], input=source, text=True, timeout=10)
+    for setup, timing, code in map(json.loads, rows.splitlines()):
+        GUEST_STARTERS[setup, timing] = code
+
+
+def guest_practice(data):
+    if not isinstance(data, dict) or not isinstance(data.get("key"), str):
+        return 400, {"error": "Invalid guest key"}
+    key = data["key"]
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return 400, {"error": "Invalid guest key"}
+    with GUEST_LOCK:
+        owner = GUESTS.get(key)
+        if data.get("stop") is True:
+            if owner:
+                try:
+                    os.remove(os.path.join(PRACTICE_BOTS, owner + ".py"))
+                except FileNotFoundError:
+                    pass
+                del GUESTS[key]
+            return 200, {"ok": True}
+        code = GUEST_STARTERS.get((str(data.get("setup")), str(data.get("pass"))))
+        if not code or "code" in data:
+            return 400, {"error": "Choose a starter setup and passing distance."}
+        running = practice_running()
+        if owner not in running and len(running) >= PRACTICE_MAX:
+            return 409, {"error": "Practice is full. Try again in a few minutes."}
+        if not owner:
+            owner = "guest_" + secrets.token_hex(3)
+            while owner in ACCOUNTS or owner in running:
+                owner = "guest_" + secrets.token_hex(3)
+        write_practice_script(owner, code)
+        GUESTS[key] = owner
+        return 200, {"owner": owner}
+
+
 def drop_team(owner):
     """Practice server: take a player's car off (their script is gone)."""
     with SIM.lock:
@@ -3425,8 +3513,15 @@ def practice_supervisor():
         try:
             for fn in os.listdir(PRACTICE_BOTS):
                 fp = os.path.join(PRACTICE_BOTS, fn)
-                if fn.endswith(".py") and time.time() - os.path.getmtime(fp) > PRACTICE_TTL:
+                ttl = min(1800, PRACTICE_TTL) if GUEST_STARTERS and fn.startswith("guest_") and fn[:-3] not in ACCOUNTS else PRACTICE_TTL
+                if fn.endswith(".py") and time.time() - os.path.getmtime(fp) > ttl:
                     os.remove(fp)
+            if GUEST_STARTERS:
+                with GUEST_LOCK:
+                    running = practice_running()
+                    for key in list(GUESTS):
+                        if GUESTS[key] not in running:
+                            del GUESTS[key]
         except OSError:
             pass
         try:
@@ -3619,6 +3714,14 @@ def divisions_racing():
     return any(live.get("phase") in ("grid", "race") and time.time() - live.get("at", 0) < 30 for live in (RB_LIVE, F3_LIVE))
 
 
+def call_divisions():
+    """Qualifying can't wait any longer: have the F2 and F3 races still running classified now, so their results count."""
+    from race import support as RB
+    for directory, live in ((SUPPORT_DIR, RB_LIVE), (F3_DIR, F3_LIVE)):
+        if live.get("phase") in ("grid", "race") and live.get("job"):
+            save_json(os.path.join(directory, RB.CALL), {"job": live["job"]})
+
+
 def division_times():
     """F2's and F3's qualifying times, or None while one of them is still running its last laps."""
     times = {}
@@ -3705,9 +3808,9 @@ def scan_support():
             job = load_json(os.path.join(DATA_DIR, RB.JOB), None)
             if job and job.get("id") != (d.job or {}).get("id") and time.time() - job.get("created", 0) < 1800:
                 if d.phase == "race":          # still racing the last one (it ran long): classify it as it stands
-                    event("flag", "CHEQUERED FLAG: Race B is called, the next session is starting")
-                    d.results()
+                    d.call_race()
                 d.start_job(job)
+            d.check_call(load_json(os.path.join(DATA_DIR, RB.CALL), None))
             if d.phase in ("quali", "grid", "race"):
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
                     path = bot_path(owner)
@@ -3853,6 +3956,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _decisions(self, owner):
+        with SIM.lock:
+            team = list(SIM.team(owner))
+        return self._send(200, {"cars": {str(c.id): c.worker.inspect_decision() for c in team}})
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/":
@@ -3940,6 +4048,26 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/race-b/live":
                 return self._send(200, dict(F3_LIVE if f3 else RB_LIVE, on=SUPPORT_ON))
             return self._send(404, {"error": "not found"})
+        # Decisions never enter snapshots, recordings, or the public feed.
+        if path == "/api/my/decisions" and not (PRACTICE or SUPPORT):
+            owner = session_user(self)
+            if not owner:
+                return self._send(401, {"error": "log in first"})
+            feed = parse_qs(urlparse(self.path).query).get("feed", [""])[0]
+            if feed not in ("", "/race-b", "/f3", "/practice"):
+                return self._send(400, {"error": "unknown feed"})
+            if feed:
+                sub = "/api/internal/decisions?user=" + urllib.parse.quote(owner, safe="")
+                got = (practice_get(sub, timeout=1) if feed == "/practice"
+                       else support_get(sub, timeout=1, f3=feed == "/f3"))
+                if not got or got[0] != 200:
+                    return self._send(503, {"error": "feed unavailable"})
+                return self._send(200, got[2])
+            return self._decisions(owner)
+        if path == "/api/internal/decisions" and (PRACTICE or SUPPORT):
+            if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
+                return self._send(403, {"error": "forbidden"})
+            return self._decisions(parse_qs(urlparse(self.path).query).get("user", [""])[0])
         if PRACTICE and path == "/api/internal/status":   # race server only (shared key): one player's practice car
             if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
                 return self._send(403, {"error": "forbidden"})
@@ -4207,7 +4335,10 @@ class Handler(BaseHTTPRequestHandler):
             local = self.headers.get("Host", "").lower().split(":")[0] in ("localhost", "127.0.0.1")
             same_origin = os.environ.get("PITWALL_SAME_ORIGIN", "1" if local else "0")
             if same_origin == "1" or not os.path.exists(os.path.join(STATIC, "config.js")):
-                return self._send(200, 'window.PITWALL_API = "";\n', "application/javascript")
+                config = 'window.PITWALL_API = "";\n'
+                if local and GUEST_STARTERS:
+                    config += 'window.PITWALL_LOCAL_GUESTS = true;\n'
+                return self._send(200, config, "application/javascript")
         if path == "/livery":                                  # the livery designer is its own full-screen page (static/livery.html)
             path = "/livery.html"
         fp = os.path.normpath(os.path.join(STATIC, path.lstrip("/")))
@@ -4388,6 +4519,12 @@ class Handler(BaseHTTPRequestHandler):
             data = self._json()
         except Exception as e:
             return self._send(400, {"error": "bad request: %s" % e})
+        if path == "/api/practice/guest" and GUEST_STARTERS:
+            host = self.headers.get("Host", "")
+            if (host not in ("localhost:%d" % PORT, "127.0.0.1:%d" % PORT) or
+                    self.headers.get("Origin") != "http://" + host):
+                return self._send(403, {"error": "Open Pitwall on localhost to try a guest bot."})
+            return self._send(*guest_practice(data))
         if path == "/api/login":
             user = str(data.get("user", "")).strip().lower()
             now = time.time()
@@ -4509,6 +4646,8 @@ class Handler(BaseHTTPRequestHandler):
             recent = [t for t in SIGNUPS.get(ip, []) if now - t < 3600]
             if len(recent) >= 5:
                 return self._send(429, {"error": "too many sign-ups from here, try again later"})
+            if GUEST_STARTERS and user.startswith("guest_"):
+                return self._send(400, {"error": "Choose a team name without the guest_ prefix."})
             if not NAME_RE.match(user) or user in RESERVED_NAMES:
                 return self._send(400, {"error": "username: 3-16 characters, letters/numbers/_, starting with a letter"})
             if with_google:
@@ -5176,6 +5315,7 @@ def main():
         return practice_main()
     if SUPPORT:
         return support_main()
+    local_guest_starters()
     os.makedirs(BOT_DIR, exist_ok=True)
     if _linux_bot_user():
         os.chmod(DATA_DIR, 0o700)   # bots run as another user and must not read this
@@ -5218,6 +5358,7 @@ def main():
         if SUPPORT_ON:
             SIM.director.on_quali = rb_quali
             SIM.director.on_divisions_racing = divisions_racing
+            SIM.director.on_call_divisions = call_divisions
             SIM.director.on_division_times = division_times
         from trackgen import track_name
         renamed = SIM.director.store.rename_tracks(track_name)   # venue names changed 2026-12-03: past races too

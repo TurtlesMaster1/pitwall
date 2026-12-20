@@ -7,6 +7,7 @@ from race import dynamics as D
 from race.divisions import allocate
 from race.store import Store
 from tests.sim.race_tools import grid, run_until
+from trackgen.generator import generate
 
 
 @pytest.fixture
@@ -51,6 +52,24 @@ def test_starter_and_service(field):
     assert c.penalty == 0 and c.wears == [0] * 4 and c.temps == [72] * 4
 
 
+def test_starter_holds_the_road_at_valdoro():
+    # The old driver ran wide while braking into the linked turns around 2850 m.
+    circuit = generate({"race_id": "2026-12-19-0800", "type": "street"})
+    try:
+        car, = grid(S, [("v3_template", "rookie")], track=circuit)
+        S.SIM.adaptive = True
+        while car.laps < 2 and S.SIM.t < 180:
+            S.SIM.step(1 / S.PHYS_HZ)
+            assert not car.worker.error
+            if car.status == "track":
+                assert not car.sliding, (car.s, car.speed, car.slip)
+                assert car.surface != "grass"
+        assert car.laps == 2 and car.collisions == 0
+    finally:
+        S.set_world()
+        S.SIM.__init__()
+
+
 def test_wake_and_surface(field):
     a, b = field
     for c in field:
@@ -81,6 +100,22 @@ def test_divisions(tmp_path):
     assert new["changes"] == dict(d=1, g=2, c=2, f=3)
     assert new["teams"]["j"] == 3 and new["teams"]["b"] == 1
     assert allocate(directory, "two", ranked, 3, new) == new
+
+
+def test_late_f3_does_not_hold_up_f2(tmp_path):
+    directory = str(tmp_path)
+    ranked = list("abcdef")
+    state = allocate(directory, "one", ranked, 2, {})
+    for sub, order in zip(("", "support"), ("ab", "cd")):
+        rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate(order[0]+order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "two", ranked, 2, state)    # F3 is still racing "one"
+    assert state["changes"] == dict(c=1, b=2)
+    rows = [dict(owner=o, pos=i+1, classified=i != 2) for i, o in enumerate("eef")]
+    Store(str(tmp_path / "f3")).save_race("one", "results", {"rows": rows})
+    state = allocate(directory, "three", ranked, 2, state)
+    assert state["changes"] == dict(e=2, d=3)
+    assert [job["id"] for job in state["pending"]] == ["two", "three"]
 
 
 def test_division_points_keep_old_results(tmp_path):

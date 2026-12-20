@@ -1,15 +1,19 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
-import { S, on, phase, serverNow, myCars, local } from "./store.js";
+import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
 import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, esc, cap, pct } from "./fmt.js";
-import { icon, toastErr } from "./ui/components.js";
+import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
+if (guestMode) {
+  route("/demo", () => import("./ui/broadcast.js"), { name: "live" });
+  if (/^\/demo\/?$/.test(location.pathname)) S.demo = { owner: "You", setup: "balanced", pass: "normal" };
+}
 route("/practice", () => import("./ui/broadcast.js"), { name: "live" });   // same full-screen layout as the race
 if (/^\/practice\/?$/.test(location.pathname)) S.feed = "/practice";   // this page shows the practice track's feed
 route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
@@ -83,6 +87,11 @@ function paintRaceBar() {
   if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
+  if (S.demo) {
+    raceBar.hidden = false;
+    raceBar.innerHTML = '<div><span class="big">Recorded demo</span></div><div class="hide-sm">Classic · ' + S.demo.distance + ' m</div>';
+    return;
+  }
   if (S.feed === "/practice") {   // the practice track
     const html = `<div><span class="big">Practice</span></div><div class="hide-sm"><span class="muted">${esc(s.track_name || "Classic")} ·</span>${s.cars.length} car${s.cars.length === 1 ? "" : "s"}<span class="muted">· not scored</span></div>`;
     raceBar.hidden = false;
@@ -100,7 +109,8 @@ function paintRaceBar() {
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;
-    parts.push(`<div class="hide-sm">${w.rain > 0.1 ? icon.rain : icon.cloud}${w.rain > 0.1 ? "Rain" : wet ? "Drying" : "Dry"}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
+    const rain = w.rain > 0.1, sky = !rain && (w.sky === "cloudy" || w.sky === "sunny") ? cap(w.sky) : "";
+    parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
     parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
@@ -124,20 +134,27 @@ function closeAccount() {
   acct.querySelector('[data-a="menu"]').setAttribute("aria-expanded", "false");
 }
 let googleOn = false;
+// An admin can exercise the ordinary linking flow without losing race controls.
+const testVerification = () => S.auth.admin && new URLSearchParams(location.search).get("testVerification") === "1";
+const showVerified = () => S.auth.verified && !testVerification();
 function paintAcct() {
   if (!S.auth.user) {
-    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
+    const hasDriver = S.demo || S.guest;
+    const primary = guestMode && !hasDriver ? launchBotLink
+      : `<button class="btn btn--primary btn--sm" data-a="signup">${hasDriver ? "Save driver" : "Sign up"}</button>`;
+    acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button>${primary}`;
     return;
   }
-  const verifyAction = !S.auth.verified ? "Verify with Google"
+  const verifyAction = !showVerified() ? "Verify with Google"
     : S.auth.googleEmailStatus === "pending" ? "Confirm email"
     : S.auth.googleEmailStatus === "unlinked" ? "Link Google account" : null;
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
+      <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
-      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
-      ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
+      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
+      ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
@@ -177,13 +194,13 @@ const ready = start().then(refreshMe);
 ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
-let verifyBy = null;
+let verifyBy = null, testDismissed = false;
 const vb = document.createElement("div");
 vb.className = "verify-strip glass"; vb.hidden = true; vb.setAttribute("role", "status");
 document.body.append(vb);
 const emailDismissKey = () => `pw_email_dismissed_${S.auth.user}`;
 function paintVerify() {
-  if (googleOn && S.auth.user && S.auth.googleEmailStatus === "pending") {
+  if (googleOn && S.auth.user && !testVerification() && S.auth.googleEmailStatus === "pending") {
     vb.hidden = !!local.get(emailDismissKey());
     vb.innerHTML = `<span>Confirm your Google account to save your email privately with Pitwall.</span>
       <button class="btn btn--primary btn--sm" data-v>Confirm email</button>
@@ -191,7 +208,7 @@ function paintVerify() {
     return;
   }
   const snoozed = Number(local.get("pw_verify_snooze") || 0) > Date.now();
-  const show = !!(googleOn && verifyBy && S.auth.user && !S.auth.verified && (!snoozed || S.auth.benched));
+  const show = !!(googleOn && verifyBy && S.auth.user && !showVerified() && (testVerification() ? !testDismissed : !snoozed || S.auth.benched));
   vb.hidden = !show;
   if (!show) return;
   const d = new Date(verifyBy);
@@ -208,7 +225,11 @@ function paintVerify() {
 vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-v]")) return openVerify();
   if (e.target.closest("[data-dismiss-email]")) { local.set(emailDismissKey(), "1"); paintVerify(); }
-  if (e.target.closest("[data-x]")) { local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3)); paintVerify(); }
+  if (e.target.closest("[data-x]")) {
+    if (testVerification()) testDismissed = true;
+    else local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3));
+    paintVerify();
+  }
 });
 on("auth", paintVerify);
 if (new URLSearchParams(location.search).has("signup")) {

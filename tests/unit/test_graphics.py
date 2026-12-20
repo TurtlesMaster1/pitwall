@@ -1,0 +1,62 @@
+"""The Quality slider selects separate rendering modes and saves its settings."""
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_hyper_quality_slider(tmp_path):
+    js = Path(__file__).resolve().parents[2] / "static/js"
+    for module in ("graphics", "store", "pace", "fmt"):
+        shutil.copy(js / (module + ".js"), tmp_path)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const data = new Map();
+globalThis.localStorage = {
+  getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k)
+};
+const gfx = await import("./graphics.js");
+const params = new URLSearchParams();
+assert.equal(gfx.preset().key, "medium");
+assert.deepEqual(gfx.PRESETS.slice(-2).map(p => p.key), ["photo", "hyper"]);
+data.set("pw_gfx", JSON.stringify({ preset: "hyper", resolution: 1.2, shadows: true, ao: true, bloom: true }));
+const upgraded = await import("./graphics.js?upgrade");
+assert.equal(upgraded.prefs.resolution, 1.5);
+assert.equal(JSON.parse(data.get("pw_gfx")).resolution, 1.5);
+data.set("pw_gfx", JSON.stringify({ preset: "hyper", resolution: 1.2, shadows: true, ao: true, bloom: false }));
+const customized = await import("./graphics.js?customized");
+assert.equal(customized.prefs.resolution, 1.2);
+assert.equal(customized.prefs.bloom, false);
+assert.deepEqual(gfx.uhdSize(1280, 720), [3840, 2160]);
+assert.deepEqual(gfx.uhdSize(720, 1280), [2160, 3840]);
+assert.deepEqual(gfx.uhdSize(1200, 900), [2880, 2160]);
+assert.deepEqual(gfx.uhdSize(1920, 1080, 2048), [2048, 1152]);
+assert.equal(gfx.prefs.uhd, false);
+gfx.setGraphicsPref("uhd", true);
+assert.equal(gfx.customised(), true);
+assert.equal((await import("./graphics.js?uhd")).prefs.uhd, true);
+gfx.setPreset("medium");
+assert.equal(gfx.prefs.uhd, false);
+const modes = [];
+gfx.onGraphics(() => modes.push(gfx.sceneMode(params)));
+gfx.setPreset("photo");
+gfx.setPreset("hyper");
+assert.equal(gfx.customised(), false);
+assert.equal(gfx.prefs.resolution, 1.5);
+assert.equal(gfx.preset().shadowRes, 8192);
+gfx.setGraphicsPref("bloom", false);
+assert.equal(gfx.customised(), true);
+const restored = await import("./graphics.js?reload");
+assert.equal(restored.sceneMode(params), "hyper");
+assert.equal(restored.prefs.bloom, false);
+assert.equal(restored.sceneMode(new URLSearchParams("photo=0")), "standard");
+assert.equal(restored.sceneMode(new URLSearchParams("photo=1")), "photo");
+gfx.setPreset("photo");
+gfx.resetGraphics();
+assert.deepEqual(modes, ["photo", "hyper", "hyper", "photo", "standard"]);
+assert.equal(gfx.preset().key, "medium");
+assert.equal(gfx.customised(), false);
+"""], cwd=tmp_path, check=True)

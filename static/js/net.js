@@ -335,8 +335,9 @@ function checkTrack(s) {
 // ---------------------------------------------------------------- boot
 /** Resolve the server, load the track and start the feed (or the fixture source with ?fixtures). */
 export async function start() {
+  if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
-  if (q.has("fixtures") || local.get("pw_fixtures") === "1") return startFixtures(q.get("phase") || "race");
+  if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
   S.api = await resolveApi();
   for (let tries = 0; ; tries++) {
     try { await loadTrack(); break; } catch {

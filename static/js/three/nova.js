@@ -86,6 +86,8 @@ function mergePlain(list, keepRe, isBody, coarse) {
   const keep = [], groups = new Map();
   for (const it of list) {
     const m = it.src;
+    // Keep the close-up slicks separate only when the preset supplies a tread material.
+    if (!coarse && PAINT.slick && it.name === "F1_Rubber") { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
     const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
     const g = new THREE.BufferGeometry();
@@ -105,11 +107,21 @@ function mergePlain(list, keepRe, isBody, coarse) {
   return keep;
 }
 
+// The live view redraws continuously. The garage only draws on demand, so
+// wait for the paint mask there before rendering the parked car.
+let maskReady;
+function loadMask() {
+  if (!maskReady) maskReady = new Promise(resolve => {
+    maskTex = new THREE.TextureLoader().load("/assets/car_nova_mask.png", resolve, undefined, () => resolve(null));
+    maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; maskTex.anisotropy = 4;
+  });
+  return maskReady;
+}
+
 /** Loads the far LOD first (the field appears quickly), then the rest; calls onReady each time a level arrives. */
 export function loadNova(onReady, best = 0) {
   proto = { lods: [null, null, null] };
-  maskTex = new THREE.TextureLoader().load("/assets/car_nova_mask.png", (t) => { t.needsUpdate = true; });
-  maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; maskTex.anisotropy = 4;
+  loadMask();
   const L = loader();
   for (let i = 2; i >= best; i--) {
     L.load(`/assets/car_nova_${LODS[i]}.glb`, (g) => { proto.lods[i] = collect(g, `L${i}_`, i); onReady(i); },
@@ -167,6 +179,7 @@ ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
   roughnessFactor = mix(0.3, 0.42, carbon);`)
       .replace("#include <dithering_fragment>", `#include <dithering_fragment>
   if (xray > 0.0) { float f = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.25, 0.75, 1.0) * (0.3 + 1.6 * f), xray * 0.85); gl_FragColor.a = mix(1.0, 0.08 + 0.55 * f, xray); }`);
+    PAINT.finish?.(sh);
   };
   m.customProgramCacheKey = () => "pw-nova-livery-" + (liv ? 1 : 0);
   return m;
@@ -257,7 +270,8 @@ export function buildNova(m, color, liv) {
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
   for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
-    const mesh = new THREE.Mesh(geo, matFor(name, src, m.mats, part));
+    const slick = name === "F1_Rubber" && part.startsWith("spin_") && PAINT.slick;
+    const mesh = new THREE.Mesh(geo, slick || matFor(name, src, m.mats, part));
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
@@ -340,20 +354,27 @@ export function setXray(m, k) {
 }
 
 // ---------------------------------------------------------- the livery window (template + turntable preview)
-let staticP = null;
-/** The mid-detail car at rest, baked into the car frame: [{ g, name, src }] (body panels have name "F1_Livery"). */
-export function novaStatic() {
-  if (!staticP) {
-    if (!maskTex) { maskTex = new THREE.TextureLoader().load("/assets/car_nova_mask.png"); maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; }
-    staticP = new Promise((res, rej) => loader().load("/assets/car_nova_l1.glb", (g) => {
+const staticModels = new Map();
+/** NOVA at rest, baked into the car frame. The editor uses the mid-detail model. */
+export function novaStatic(lod = 1) {
+  if (!staticModels.has(lod)) {
+    const gltf = loader();
+    gltf.dracoLoader.setWorkerLimit(1);
+    const geometry = gltf.loadAsync(`/assets/car_nova_${LODS[lod]}.glb`).finally(() => gltf.dracoLoader.dispose());
+    const model = Promise.all([geometry, loadMask()]).then(([g]) => {
       const out = [];
       g.scene.updateMatrixWorld(true);
-      g.scene.traverse((o) => { if (o.isMesh) { const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); out.push({ g: geo, name: (o.material && o.material.name) || "", src: o.material }); } });
-      res(out);
-    }, undefined, rej));
-    staticP.catch(() => { staticP = null; });
+      g.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        out.push({ g: geo, name: o.material.name, src: o.material });
+      });
+      return out;
+    });
+    staticModels.set(lod, model);
+    model.catch(() => staticModels.delete(lod));
   }
-  return staticP;
+  return staticModels.get(lod);
 }
 /** Materials for a preview car: returns (part) => material. */
 export function novaPreviewMats(color, liv) { const M = carMaterials(color, liv); return (p) => matFor(p.name, p.src, M); }

@@ -30,9 +30,90 @@ def test_first_drive_presets():
         assert error is None
         assert levels["downforce"] == {"grip": 7, "balanced": 5, "speed": 3}[setup]
         gap = {"early": 44, "normal": 32, "late": 22}[timing]
-        ahead = {"in_pit": False, "rel_x": gap + 1, "lateral_offset": 1}
-        assert bot["drive"]({"cars": [ahead]})["line"] == 0
-        ahead["rel_x"] = gap - 1
-        assert bot["drive"]({"cars": [ahead]})["line"] < 0
+        # A rival across a bend can project just ahead of the nose but be far away on track.
+        ahead = {"in_pit": False, "rel_x": 10, "track_gap": -500, "lateral_offset": 1}
+        state = {"me": {"lateral_offset": 0}, "cars": [ahead]}
+        assert bot["drive"](state)["line"] == 0
+        ahead["track_gap"] = gap + 1
+        assert bot["drive"](state)["line"] == 0
+        ahead["track_gap"] = gap - 1
+        assert bot["drive"](state)["line"] < 0
         ahead["lateral_offset"] = -1
-        assert bot["drive"]({"cars": [ahead]})["line"] > 0
+        assert bot["drive"](state)["line"] > 0
+        state["me"]["lateral_offset"] = 3
+        ahead.update(track_gap=-2, lateral_offset=1)
+        assert bot["drive"](state)["line"] > 0  # no cutting across a car alongside
+        ahead["track_gap"] = -8
+        assert bot["drive"](state)["line"] == 0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_recorded_demo(tmp_path):
+    static = Path(__file__).resolve().parents[2] / "static"
+    (tmp_path / "ui").mkdir()
+    (tmp_path / "fixtures").mkdir()
+    for module in ("fmt", "pace", "store", "net", "quality", "ui/starter", "demo"):
+        shutil.copy(static / "js" / (module + ".js"), tmp_path / (module + ".js"))
+    for fixture in ("track.json", "first-drive.json"):
+        shutil.copy(static / "fixtures" / fixture, tmp_path / "fixtures")
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+globalThis.window = globalThis;
+globalThis.document = { addEventListener() {} };
+globalThis.addEventListener = () => {};
+let advance;
+globalThis.setInterval = fn => { advance = fn; };
+globalThis.clearInterval = () => { advance = null; };
+const requests = [];
+globalThis.fetch = async url => {
+    requests.push(url);
+    return { ok: true, json: () => JSON.parse(readFileSync("." + url)) };
+};
+const { S, myCars } = await import("./store.js");
+const { start, socket } = await import("./net.js");
+const { loadDemo, startDemo, demoGuide } = await import("./demo.js");
+const { wings, passDistance } = await import("./ui/starter.js");
+const demo = S.demo = { owner: "You", setup: "balanced", pass: "normal" };
+await start();
+const data = await loadDemo();
+const stop = startDemo(demo, data);
+const panel = () => demoGuide(demo, false, false);
+function finish() {
+    assert.equal(S.latest.t, 0);
+    assert.equal(S.locked, myCars()[0].id);
+    assert.doesNotMatch(panel(), /data-act="join"/);
+    for (let i = 0; i < 200 && advance; i++) advance();
+    assert.equal(advance, null);
+    assert.ok(S.latest.paused && demo.finished);
+    assert.ok(myCars()[0].s >= data.distance);
+    assert.match(panel(), /data-act="join"/);
+}
+document.hidden = true;
+advance();
+document.hidden = false;
+finish();
+assert.match(panel(), /data-act="speed"/);
+const baseline = demo.time;
+demo.play("speed", "normal");
+finish();
+assert.ok(demo.time < baseline);
+assert.match(panel(), /faster than your last run/);
+assert.match(panel(), /data-act="passing"/);
+demo.play();
+finish();
+assert.equal(demo.previous, baseline);
+for (const [setup, wing] of Object.entries(wings)) {
+    for (const pass of Object.keys(passDistance)) {
+        demo.play(setup, pass);
+        finish();
+        assert.equal(myCars()[0].setup.downforce, wing);
+        if (pass !== "normal") assert.match(panel(), /data-act="tune"/);
+    }
+}
+stop();
+assert.equal(S.guest, undefined);
+assert.equal(socket(), null);
+assert.deepEqual(requests, ["/fixtures/track.json", "/fixtures/first-drive.json"]);
+"""], cwd=tmp_path, check=True, timeout=15)

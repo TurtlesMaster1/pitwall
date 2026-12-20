@@ -1,7 +1,7 @@
 // The film and WebGL are enhancements. Neither gates the starter script.
 import { act } from "../track.js";
 
-export function garage(form) {
+export function garage(form, skipIntro = false, color) {
   const intro = form.querySelector("[data-demo]");
   const settings = form.querySelector("[data-garage]");
   const video = intro.querySelector("video");
@@ -11,7 +11,6 @@ export function garage(form) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const life = new AbortController();
   const { signal } = life;
-  const setup = () => form.elements.setup.value;
   let timer, preview, opened = false;
 
   function fallback() {
@@ -33,20 +32,19 @@ export function garage(form) {
     try {
       const module = await import("../three/tunnel.js");
       if (signal.aborted) return;
-      preview = await module.tunnel(canvas, signal, motion, setup);
+      preview = await module.tunnel(canvas, signal, color);
       if (signal.aborted) return;
       stage.classList.add("ready");
-      label.textContent = "Drag to rotate · 360°";
+      label.textContent = "Drag to rotate";
       canvas.addEventListener("webglcontextlost", fallback, { signal });
       canvas.addEventListener("pointerdown", () => act("first_garage_orbit"), { signal, once: true });
-      form.addEventListener("change", () => preview.update(), { signal });
     } catch { fallback(); }
   }
   intro.querySelector("[data-skip]").onclick = () => show("first_demo_skip");
   video.onended = () => show("first_demo_complete");
   video.onerror = () => show();
   video.onplaying = () => { video.onplaying = null; act("first_demo_play"); };
-  if (motion || navigator.connection?.saveData) show();
+  if (skipIntro || motion || navigator.connection?.saveData) show();
   else {
     intro.querySelector("[data-skip]").focus();
     timer = setTimeout(() => show(), 8500);

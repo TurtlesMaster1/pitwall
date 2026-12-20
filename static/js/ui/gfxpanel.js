@@ -4,6 +4,7 @@
 import { prefs, setGraphicsPref, resetGraphics, onGraphics, PRESETS, preset, setPreset, customised } from "../graphics.js";
 import { icon } from "./components.js";
 import { act } from "../track.js";
+import { festive, setFestive } from "../festive.js";
 
 const TOGGLES = [["uhd", "4K rendering"], ["shadows", "Shadows"], ["ao", "Ambient occlusion"], ["bloom", "Bloom"]];
 const isDefault = () => prefs.preset === "medium" && !customised();
@@ -40,6 +41,7 @@ export function toggleGfxPanel(anchor, host) {
     <div class="gfx__ticks muted" aria-hidden="true">${PRESETS.map((p) => `<span>${p.name}</span>`).join("")}</div>
     <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${res - 50}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
     ${TOGGLES.map(([k, n]) => `<div class="gfx__row"><span>${n}</span><label class="sw"><input type="checkbox" data-k="${k}"${prefs[k] ? " checked" : ""} aria-label="${n}"><i></i></label></div>`).join("")}
+    <div class="gfx__row"><span>Festive: snow &amp; lights</span><label class="sw"><input type="checkbox" data-festive${festive() ? " checked" : ""} aria-label="Festive: snow and lights"><i></i></label></div>
     <p class="snd__hint muted">4K locks the 3D render size up to 3840 × 2160 and can lower frame rate. Turn it off for adaptive resolution. Switching to or from Photo or Hyper reloads the view.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
@@ -55,6 +57,7 @@ export function toggleGfxPanel(anchor, host) {
   el.addEventListener("change", (e) => {
     if (e.target.closest("[data-preset]")) { const k = PRESETS[+qInput.value].key; act("graphics", { preset: k }); return setPreset(k); }
     if (e.target.closest("[data-res]")) return act("graphics", { resolution: +resInput.value });
+    if (e.target.closest("[data-festive]")) { setFestive(e.target.checked); return act("graphics", { festive: e.target.checked }); }
     const cb = e.target.closest("[data-k]");
     if (cb) { setGraphicsPref(cb.dataset.k, cb.checked); act("graphics", { [cb.dataset.k]: cb.checked }); }
   });
@@ -68,6 +71,7 @@ export function toggleGfxPanel(anchor, host) {
     resVal.textContent = prefs.uhd ? "4K" : resInput.value + "%";
     resInput.style.setProperty("--fill", (resInput.value - 50) / 100 * 100 + "%");
     TOGGLES.forEach(([k]) => { el.querySelector(`[data-k="${k}"]`).checked = prefs[k]; });
+    el.querySelector("[data-festive]").checked = festive();
     paintGfxBtn(anchor);
   }
   repaint();

@@ -7,6 +7,7 @@ import { authConfig } from "./ui/google.js";
 import { at, until, esc, cap, pct } from "./fmt.js";
 import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
+import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
 import "./consent.js";   // privacy choices: the first-visit banner and the "Privacy choices" dialog
 import "./track.js";   // site analytics (what people click and watch), see analytics.py; only with consent
 

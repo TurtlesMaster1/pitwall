@@ -1,21 +1,35 @@
 """Persistent team divisions. Only the main director writes this file, once per grid."""
 import os
 
+from race.standings import CLASSIFIED_FRACTION
 from race.store import Store, _write
 
 
-def advance(teams, results, capacity, promote=(2, 3)):
-    """Apply all three results simultaneously. Team order uses its best placed car.
-    Only the podiums of the `promote` tiers move up; the other results only order relegations."""
+def pace(row):
+    """Seconds per lap over the race, None if the car didn't take the flag."""
+    t, laps = row.get("time"), row.get("laps")
+    return t / laps if t and laps else None
+
+
+def fast_enough(row, above):
+    """Would this car have been classified in the division above? It must have covered CLASSIFIED_FRACTION of the
+    distance by the time that race's winner took the flag (same track, same laps). No times: nothing holds it back."""
+    mine, best = pace(row), pace(above[0]) if above else None
+    return mine is None or best is None or best / mine >= CLASSIFIED_FRACTION
+
+
+def advance(teams, results, capacity):
+    """Apply all three results simultaneously. Team order uses its best placed car."""
     updated = teams.copy()
     finish = {}
     for tier, result in results.items():
         rows = result.get("rows", [])
         finish[tier] = list(dict.fromkeys(row["owner"] for row in rows))
-        if tier > 1 and tier in promote:
+        if tier > 1:
+            above = (results.get(tier - 1) or {}).get("rows") or []
             for row in rows:
                 owner = row["owner"]
-                if row["classified"] and row["pos"] <= 3 and teams.get(owner) == tier:
+                if row["classified"] and row["pos"] <= 3 and teams.get(owner) == tier and fast_enough(row, above):
                     updated[owner] = tier - 1
     for tier in (1, 2):
         excess = sum(level == tier for level in updated.values()) - capacity

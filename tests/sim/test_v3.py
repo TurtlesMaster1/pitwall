@@ -102,6 +102,16 @@ def test_divisions(tmp_path):
     assert allocate(directory, "two", ranked, 3, new) == new
 
 
+def test_no_promotion_for_a_podium_too_far_behind(tmp_path):
+    """F2 finishes with F3's winner still on lap 8 of 10: F3's podium stays down, and nobody in F2 drops to make room."""
+    directory = str(tmp_path)
+    state = allocate(directory, "one", list("abcdef"), 2, {})
+    for sub, order, lap_s in (("", "ab", 10.0), ("support", "cd", 10.5), ("f3", "ef", 13.0)):
+        rows = [dict(owner=o, pos=i+1, classified=True, laps=10, time=10 * lap_s + i) for i, o in enumerate(order)]
+        Store(str(tmp_path / sub)).save_race("one", "results", {"rows": rows})
+    new = allocate(directory, "two", list("abcdef"), 2, state)
+    assert new["changes"] == dict(c=1, d=1, a=2, b=2)            # F2 ran within 10% of F1's distance: they swap
+    assert new["teams"]["e"] == new["teams"]["f"] == 3
 def test_late_f3_does_not_hold_up_f2(tmp_path):
     directory = str(tmp_path)
     ranked = list("abcdef")

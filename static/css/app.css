@@ -917,23 +917,20 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .decision-data b { display:block; color:var(--text); font-size:13px; }
 .decision-data small { color:#c8a3ff; }
 
-.watch-team { display: flex; gap: 6px; padding: 6px; }
-.watch-team button { flex: 1; min-height: 32px; }
-.watch-team button[aria-pressed="true"] { color: var(--good); border-color: currentColor; }
-.tower--collapsed .watch-team { flex-direction: column; }
-.bc__sheet .watch-team button { min-height: 42px; }
-
-.preview-cars:not([hidden]) {
-  position: absolute; top: 72px; left: max(24px, env(safe-area-inset-left));
-  display: flex; align-items: center; gap: 4px; padding: 4px; width: 272px;
-  font-size: 12px; background: var(--glass-strong); z-index: var(--z-banner);
-}
-.preview-cars :is(select,button,a) { font: inherit; color: var(--text); cursor: pointer; padding: 0 5px; white-space: nowrap; }
-.preview-cars :is(select,button) { min-height: 32px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--ink-2); }
-.preview-cars select { flex: 1; min-width: 0; }
-.preview-cars:not([hidden]) + .bc__tower:not(.hud-custom) { top: 118px; max-height: calc(100dvh - 196px); }
+.preview-cars { display: none; }
 @media (max-width: 1024px) {
-  .preview-cars:not([hidden]) { top: var(--panel-top); left: var(--live-left); max-width: calc(100% - 24px); }
+  .watch-team { display: flex; gap: 6px; padding: 6px; }
+  .watch-team button { flex: 1; min-height: 42px; }
+  .watch-team button[aria-pressed="true"] { color: var(--good); border-color: currentColor; }
+
+  .preview-cars:not([hidden]) {
+    position: absolute; top: var(--panel-top); left: var(--live-left); max-width: calc(100% - 24px);
+    display: flex; align-items: center; gap: 4px; padding: 4px; width: 272px;
+    font-size: 12px; background: var(--glass-strong); z-index: var(--z-banner);
+  }
+  .preview-cars :is(select,button,a) { font: inherit; color: var(--text); cursor: pointer; padding: 0 5px; white-space: nowrap; }
+  .preview-cars :is(select,button) { min-height: 32px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--ink-2); }
+  .preview-cars select { flex: 1; min-width: 0; }
   .bc:has(.preview-cars:not([hidden])) .bc__mlock { top: calc(100% + 54px); }
   .bc:has(.bc__cam.is-open) .preview-cars { visibility: hidden; }
 }

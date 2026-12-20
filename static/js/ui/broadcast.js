@@ -168,7 +168,7 @@ export async function mount(el) {
   const towerEl = $("tower");
   let towerMode = "int", towerPicked = false, collapsed = localStorage.getItem("pw_tower") === "min";
   const rowEls = new Map(), flashes = new Map();
-  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div id="watch-team"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
+  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
   // The rain fixture has no signed-in team. Keep a picker outside the
   // configurable HUD so even a hidden timing tower can be recovered.
@@ -186,14 +186,8 @@ export async function mount(el) {
   }
   function revealPreview(tab) {
     if (hudOff) { hudOff = false; paintHud(); }
-    layout.revealTiming();
-    if (MOBILE.matches) showSheet(true, tab);
-    else {
-      collapsed = false;
-      towerEl.scrollTop = 0;
-      paint();
-      paintCard();
-    }
+    layout.revealMobileTiming();
+    showSheet(true, tab);
   }
   preview.querySelector("button").addEventListener("click", () => revealPreview("standings"));
   picker.addEventListener("change", () => {
@@ -202,7 +196,6 @@ export async function mount(el) {
     revealPreview("car");
     if (cam === "auto" || cam === "map" || cam === "orbit") setCamMode("chase", true);
   });
-  const watchTeam = $("watch-team");
   let rosterKey, otherDivision;
   const watchQuery = new URLSearchParams(location.search);
   let autoWatch = watchQuery.get("watch") === "mine";
@@ -251,14 +244,11 @@ export async function mount(el) {
         watchCar(car.id);
       }
     }
-    const html = MOBILE.matches ? "" : watchButtons();
-    if (watchTeam._h !== html) { watchTeam.innerHTML = html; watchTeam._h = html; }
   }
   function watchClick(e) {
     const button = e.target.closest("[data-watch]");
     if (button) watchCar(+button.dataset.watch);
   }
-  towerEl.addEventListener("click", watchClick);
   towerEl.addEventListener("click", (e) => {
     const m = e.target.closest("[data-mode]");
     if (m) { towerMode = m.dataset.mode; towerPicked = true; return paint(); }
@@ -884,7 +874,8 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
-    paintPreview(); updateWatch(); paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
+    if (MOBILE.matches) { paintPreview(); updateWatch(); }
+    paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
   };
   subs.push(on("snap", tick));

@@ -290,10 +290,9 @@ export function hudLayout(root, mobile, showSheet) {
   apply();
   return {
     open, cancel: close, editing: () => !!draft,
-    revealTiming() {
+    revealMobileTiming() {
       if (draft) close();
       // Session-only recovery. Leave the stored custom layout intact.
-      for (const id of ["tower", "card"]) if (saved.desktop[id]) delete saved.desktop[id].hidden;
       for (const id of ["standings", "car"]) if (saved.mobile[id]) delete saved.mobile[id].hidden;
       apply();
     },

@@ -5,7 +5,7 @@ from race import weather as WX
 
 
 def test_wetness_builds_and_dries():
-    w = WX.Weather(1, cells=[(0, 300, 1.0)])
+    w = WX.Weather(1, cells=[(0, 300, 1.0)], sky="fair")
     for _ in range(int(300 / 0.05)):             # 2-minute ramp, then 3 minutes of full rain
         w.step(0.05, 0.6)
     assert 0.45 < w.w < 0.65                     # -> about half wet
@@ -13,6 +13,35 @@ def test_wetness_builds_and_dries():
     while w.w > 0.2:
         w.step(0.05, 0.6)
     assert 10 * 60 < w.t - t0 < 25 * 60        # dries over many laps, not seconds
+
+
+def test_sky_sets_how_fast_the_track_dries():
+    def dry_time(sky):
+        w = WX.Weather(1, cells=[], sky=sky)
+        w.w = 0.6
+        while w.w > 0.2:
+            w.step(0.05, 0.6)
+        return w.t
+    cloudy, fair, sunny = dry_time("cloudy"), dry_time("fair"), dry_time("sunny")
+    assert cloudy > 1.4 * fair and sunny < 0.75 * fair
+
+
+def test_sky_is_seeded_and_survives_a_restore():
+    skies = {WX.Weather(s).sky for s in range(60)}
+    assert skies == set(WX.SKY)
+    assert WX.Weather("wx-r1").sky == WX.Weather("wx-r1", cells=[(0, 60, 0.5)]).sky
+
+
+def test_heavy_rain_soaks_faster_than_light():
+    def wet_after(peak):
+        w = WX.Weather(1, cells=[(0, 600, peak)], sky="fair")
+        for _ in range(int(300 / 0.05)):
+            w.step(0.05, 0.6)
+        return w
+    heavy, light = wet_after(0.9), wet_after(0.35)
+    assert heavy.public()["kind"] == "heavy" and light.public()["kind"] == "light"
+    assert heavy.w > 1.5 * light.w
+    assert WX.rain_kind(0.0) == "none"
 
 
 def test_compound_crossovers():

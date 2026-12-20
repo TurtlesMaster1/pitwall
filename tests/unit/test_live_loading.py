@@ -1,0 +1,80 @@
+"""Critical path of a viewer joining a race."""
+import gzip
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+
+def test_track_payload_follows_circuit_replacement(monkeypatch):
+    import server
+
+    monkeypatch.setattr(server, "_track_cache", None)
+    monkeypatch.setattr(server, "GEOM", {"id": "one"})
+    raw, zipped, tag = server.track_response()
+    assert gzip.decompress(zipped) == raw
+    assert json.loads(raw) == server.GEOM
+    assert server.track_response()[1] is zipped
+
+    monkeypatch.setattr(server, "GEOM", {"id": "two"})
+    new, compressed, new_tag = server.track_response()
+    assert new_tag != tag
+    assert json.loads(gzip.decompress(compressed)) == json.loads(new) == server.GEOM
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_join_while_state_is_decoding_and_adjust_playout(tmp_path):
+    js = Path(__file__).resolve().parents[2] / "static/js"
+    for module in ("store", "pace", "fmt", "net", "quality"):
+        shutil.copy(js / (module + ".js"), tmp_path)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { TransformStream } from "node:stream/web";
+globalThis.window = globalThis;
+globalThis.location = { origin: "http://localhost", search: "" };
+globalThis.document = { addEventListener() {} };
+globalThis.addEventListener = globalThis.setTimeout = globalThis.setInterval = () => {};
+globalThis.fetch = async () => ({ ok: true, json: async () => ({ id: "classic" }) });
+globalThis.WebSocket = class { send() {} };
+// Identity transform keeps the async reader/writer ordering of the v4 inflater.
+globalThis.DecompressionStream = class extends TransformStream { constructor() { super(); } };
+let now = 100;
+globalThis.performance = { now: () => now };
+const { S, NET_DELAY } = await import("./store.js");
+const { start, socket, setView } = await import("./net.js");
+setView("3d");
+await start();
+const ws = socket();
+ws.onopen();
+const state = JSON.stringify({ cars: [{ id: 1, name: "team#1" }], track_id: "classic" });
+ws.onmessage({ data: new TextEncoder().encode("\\x04" + state + "\\n").buffer });
+const pos = new DataView(new ArrayBuffer(38));
+pos.setUint8(0, 3);
+pos.setUint16(9, 1, true);
+pos.setUint32(11, 1, true);
+function send(t) {
+  pos.setFloat64(1, t, true);
+  ws.onmessage({ data: pos.buffer.slice(0) });
+}
+send(1);
+send(2);
+assert.equal(S.latest, null);
+await new Promise(setImmediate);
+assert.equal(S.latest.t, 2);
+assert.equal(S.latest.cars[0].id, 1);
+assert.equal(S.snaps.length, 1);
+for (let i = 1; i <= 25; i++) { now += 200; send(2 + i / 5); }
+assert.equal(S.netDelay, 0.24);
+now += 450;
+send(7.45);
+assert.ok(S.netDelay > 0.24 && S.netDelay <= NET_DELAY);
+for (let i = 1; i <= 5; i++) { now += 200; send(7.45 + i / 5); }
+assert.equal(S.netDelay, NET_DELAY);
+S.quality = "low";
+for (let i = 1; i <= 25; i++) { now += 500; send(8.45 + i / 2); }
+assert.equal(S.netDelay, 0.9);
+assert.equal(S.net.steady, false);
+"""], cwd=tmp_path, check=True)

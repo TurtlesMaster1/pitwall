@@ -10,6 +10,7 @@ import sys
 import time
 import traceback
 
+from botapi.controls import decision_fields
 from botview import TrackView, build_state
 
 MEM_CAP = 64 * 1024     # bytes of JSON per car memory (and per team memory)
@@ -103,12 +104,21 @@ class BotSpaces:
                     res = {}
                 if not isinstance(res, dict):
                     raise TypeError("drive() must return a dict, got %r" % type(res).__name__)
+                decision = {}
+                if "debug" in res:
+                    res = dict(res)
+                    decision = decision_fields(res.pop("debug"))
                 if self.api >= 2:
+                    # The assisted driver consumes these targets. Capture before conversion.
+                    if "line" in res or "target_speed" in res:
+                        decision.update(decision_fields({k: res.get(k) for k in ("line", "target_speed")}))
                     from botapi import autodrive
                     res = autodrive.apply(state, res)
                 ms = (time.perf_counter() - t0) * 1000
                 sys.stdout = real_out
                 res_all[str(cid)] = {"controls": res, "log": buf.getvalue()[-2000:], "ms": ms}
+                if decision:
+                    res_all[str(cid)]["decision"] = decision
             except BaseException:   # SystemExit / KeyboardInterrupt from a bot must not kill its teammates' process
                 sys.stdout = real_out
                 res_all[str(cid)] = {"error": traceback.format_exc(limit=4), "log": buf.getvalue()[-2000:]}

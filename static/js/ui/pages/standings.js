@@ -31,17 +31,17 @@ export async function mount(el, _p, q) {
         <td class="pos">${t.pos}</td><td class="l"><div class="team"><i class="tick"></i><div><b>${esc(t.name)}</b><small>${teamApi(t.name)}</small></div></div></td>
         <td class="big">${t.points}</td><td class="muted">${t.pos === 1 ? "" : "−" + (lead(rows) - t.points)}</td><td>${t.wins}</td><td>${t.podiums}</td>
         <td class="l">${last5(t)}</td><td class="l">${spark(t)}</td></tr>`).join("") || `<tr><td colspan="8" class="c muted">No races finished yet.</td></tr>`}
-      </tbody></table></div><div class="card__foot"><span>Ties: most wins, then podiums, then countback</span><span>Click a team for its cars and results</span></div></section>`;
+      </tbody></table></div><div class="card__foot"><span>Points 25-18-15-12-10-8-6-4-2-1, +1 fastest lap (top 10). Ties: wins, then podiums, then countback</span><span>Click a team for its cars</span></div></section>`;
     const carsTable = (rows, limit) => `<section class="card"><h2 class="card__h">Cars<small>${limit ? "top " + limit : rows.length + " cars"}</small></h2><div class="table-wrap"><table class="tbl tbl--compact">
       <thead><tr><th class="c">POS</th><th class="l">CAR</th><th>PTS</th><th>WINS</th>${limit ? "" : "<th>PODIUMS</th><th>STARTS</th><th class=\"l\">LAST 5</th>"}</tr></thead><tbody>
       ${rows.slice(0, limit || 999).map((d) => { const [o, n] = carParts(d.name); const own = d.name.split("#")[0];
         return `<tr class="${own === me ? "own" : ""}" data-href="/team/${encodeURIComponent(own)}" style="${C.teamStyle(teamColor(own))}"><td class="pos">${d.pos}</td><td class="l"><div class="team"><i class="tick"></i><b>${esc(o)} <span class="muted">${esc(n)}</span></b></div></td><td><b>${d.points}</b></td><td>${d.wins}</td>${limit ? "" : `<td>${d.podiums}</td><td>${d.starts}</td><td class="l">${last5(d)}</td>`}</tr>`; }).join("") || `<tr><td colspan="7" class="c muted">No races finished yet.</td></tr>`}
       </tbody></table></div></section>`;
     main.innerHTML = `<div class="title"><h1>${tab === "alltime" ? "All-time" : RB ? (tab === "f3" ? "F3 · " : "F2 · ") + esc(seasonName(season)) : (tab === "legacy" ? "Full season · " : "F1 · ") + esc(seasonName(season))}</h1>
-        <span class="muted">${RB ? "A classified podium by either car promotes the team one division. " : ""}${nRaces || 0} races · F1 points (25-18-15-12-10-8-6-4-2-1), +1 for fastest lap in the top 10</span>${sampleNote(sample)}
+        <span class="muted">${RB ? "A classified podium by either car promotes the team one division. " : ""}${nRaces || 0} races</span>${sampleNote(sample)}
         <span class="sp"></span>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Season</span><input class="input" type="month" value="${esc(season)}"></label>` : ""}</div>
       <nav class="tabs" aria-label="Standings views">${[["teams", "F1 teams"], ["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]].map(([k, n]) => `<a href="/standings?view=${k}${k !== "alltime" ? "&season=" + season : ""}" data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</nav>
-      ${roster.teams && !["alltime", "legacy"].includes(tab) ? `<section class="card card--pad" style="margin-bottom:16px"><b>Current grid</b> · ${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="/team/${encodeURIComponent(name)}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join(" · ") || "No teams yet"}</section>` : ""}
+      ${roster.teams && !["alltime", "legacy"].includes(tab) ? `<section class="card gridstrip"><b class="label">Current grid</b><div>${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="/team/${encodeURIComponent(name)}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join("") || "No teams yet"}</div></section>` : ""}
       ${tab === "cars" ? carsTable(drv) : `<div class="grid2">${teamsTable(cons)}${carsTable(drv, 12)}</div>`}`;
   }
   main.addEventListener("click", (e) => {

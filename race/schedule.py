@@ -1,6 +1,6 @@
 """The race day, in Pacific time: 9 races, qualifying at 08:00, 09:30 ... 20:00; nothing runs overnight.
 
-Each slot: qualifying (15 min) -> grid (3 min) -> 50-lap race -> results -> break until the next slot.
+Each slot: qualifying (15 min) -> grid (1 min) -> 50-lap race -> results -> break until the next slot.
 A slot's exact track is revealed when the break before it begins (REVEAL_BEFORE before its qualifying,
 or at the start of the day for the first race); only the track *type* is in the morning schedule.
 """

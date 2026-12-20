@@ -73,6 +73,7 @@ export async function account(sheet, notify) {
     authConfig()
       .then((config) => {
         if (!form.isConnected || !config.google_client_id) return;
+        form.querySelector('#google').insertAdjacentHTML('beforebegin', '<p>When you sign in or sign up with Google, Pitwall saves your verified email address privately.</p>');
         if (create && config.google_signup_only) {
           form.querySelector('#password').remove();
           form.onsubmit = (e) => e.preventDefault();

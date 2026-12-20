@@ -145,13 +145,17 @@ function paintAcct() {
     acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button>${primary}`;
     return;
   }
+  const verifyAction = !showVerified() ? "Verify with Google"
+    : S.auth.googleEmailStatus === "pending" ? "Confirm email"
+    : S.auth.googleEmailStatus === "unlinked" ? "Link Google account" : null;
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
       <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
-      ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}
+      ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
+      ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
@@ -194,7 +198,15 @@ let verifyBy = null, testDismissed = false;
 const vb = document.createElement("div");
 vb.className = "verify-strip glass"; vb.hidden = true; vb.setAttribute("role", "status");
 document.body.append(vb);
+const emailDismissKey = () => `pw_email_dismissed_${S.auth.user}`;
 function paintVerify() {
+  if (googleOn && S.auth.user && !testVerification() && S.auth.googleEmailStatus === "pending") {
+    vb.hidden = !!local.get(emailDismissKey());
+    vb.innerHTML = `<span>Confirm your Google account to save your email privately with Pitwall.</span>
+      <button class="btn btn--primary btn--sm" data-v>Confirm email</button>
+      <button class="btn btn--ghost btn--sm" data-dismiss-email aria-label="Dismiss email reminder">✕</button>`;
+    return;
+  }
   const snoozed = Number(local.get("pw_verify_snooze") || 0) > Date.now();
   const show = !!(googleOn && verifyBy && S.auth.user && !showVerified() && (testVerification() ? !testDismissed : !snoozed || S.auth.benched));
   vb.hidden = !show;
@@ -212,6 +224,7 @@ function paintVerify() {
 }
 vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-v]")) return openVerify();
+  if (e.target.closest("[data-dismiss-email]")) { local.set(emailDismissKey(), "1"); paintVerify(); }
   if (e.target.closest("[data-x]")) {
     if (testVerification()) testDismissed = true;
     else local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3));

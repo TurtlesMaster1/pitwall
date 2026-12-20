@@ -144,6 +144,7 @@ function paintAcct() {
   const color = myCars()[0]?.color || "var(--text-2)";
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
+      <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}

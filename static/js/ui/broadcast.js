@@ -10,7 +10,7 @@ import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
 import { hudLayout } from "./hud-layout.js";
-import { decisionPanel, toggleDecisions, stopDecisions } from "./decisions.js";
+import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
@@ -425,10 +425,49 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
-  subs.push(stopDecisions, on("auth", stopDecisions), on("track", stopDecisions));
+  subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions));
+  let openRequested = !demo && !S.sample && watchQuery.get("decisions") === "1";
+  let prompted = false;
+  function openMyDecisions() {
+    if (gone || demo || S.sample) return;
+    if (!S.auth.user || !S.auth.token) {
+      if (!prompted && !C.modalOpen()) { prompted = true; openLogin(false); }
+      return;
+    }
+    if (!S.latest) return;
+    const owned = myCars().filter(car => !out(car));
+    const car = owned.find(car => car.id === S.selected) || owned[0];
+    if (!car) {
+      if (openRequested && !S.latest.cars.length) return;
+      openRequested = false;
+      C.toast("No active car for " + S.auth.user + " in this feed. Check your division or Practice.", false, 7000);
+      return;
+    }
+    if (hudOff) { hudOff = false; paintHud(); }
+    openRequested = false;
+    layout.revealCar();
+    pick(car.id);
+    startDecisions();
+    setCamMode("map", true);
+    if (MOBILE.matches) {
+      showSheet(false, "car");
+      sheetBody.scrollTop = 0;
+    } else {
+      paintCard();
+      const body = cardEl.querySelector(".cc__bd");
+      if (body) body.scrollTop = 0;
+    }
+  }
   function decisionClick(e) {
+    if (e.target.closest('[data-act="decision-login"]')) {
+      openRequested = true;
+      prompted = false;
+      return openMyDecisions();
+    }
+    if (e.target.closest('[data-act="decision-follow"], [data-act="decisions"][aria-pressed="false"]'))
+      return openMyDecisions();
     if (!e.target.closest('[data-act="decisions"]')) return;
-    toggleDecisions();
+    stopDecisions();
     if (MOBILE.matches) paintSheet(); else paintCard();
   }
   cardEl.addEventListener("click", decisionClick);
@@ -874,6 +913,7 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
+    if (openRequested && S.auth.user && S.latest) openMyDecisions();
     if (MOBILE.matches) { paintPreview(); updateWatch(); }
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
@@ -891,6 +931,9 @@ export async function mount(el) {
   }
   function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
   paintHud();
+  // A direct link can arrive before the account check or the first live frame.
+  subs.push(on("auth", () => { if (openRequested) openMyDecisions(); }));
+  if (openRequested && (S.auth.user || !S.auth.token)) openMyDecisions();
   const onKey = (e) => {
     if (layout.editing()) {
       if (e.key === "Escape") layout.cancel();

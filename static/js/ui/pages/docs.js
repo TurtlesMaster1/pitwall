@@ -66,7 +66,7 @@ def drive(state):
     ["tyre", "compound", "Medium, inter or wet according to the weather. Override with any v2 compound."],
     ["manual_pit", "bool", "The crew drives the lane unless you set true. Then use v2 pedals to park. Service and release remain optional."]])}
   <h2>Private bot decisions</h2>
-  <p>Sign in, follow one of your cars in practice or a live division, then turn on <b>Bot decisions</b> in the car card. The viewer samples your latest requests up to four times a second. Steering and pedals include the built-in driver's inputs. Actual car responses can differ under assists and pit control.</p>
+  <p>Sign in, follow one of your cars in practice or a live division, then turn on <b>Live decisions</b> in the car card. Map follows your car and shows your inputs beside it. Drag to pan or double-click for the whole track. You can switch to a 3D camera while decisions are on. The viewer samples your latest requests up to four times a second. Steering and pedals include the built-in driver's inputs. Actual car responses can differ under assists and pit control.</p>
   <pre><code>return {
     "line": -2.5, "target_speed": 60,
     "debug": {"intent": "Defending the inside", "braking_distance": 45}

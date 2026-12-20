@@ -290,6 +290,12 @@ export function hudLayout(root, mobile, showSheet) {
   apply();
   return {
     open, cancel: close, editing: () => !!draft,
+    revealCar() {
+      if (draft) close();
+      const panel = mobile.matches ? saved.mobile.car : saved.desktop.card;
+      if (panel) delete panel.hidden;
+      apply();
+    },
     revealMobileTiming() {
       if (draft) close();
       // Session-only recovery. Leave the stored custom layout intact.

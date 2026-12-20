@@ -13,24 +13,41 @@ export function stopDecisions() {
   session = null;
 }
 
-export function toggleDecisions() {
-  if (session) return stopDecisions();
+export function invalidateDecisions() {
+  // Track geometry may arrive after the first frame. Drop old values without
+  // turning off a viewer's choice when the same account stays connected.
+  if (!session) return;
+  if (session.token !== S.auth.token || session.owner !== S.auth.user || session.feed !== S.feed)
+    return stopDecisions();
+  session.cars = null;
+  session.expires = 0;
+  session.revision++;
+}
+
+export function startDecisions() {
+  stopDecisions();
   if (!canInspect(selectedCar())) return;
-  const view = session = { token: S.auth.token, feed: S.feed, status: "Connecting…" };
+  const view = session = { revision: 0, owner: S.auth.user, token: S.auth.token, feed: S.feed, status: "Connecting…" };
   async function poll() {
     if (session !== view) return;
     if (view.token !== S.auth.token || view.feed !== S.feed) return stopDecisions();
     if (!current()) view.cars = null;
     else {
       try {
+        const revision = view.revision;
         const data = await api("/api/my/decisions?feed=" + encodeURIComponent(view.feed));
         if (session !== view) return;
-        view.cars = data.cars;
+        view.cars = revision === view.revision ? data.cars : null;
         view.expires = performance.now() + 1000;
         view.status = "Waiting for a live decision";
       } catch (e) {
         if (session !== view) return;
-        if (e.status === 401) return stopDecisions();
+        if (e.status === 401 || e.status === 404) {
+          view.cars = null;
+          view.status = e.status === 401 ? "Session expired. Sign in again."
+            : "Live decisions unavailable. Restart the server with the updated code.";
+          return;
+        }
         view.cars = null;
         view.status = "Feed unavailable · retrying";
       }
@@ -40,16 +57,28 @@ export function toggleDecisions() {
   poll();
 }
 
+export function inspecting(c) {
+  return !!session && c?.id === S.selected && canInspect(c) && current();
+}
+
 export function decisionFor(c) {
-  return session && c?.id === S.selected && canInspect(c) && current() &&
+  return inspecting(c) &&
     performance.now() < session.expires ? session.cars?.[c.id] : null;
 }
 
 export function decisionPanel(c) {
-  if (!canInspect(c)) return "";
+  if (!c || S.demo || S.sample) return "";
+  if (!S.auth.user) return `<button class="decision-toggle" data-act="decision-login">
+    <span>Live decisions</span><small>Sign in to view your bot</small></button>`;
+  if (!canInspect(c)) {
+    const mine = S.latest?.cars.find(car => canInspect(car) && !car.retired && car.st !== "retired");
+    if (mine) return `<button class="decision-toggle" data-act="decision-follow">
+      <span>Live decisions</span><small>Follow my bot ›</small></button>`;
+    return `<div class="decision-toggle"><span>Live decisions</span><small>Only ${esc(c.owner)} can view this car</small></div>`;
+  }
   const d = decisionFor(c);
   const header = `<button class="decision-toggle" data-act="decisions" aria-pressed="${!!session}">
-    <span>Bot decisions</span><small>Private · ${session ? "On" : "Off"}</small></button>`;
+    <span>Live decisions</span><small>Private · ${session ? "On" : "Off"}</small></button>`;
   if (!session) return header;
   if (!d) return header + `<div class="muted">${session.status}</div>`;
   const percent = v => Math.round(100 * v) + "%";

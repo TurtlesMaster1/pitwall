@@ -65,13 +65,13 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 ## Watching a wet night race
 
-Open **Graphics** beside the camera controls and move **Quality** to **Broadcast**. The view reloads. Try **TV** for trackside shots, **T-cam** for the driver's view over the halo, or **Director** for automatic cuts. Press **H** to hide the HUD.
+Open **Graphics** beside the camera controls and move **Quality** to **Broadcast**. The view reloads. Try **TV** for trackside shots, **T-cam** for the view over the halo, or **Rear** to look over the rear wing. **Director** cuts between trackside, onboard, pit and aerial cameras. You can still select **Chase** manually. Press **H** to hide the HUD.
 
 Broadcast lights the circuit at night and adds rain by default. Turn off **Rain effect** to show the actual race weather under the lights. The effect is local to your browser. Telemetry, grip, tyre strategy and race results always use the server's weather.
 
 Leave **4K rendering** off to let resolution adapt toward 30 fps. At 100%, the pixel budget is up to 1920 × 1080 on desktop and 1280 × 720 on mobile. Performance depends on the GPU, browser and scene.
 
-With Chrome and Playwright installed, run the following against the local server to measure four camera modes with 24 simulated cars. Omit the query string to measure a running local race.
+With Chrome and Playwright installed, run the following against the local server to measure six camera modes with 24 simulated cars. Omit the query string to measure a running local race.
 
 ```sh
 node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=rain'

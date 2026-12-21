@@ -21,7 +21,7 @@ globalThis.localStorage = {
 const gfx = await import("./graphics.js");
 const params = new URLSearchParams();
 assert.equal(gfx.preset().key, "medium");
-assert.deepEqual(gfx.PRESETS.slice(-2).map(p => p.key), ["photo", "hyper"]);
+assert.deepEqual(gfx.PRESETS.slice(-3).map(p => p.key), ["photo", "hyper", "broadcast"]);
 data.set("pw_gfx", JSON.stringify({ preset: "hyper", resolution: 1.2, shadows: true, ao: true, bloom: true }));
 const upgraded = await import("./graphics.js?upgrade");
 assert.equal(upgraded.prefs.resolution, 1.5);
@@ -59,4 +59,27 @@ gfx.resetGraphics();
 assert.deepEqual(modes, ["photo", "hyper", "hyper", "photo", "standard"]);
 assert.equal(gfx.preset().key, "medium");
 assert.equal(gfx.customised(), false);
+gfx.setPreset("broadcast");
+assert.equal(gfx.prefs.broadcastRain, true);
+assert.equal(gfx.prefs.uhd, false);
+assert.equal(gfx.sceneMode(params), "broadcast");
+gfx.setGraphicsPref("broadcastRain", false);
+const night = await import("./graphics.js?night");
+assert.equal(night.sceneMode(params), "broadcast");
+assert.equal(night.prefs.broadcastRain, false);
+gfx.setPreset("medium");
+assert.equal(gfx.sceneMode(params), "standard");
 """], cwd=tmp_path, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_broadcast(tmp_path):
+    static = Path(__file__).resolve().parents[2] / "static"
+    for module in ("broadcast", "frame-budget", "volume"):
+        shutil.copy(static / "js/three" / (module + ".js"), tmp_path)
+    # Use the same module as the browser's import map, without npm.
+    shutil.copy(static / "vendor/three/build/three.module.min.js", tmp_path)
+    (tmp_path / "package.json").write_text(
+        '{"type":"module","name":"three","exports":"./three.module.min.js"}')
+    shutil.copy(static.parent / "tests/broadcast.mjs", tmp_path)
+    subprocess.run(["node", "broadcast.mjs"], cwd=tmp_path, check=True)

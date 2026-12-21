@@ -5,7 +5,7 @@ import { CopyShader } from "three/addons/shaders/CopyShader.js";
 // Resolve in linear HDR before the lens and bloom passes. Store depth in
 // history alpha so a car revealing the track cannot leave a trail behind it.
 export class TemporalPass extends ShaderPass {
-  constructor(composer, lens, rain, time) {
+  constructor(composer, lens, rain, time, spray, motion) {
     super({
       uniforms: {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
@@ -15,7 +15,9 @@ export class TemporalPass extends ShaderPass {
       },
       vertexShader: CopyShader.vertexShader,
       fragmentShader: `
+        ${motion?.glsl || ""}
         varying vec2 vUv;
+        ${spray ? "uniform sampler2D spray;" : ""}
         uniform sampler2D tDiffuse, history, tDepth;
         uniform vec2 pixel;
         uniform mat4 invVP, prevVP;
@@ -52,10 +54,16 @@ export class TemporalPass extends ShaderPass {
               float wind = sin(p.x * 0.085 + time * 0.55) * sin(p.z * 0.13 + time * 0.24);
               mass += exp(-max(p.y, 0.0) * 0.25) * (1.0 + wind * 0.48);
             }
-            c = mix(c, vec3(0.48,0.54,0.60), 1.0 - exp(-mass * length(ray) * rain * 0.00023));
+            c = mix(c, ${spray ? "vec3(0.17,0.19,0.22)" : "vec3(0.48,0.54,0.60)"}, 1.0 - exp(-mass * length(ray) * rain * 0.00023));
           }
+          ${spray ? `
+          vec4 cloud = texture2D(spray, vUv);
+          float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
+          vec3 mist = cloud.rgb/max(0.0001,cloud.a);
+          mist *= 0.91+0.18*glint+0.7*step(0.987,glint);
+          c = mix(c, mist, 1.0-exp(-min(1.45,cloud.a)));` : ""}
           vec3 lighting = c - original;
-          vec4 prior = prevVP * world;
+          vec4 prior = prevVP * ${motion ? "priorSurface(world)" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
@@ -67,7 +75,8 @@ export class TemporalPass extends ShaderPass {
         }`,
     });
     for (const name of ["invVP", "prevVP", "tDepth", "cameraNear", "cameraFar"]) this.uniforms[name] = lens.uniforms[name];
-    Object.assign(this.uniforms, { rain, time });
+    Object.assign(this.uniforms, { rain, time }, motion?.uniforms);
+    if (spray) this.uniforms.spray = { value: spray };
     this.composer = composer;
     this.lens = lens;
     this.needsSwap = false;

@@ -1,0 +1,355 @@
+// Floodlit circuit. Keep the number of actual lights constant even on long tracks.
+// All distances are metres, colours are linear HDR until the output pass.
+import * as THREE from "three";
+export { limits, adapt } from "./frame-budget.js";
+export { sprayVolume } from "./volume.js";
+
+const clamp = THREE.MathUtils.clamp;
+const smooth = THREE.MathUtils.smoothstep;
+const fogColor = new THREE.Color(0.024, 0.033, 0.049);
+
+export function lighting(renderer, scene) {
+  // Pre-filter a synthetic stadium panorama once. Narrow banks of lamps catch
+  // the clearcoat even when their geometry is outside the planar reflection.
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { probe: { value: true }, horizon: { value: fogColor } },
+    vertexShader: `
+      varying vec3 dir;
+      void main() {
+        dir = position;
+        gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww;
+      }`,
+    fragmentShader: `
+      uniform bool probe;
+      uniform vec3 horizon;
+      varying vec3 dir;
+      void main() {
+        vec3 d = normalize(dir);
+        vec3 light = mix(horizon, vec3(0.002,0.003,0.007), smoothstep(0.0,0.42,d.y));
+        if (probe) {
+          float a = atan(d.x, d.z);
+          float row = abs(fract(a * 2.54648 + 0.5) - 0.5);
+          float h = d.y - 0.39 - 0.14 * sin(floor(a * 2.54648 + 0.5) * 3.0);
+          light += vec3(1.0,0.97,0.92) * 26.0 * (1.0-smoothstep(0.08,0.12,row)) * exp(-h*h*2600.0);
+          light += vec3(0.52,0.61,0.80) * exp(-abs(d.y)*16.0);
+          light += vec3(0.11,0.14,0.19) * smoothstep(0.0,0.6,d.y);
+        }
+        gl_FragColor = vec4(light,1.0);
+      }`,
+  }));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const studio = new THREE.Scene();
+  studio.add(sky);
+  scene.environment = pmrem.fromScene(studio, 0, 0.1, 1000).texture;
+  pmrem.dispose();
+  sky.material.uniforms.probe.value = false;
+  sky.frustumCulled = false;
+  sky.renderOrder = -1;
+  const hemi = new THREE.HemisphereLight(0xc8d9ff, 0x8e8083, 0.44);
+  const key = new THREE.DirectionalLight(0xeff4ff, 1.25);
+  key.userData.dir = new THREE.Vector3(-0.36, 0.86, 0.35).normalize();
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.normalBias = 0.018;
+  key.shadow.bias = -0.0001;
+  key.shadow.camera.far = 900;
+  scene.add(sky, hemi, key, key.target);
+  return { sky, hemi, key };
+}
+
+const floodShader = {
+  vertexShader: `
+    varying vec2 p;
+    varying float gain;
+    void main() {
+      vec4 center = modelViewMatrix * instanceMatrix[3];
+      float distanceToLamp = length(center.xyz);
+      vec3 axis = normalize(mat3(modelViewMatrix) * instanceMatrix[2].xyz);
+      float facing = dot(axis, normalize(-center.xyz));
+      gain = (0.20 + 0.80 * smoothstep(-0.15,0.85,facing)) * exp(-0.000032*distanceToLamp*distanceToLamp);
+      p = position.xy;
+      center.xy += p * (6.0 + distanceToLamp * 0.032);
+      gl_Position = projectionMatrix * center;
+    }`,
+  fragmentShader: `
+    varying vec2 p;
+    varying float gain;
+    void main() {
+      float r = length(p);
+      float air = 0.32 * exp(-5.0*r) + 0.62 * exp(-40.0*r*r);
+      float streak = exp(-abs(p.y)*140.0 - abs(p.x)*3.5);
+      gl_FragColor = vec4(vec3(0.92,0.95,1.0) * gain * (air+0.18*streak) * (1.0-smoothstep(0.6,1.0,r)),1.0);
+    }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+};
+
+function buildMasts(scene, track, offset, clearOf) {
+  const positions = [];
+  let next = 0, side = 1;
+  for (let i = 0; i < track.centerline.length; i++) {
+    if (track.s[i] < next) continue;
+    const [x, y] = offset(track.centerline, i, side * (track.wall + 1.5));
+    if (clearOf(x, y, track.wall - 1)) {
+      positions.push({ pos: new THREE.Vector3(x, 14.5, -y), yaw: track.heading[i] + (side < 0 ? Math.PI : 0) });
+    }
+    side *= -1;
+    next += 24;
+  }
+  const count = positions.length;
+  if (!count) return positions;
+  const metal = new THREE.MeshStandardMaterial({ color: 0x53606d, roughness: 0.48, metalness: 0.55 });
+  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.095, 0.23, 14.5, 8), metal, count);
+  const bank = new THREE.InstancedMesh(new THREE.BoxGeometry(4.45, 1.26, 0.24), metal, count);
+  const bulbs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.66, 0.49, 0.09),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(28, 27, 25) }), count * 12);
+  const glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial(floodShader), count);
+  glow.renderOrder = 6;
+  glow.userData.noAO = true;
+  const base = new THREE.Matrix4(), m = new THREE.Matrix4();
+  positions.forEach(({ pos, yaw }, i) => {
+    pole.setMatrixAt(i, m.makeTranslation(pos.x, pos.y / 2, pos.z));
+    base.makeRotationY(yaw).multiply(m.makeRotationX(0.56)).setPosition(pos);
+    bank.setMatrixAt(i, base);
+    glow.setMatrixAt(i, m.makeTranslation(0,0,0.25).premultiply(base));
+    for (let j = 0; j < 12; j++) {
+      bulbs.setMatrixAt(12*i+j, m.makeTranslation((j%6-2.5)*0.72, j<6 ? 0.29 : -0.29, 0.16).premultiply(base));
+    }
+  });
+  scene.add(pole, bank, bulbs, glow);
+  return positions;
+}
+
+// Integrate the narrow reflected lamp over a wider footprint along the
+// line of sight. Rough aggregate breaks the streak into separate glints.
+function wetLights(reflection) {
+  if (reflection.uniforms.rearLamps) return reflection.uniforms.rearLamps.value;
+  const lamps = Array.from({length: 4}, () => new THREE.Vector4(0,0,0,0));
+  reflection.uniforms.rearLamps = { value: lamps };
+  reflection.defs += "uniform vec4 rearLamps[4];\n";
+  // The planar image contains the actual lamp banks. A rough wet road
+  // spreads peak radiance along the view axis more than across it.
+  reflection.post += `
+    if (roadStrength > 0.0) {
+      vec2 toEye = cameraPosition.xz - wp;
+      float range = max(0.01, length(toEye));
+      vec2 along = toEye / range;
+      float grazing = cameraPosition.y / range;
+      float scatter = vn(wp * 8.0) * 0.58 + vn(wp * 27.0) * 0.42;
+      vec4 lightClip = roadVP * vec4(vWP,1.0);
+      vec2 lightUv = lightClip.xy/lightClip.w*0.5+0.5;
+      vec3 sheen = vec3(0.0);
+      float jitter = (scatter-0.5)*0.016;
+      for (int j=-3; j<=3; j++) {
+        vec2 sampleUv = lightUv+vec2(0.22*jitter,0.014*float(j)+jitter);
+        vec3 light = textureLod(roadImage,sampleUv,2.5).rgb;
+        sheen += max(vec3(0.0),light-0.6)*(1.0-0.19*abs(float(j)));
+      }
+      reflectedLight.indirectSpecular += sheen * 0.052 * (0.32+scatter) * uWetA * roadStrength
+        * smoothstep(0.0,0.08,min(lightUv.y,1.0-lightUv.y));
+      float glow = 0.0;
+      for (int i=0; i<4; i++) {
+        vec2 delta = wp - rearLamps[i].xy;
+        float forward = dot(delta,along);
+        float crossTrack = dot(delta,vec2(-along.y,along.x));
+        float width = 0.075 + 0.052 * max(0.0,forward);
+        float spread = (0.38 - forward * grazing) / (0.14 + 0.075 * max(0.0,forward));
+        float transverse = (crossTrack + (scatter-0.5)*width) / width;
+        float lobe = 1.0 + transverse*transverse + spread*spread;
+        glow += rearLamps[i].w * smoothstep(0.0,0.4,forward) / (lobe*lobe*(1.0+0.056*forward*forward));
+      }
+      reflectedLight.indirectSpecular += vec3(11.0,0.055,0.009) * glow * uWetA * roadStrength
+        * mix(0.28,1.0,puddle) * (0.1+2.8*scatter*scatter);
+    }`;
+  return lamps;
+}
+
+export function circuit(scene, track, offset, clearOf, reflection, motion) {
+  const banks = buildMasts(scene, track, offset, clearOf);
+  const lights = Array.from({length: 4}, () => new THREE.PointLight(0xfff7ed, 0, 66, 2));
+  scene.add(...lights);
+  const lamps = reflection ? wetLights(reflection) : [];
+  const head = new THREE.Vector3();
+  return {
+    lights,
+    update(camera, target, cars, wet, fog) {
+      fog.color.copy(fogColor);
+      fog.density = Math.min(0.0038 + 0.003 * wet, 1.35 / Math.max(1, camera.position.distanceTo(target)));
+      // The fifth-nearest distance is a moving cutoff. A lamp leaving the
+      // budget fades to zero before the next one takes its slot.
+      for (const b of banks) b.d = b.pos.distanceTo(target);
+      banks.sort((a,b) => a.d - b.d);
+      const limit = Math.min(65, banks[lights.length]?.d ?? 65);
+      for (const [i, light] of lights.entries()) {
+        const b = banks[i];
+        if (b) {
+          light.position.copy(b.pos);
+          light.updateMatrix();   // circuit transforms are frozen after construction
+        }
+        light.intensity = b ? 1450 * (1 - smooth(b.d, limit - 12, limit)) : 0;
+      }
+      const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
+        .filter(o => o.d < 85**2).sort((a,b) => a.d-b.d);
+      motion.update(nearby);
+      lamps.forEach((lamp,i) => {
+        if (!nearby[i]) { lamp.w = 0; return; }
+        const { c, d } = nearby[i], dx = Math.cos(c.h), dz = -Math.sin(c.h);
+        head.set(c.x-2.85*dx,0.35,-c.y-2.85*dz);
+        const facing = ((head.x-camera.position.x)*dx + (head.z-camera.position.z)*dz) / Math.max(0.1, head.distanceTo(camera.position));
+        lamp.set(head.x, head.z, 0, smooth(facing,0.02,0.58) * (1-smooth(d,50**2,85**2)));
+      });
+    },
+  };
+}
+
+// Recover rigid-body motion at the visible surface from depth and the two
+// poses. The tight NOVA envelopes save a second geometry/velocity pass.
+// Wheels share the chassis velocity. The road and kerbs keep camera motion.
+export function motion() {
+  const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
+  const current = poses(), previous = poses();
+  const uniforms = { carNow: { value: current }, carThen: { value: previous } };
+  let last = new Map();
+  return {
+    uniforms,
+    glsl: `
+      uniform vec4 carNow[4], carThen[4];
+      vec4 priorSurface(vec4 world) {
+        if (world.y < 0.055 || world.y > 1.18) return world;
+        for (int i = 0; i < 4; i++) {
+          vec4 a = carNow[i], b = carThen[i];
+          vec2 p = world.xz - a.xy;
+          vec2 local = vec2(dot(p,a.zw), dot(p,vec2(-a.w,a.z)));
+          if (abs(local.x + 0.15) < 3.02 && abs(local.y) < 1.02) {
+            world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
+            break;
+          }
+        }
+        return world;
+      }`,
+    update(nearby) {
+      const next = new Map();
+      for (let i=0; i<current.length; i++) {
+        const c = nearby[i]?.c;
+        if (!c) { current[i].set(1e6,1e6,1,0); continue; }
+        const pose = current[i].set(c.x,-c.y,Math.cos(c.h),-Math.sin(c.h));
+        const old = last.get(c.id);
+        previous[i].copy(old && ((old.x-pose.x)**2 + (old.y-pose.y)**2) < 225 ? old : pose);
+        next.set(c.id, pose.clone());
+      }
+      last = next;
+    },
+  };
+}
+
+// A low long lens on straights, higher cameras at bends. Test the sightline
+// against actual wall segments so a hairpin never selects the other straight.
+export function trackside(track, offset, runs) {
+  const cameras = [];
+  let next = 0;
+  for (let i = 0; i < track.s.length; i++) {
+    if (track.s[i] < next) continue;
+    const bend = Math.abs(track.curvature[i]) > 0.004;
+    const side = track.curvature[i] > 0 ? -1 : 1;
+    const [x,y] = offset(track.centerline,i,side*(track.wall-2.4));
+    const h = bend ? 3.2 : [1.12,1.55,2.4][cameras.length%3];
+    cameras.push(new THREE.Vector3(x,h,-y));
+    next = track.s[i] + (bend ? 80 : 185);
+  }
+  function blocked(p, car) {
+    const dx = car.x-p.x, dy = car.y+p.z;
+    for (const [wall,closed] of runs) {
+      for (let i=closed ? 0 : 1; i<wall.length; i++) {
+        const a = wall[i], b = wall[i ? i-1 : wall.length-1];
+        const u = a[0]-p.x, v = a[1]+p.z, ex = b[0]-a[0], ey = b[1]-a[1];
+        const det = dx*ey-dy*ex;
+        if (Math.abs(det) < 1e-6) continue;
+        const s = (u*ey-v*ex)/det, t = (u*dy-v*dx)/det;
+        if (s>0 && s<1 && t>=0 && t<=1) return true;
+      }
+    }
+    return false;
+  }
+  const center = new THREE.Vector3();
+  let active = null, subject = null, zoom = 0;
+  return (car, cars, pos, aspect, dt) => {
+    const score = p => p.distanceToSquared(pos) * (p === active ? 0.62 : 1);
+    cameras.sort((a,b) => score(a)-score(b));
+    const station = cameras.slice(0, 4).find(p => !blocked(p,car)) || cameras[0];
+    const cut = active !== station || subject !== car.id;
+    active = station; subject = car.id;
+    const distance = station.distanceTo(pos);
+    center.copy(pos).setY(0.66);
+    let rival = null, gap = 15;
+    for (const c of cars) {
+      if (c.id === car.id) continue;
+      const d = Math.hypot(c.x-car.x,c.y-car.y);
+      if (d < gap) { gap = d; rival = c; }
+    }
+    // Ease into a two-car frame. Zoom for their separation transverse to
+    // the optical axis, so a nose-to-tail battle still fills the picture.
+    let span = 0;
+    if (rival) {
+      const w = 1-smooth(gap,7,15), dx = rival.x-car.x, dz = car.y-rival.y;
+      center.x += 0.5*w*dx;
+      center.z += 0.5*w*dz;
+      span = w*Math.abs(dx*(station.z-pos.z)-dz*(station.x-pos.x))/Math.max(1,distance);
+    }
+    const halfHeight = Math.max(2.85,(4.55+0.55*span)/Math.max(aspect,0.2));
+    const desired = clamp(2*Math.atan2(halfHeight,distance)*180/Math.PI,1.5,85);
+    zoom = cut ? desired : THREE.MathUtils.lerp(zoom,desired,1-Math.exp(-dt*16));
+    return { station, target: center, fov: zoom, cut };
+  };
+}
+
+// Render a second, fine layer of rain in the illuminated part of the frustum.
+// The normal rain field still simulates the nearby drops that hit the road.
+// Project both ends of a short exposure so the streaks fan out on board
+// and lean sideways during a tracking pan. One line draw, no CPU simulation.
+export function rainStreaks(scene, intensity, time, mobile) {
+  const count = mobile ? 1250 : 3800;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count*6),3));
+  const prior = new THREE.Matrix4(), exposure = { value: 0 };
+  const lines = new THREE.LineSegments(geometry, new THREE.ShaderMaterial({
+    uniforms: { prior: { value: prior }, exposure, intensity, time },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform mat4 prior;
+      uniform float exposure, intensity, time;
+      varying float opacity;
+      float hash(float f) { return fract(sin(f)*43758.5); }
+      void main() {
+        float id = float(gl_VertexID/2);
+        float seed = hash(id*13.735);
+        float age = time * (2.0+seed*2.0) + seed*21.0;
+        float frame = floor(age);
+        vec2 center = vec2(hash(id*7.83+frame),hash(id*0.417-frame))*2.1-1.05;
+        float d = mix(3.0,58.0,seed);
+        vec2 slope = vec2(projectionMatrix[0][0],projectionMatrix[1][1]);
+        vec3 v = vec3(center*d/slope,-d);
+        vec3 wind = mat3(viewMatrix)*vec3(1.6,-7.4-seed,0.9);
+        vec4 old = prior * vec4(v,1.0);
+        vec2 drift = (old.xy/max(1.0,old.w)-center)*exposure;
+        drift -= (wind.xy + v.xy*wind.z/d)*slope*(0.006/d);
+        float extent = length(drift);
+        drift *= min(1.0,0.065/max(0.0001,extent));
+        float end = float(gl_VertexID%2);
+        float life = fract(age);
+        gl_Position = projectionMatrix * vec4(v,1.0);
+        gl_Position.xy += (end+5.0-10.0*life)*drift*gl_Position.w;
+        opacity = intensity * (0.05+0.15*seed) * (1.0-end*0.9) * 4.0*life*(1.0-life);
+      }`,
+    fragmentShader: `
+      varying float opacity;
+      void main() { gl_FragColor = vec4(0.86,0.93,1.0,opacity); }`,
+  }));
+  lines.frustumCulled = false;
+  lines.userData.noAO = true;
+  lines.renderOrder = 6;
+  scene.add(lines);
+  return { lines, update(camera, lens) {
+    lines.visible = intensity.value > 0.02;
+    prior.multiplyMatrices(lens.prevVP.value, camera.matrixWorld);
+    exposure.value = lens.strength.value;
+  } };
+}

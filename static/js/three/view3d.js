@@ -40,9 +40,10 @@ const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 // ?trees= (tree density, 1), ?mb=1 (camera motion blur, off by default), ?mblur= (its shutter in ms, 3).
 const PQ = new URLSearchParams(location.search);
 const MODE = sceneMode(PQ), PHOTO = MODE !== "standard";
-const [PH, hyper] = await Promise.all([
+const [PH, hyper, broadcast] = await Promise.all([
   PHOTO ? import("./photoreal.js") : null,
-  MODE === "hyper" ? import("./hyper.js") : null,
+  MODE === "hyper" || MODE === "broadcast" ? import("./hyper.js") : null,
+  MODE === "broadcast" ? import("./broadcast.js") : null,
 ]);
 const pnum = (k, d) => { const v = parseFloat(PQ.get(k)); return Number.isFinite(v) ? v : d; };
 const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(), orbit: { yaw: 0.8, pitch: 0.55, dist: 40 } };
@@ -296,6 +297,13 @@ function buildLighting() {
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   v3.camera = camera;   // the sound's listener (js/sound/index.js)
 
+  if (broadcast) {
+    const rig = broadcast.lighting(renderer, scene);
+    sky = rig.sky; sunLight = rig.key; WX.hemi = rig.hemi;
+    sunDirV = sunLight.userData.dir;
+    renderer.toneMappingExposure = 0.94;
+    return;
+  }
   // sky + sun (late afternoon), image-based lighting from the same sky
   sky = new Sky(); sky.scale.setScalar(8000);
   const sun = hyper ? hyper.sun : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(PHOTO ? 57 : 61), THREE.MathUtils.degToRad(228));   // photo: a higher, less orange afternoon sun
@@ -368,6 +376,7 @@ function buildLighting() {
 let circuit = [];
 function disposeCircuit() {
   const assets = new Set();
+  v3.mist?.reset();
   v3.grass?.dispose();
   v3.grass = v3.trees = null;
   for (const root of circuit) {
@@ -409,6 +418,8 @@ function buildCircuit() {
     return true;
   };
 
+  if (broadcast) v3.night = broadcast.circuit(scene, T, offset, clearOf, v3.reflection, v3.motion);
+
   // ground: one huge grass plane; the shader breaks up tiling (meadow greens and patches of straw)
   const grassTex = PHOTO ? null : canvasTex(512, 512, (x, w, h) => {
     x.fillStyle = "#56813a"; x.fillRect(0, 0, w, h);
@@ -427,7 +438,7 @@ function buildCircuit() {
     g *= mix(0.68, 1.18, meadow) * mix(0.82, 1.16, clump);
     g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
-  if (hyper) grassMat.userData.tint = 0.68;
+  if (hyper) grassMat.userData.tint = broadcast ? 0.44 : 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
   v3.groundMat = grassMat;   // festive.js lays snow on it
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
@@ -715,7 +726,7 @@ function buildCircuit() {
   const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE });
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
-  if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {
+  if (PHOTO && !broadcast && !MOBILE && PQ.get("grass") !== "0") {
     const cover = [];
     scene.updateMatrixWorld(true);
     // Only this circuit's surfaces belong in the mask. Car shadows and skid
@@ -733,7 +744,7 @@ function buildCircuit() {
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
-    v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+    v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE || broadcast ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", 1), treeModels: hyper?.treeModels });
   } else {
     const lump = (r, ox, oy, oz) => {
@@ -862,7 +873,9 @@ function buildCircuit() {
       for (const b of boards) {
         let j = zi, d = 0;
         while (d < b.mtr) { const pj = (j - 1 + n) % n; d += Math.hypot(cl[j][0] - cl[pj][0], cl[j][1] - cl[pj][1]); j = pj; }
-        b.at.push([offset(cl, j, sd * (hw + kerb + 4)), T.heading[j] + (sd > 0 ? 0 : 0)]);
+        // Leave the low TV cameras a clear view from inside the fence.
+        const lateral = broadcast ? W - 0.9 : hw + kerb + 4;
+        b.at.push([offset(cl, j, sd * lateral), T.heading[j]]);
       }
     }
     const post = new THREE.BoxGeometry(0.12, 1.6, 0.12); post.translate(0, 0.8, 0);
@@ -879,7 +892,7 @@ function buildCircuit() {
           x.fillStyle = "#f4f4f4"; x.fillRect(0, 0, w, h); x.fillStyle = "#111"; x.fillRect(0, 0, w, 14); x.fillRect(0, h - 14, w, 14);
           x.font = "900 112px 'Titillium Web', Arial, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(String(b.mtr), w / 2, h / 2 + 4);
         }, false);
-        const im = new THREE.InstancedMesh(panel, std({ map: tex, roughness: 0.5, side: THREE.DoubleSide }), b.at.length);
+        const im = new THREE.InstancedMesh(panel, std({ map: tex, roughness: 0.5, side: broadcast ? THREE.FrontSide : THREE.DoubleSide }), b.at.length);
         b.at.forEach(([p, h], i) => im.setMatrixAt(i, m4.compose(ps.set(p[0], 0, -p[1]), q.setFromAxisAngle(up, h), one)));
         im.castShadow = true; im.computeBoundingSphere(); scene.add(im);
       }
@@ -912,7 +925,8 @@ function buildCircuit() {
   fx = v3.fx = buildFx(); buildRain();
   v3.festive = buildFestive({ scene, fenceRuns: v3.fenceRuns, mobile: MOBILE, time: TIME, ground: v3.groundMat, banks: v3.bankMat, grass: v3.grass });   // snow + Christmas lights (festive.js)
   // TV camera positions: every ~250 m outside the wall
-  for (let i = 0; i < n; i += 55) {
+  if (broadcast) v3.trackside = broadcast.trackside(T, offset, v3.fenceRuns);
+  else for (let i = 0; i < n; i += 55) {
     const sd = T.curvature[i] > 0 ? -1 : 1, p = offset(cl, i, sd * (W + 7));
     tvCams.push(new THREE.Vector3(p[0], 6 + (i % 3) * 3, -p[1]));
   }
@@ -924,7 +938,7 @@ function buildCircuit() {
     root.updateMatrixWorld(true);
     root.traverse(o => {
       o.matrixAutoUpdate = false;
-      if (hyper) hyper.receiveShadows(o);
+      if (hyper && !broadcast) hyper.receiveShadows(o);
     });
   }
 }
@@ -935,7 +949,7 @@ class RacePass extends RenderPass {
   constructor() {
     super(scene, camera);
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: Math.min(4, renderer.capabilities.maxSamples || 4),
+      type: THREE.HalfFloatType, samples: Math.min(broadcast ? 2 : 4, renderer.capabilities.maxSamples || 4),
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -946,7 +960,7 @@ class RacePass extends RenderPass {
     ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, distanceFallOff: 0.8, scale: 1.0, samples: 16 });
     ao.updatePdMaterial({ lumaPhi: 8, depthPhi: 2.5, normalPhi: 4, radius: 9, rings: 3, samples: 20 });
     ao.blendIntensity = 0.75;
-    if (!PHOTO && renderer.capabilities.isWebGL2) {
+    if ((!PHOTO || broadcast) && renderer.capabilities.isWebGL2) {
       // Reconstruct normals from the resolved depth rather than rendering every
       // object and shadow a second time for contact shading.
       this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -973,6 +987,7 @@ class RacePass extends RenderPass {
   }
   render(renderer, write, read) {
     super.render(renderer, write, this.target);
+    v3.mist?.render(renderer, camera, this.target.width, this.target.height);
     // RenderPass writes to the composer's read buffer (no swap).
     // Without AO the temporal resolve can sample the scene directly.
     if (v3.temporal?.enabled) {
@@ -987,11 +1002,12 @@ class RacePass extends RenderPass {
 function build() {
   if (hyper) {
     PAINT.slick = hyper.slickMaterial(WX.roadWet);
-    PAINT.finish = shader => hyper.lacquer(shader, WX.roadWet, WX.cover);
+    PAINT.finish = shader => hyper.lacquer(shader, WX.roadWet, broadcast ? { value: 0 } : WX.cover);
   }
+  if (broadcast) v3.motion = broadcast.motion();
   loadCar();
   buildLighting();
-  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME);
+  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE || !!broadcast, TIME);
   buildCircuit();
 
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
@@ -999,13 +1015,15 @@ function build() {
   composer.addPass(race);
   if (hyper && race.target.depthTexture) {
     // Use the resolved scene depth for both focus and motion, before tone mapping.
-    v3.mb = PH.makeMotionBlur(true);
+    v3.mb = PH.makeMotionBlur(true, v3.motion);
+    Object.assign(v3.mb.uniforms, v3.motion?.uniforms);
     v3.mb.uniforms.tDepth.value = race.target.depthTexture;
     v3.mb.shutter = PQ.get("mb") === "0" ? 0 : pnum("mblur", 4) / 1000;
-    if (MOBILE) composer.addPass(v3.mb);
-    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME));
+    if (broadcast) v3.mist = broadcast.sprayVolume(race.target.depthTexture, TIME, GLSL_NOISE);
+    if (MOBILE && !broadcast) composer.addPass(v3.mb);
+    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME, v3.mist?.texture, v3.motion));
   }
-  v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
+  v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), broadcast ? 0.18 : PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, broadcast ? 1.25 : PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
     uniforms: { tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
@@ -1072,7 +1090,7 @@ function renderMotionBlur(sel, dt) {
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
-  u.strength.value = Math.min(1.5, mb.shutter / Math.max(0.004, dt || 0.0167));   // displacement is per frame; scale it to the shutter time
+  u.strength.value = broadcast && cut ? 0 : Math.min(1.5, mb.shutter / Math.max(0.004, dt || 0.0167));   // displacement is per frame; scale it to the shutter time
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
@@ -1084,6 +1102,7 @@ function renderMotionBlur(sel, dt) {
     u.carUv.value.set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5); u.carR.value.set(r / camera.aspect, r); u.carDepth.value = dist;
   }
   if (hyper) hyper.focusLens(u, camera, curShot(), !!focusPos);
+  v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }
 function mergeGeos(geos) {
@@ -1138,6 +1157,10 @@ function buildRain() {
     WX.drops = hyper.rainLines(N, { value: 0 });
     v3.reflection?.waves.reset();
     scene.add(WX.drops);
+    if (broadcast && v3.reflection) {
+      v3.rainFX = broadcast.rainStreaks(scene, WX.drops.material.uniforms.inten, TIME, MOBILE);
+      v3.roads.push(v3.rainFX.lines);   // exclude camera-space rain from the planar mirror
+    }
     return;
   }
   const pos = new Float32Array(N * 6), p0 = new Float32Array(N * 6), end = new Float32Array(N * 2);
@@ -1173,7 +1196,11 @@ function buildRain() {
 const DUSK = new THREE.Color(0.32, 0.38, 0.5);
 function updateWeather(dt) {
   const w = (S.latest && S.latest.weather) || { rain: 0, wetness: 0 };
-  const tRain = WX.force != null ? WX.force : w.rain || 0, tWet = WX.force != null ? Math.min(1, WX.force * 1.1) : w.wetness || 0;
+  const force = WX.force ?? (broadcast && gfx.broadcastRain ? 0.78 : null);
+  const tRain = force ?? (w.rain || 0), tWet = force != null ? Math.min(1, force * 1.1) : w.wetness || 0;
+  if (broadcast && !WX.initialized) {
+    WX.rain = tRain; WX.wet = tWet; WX.initialized = true;
+  }
   WX.rain += (tRain - WX.rain) * Math.min(1, dt * 0.6);
   WX.wet += (tWet - WX.wet) * Math.min(1, dt * 0.4);
   const r = WX.rain, wt = WX.wet, gloom = Math.min(1, r * 1.2), winter = v3.festive?.overcast() || 0;   // festive: a dimmer winter sun
@@ -1185,6 +1212,13 @@ function updateWeather(dt) {
   WX.cover.value = gloom;
   WX.roadWet.value = wt;
   if (v3.grass) v3.grass.U.uWet.value = wt;
+  for (const [m, dry, wetR, dark, env] of WX.mats) {   // wet track: darker with a soft sheen (not a mirror)
+    m.roughness = dry + (wetR - dry) * wt;
+    m.color.setScalar((m.userData.tint ?? 1) * (1 - dark * wt));
+    m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
+    if (m.userData.wetU) m.userData.wetU.value = wt;
+  }
+  if (broadcast) return;
   if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom) * (1 - 0.55 * winter);
   if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + (hyper ? 0.48 : 0.25) * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
   if (scene.fog && WX.fog0) { scene.fog.density = WX.fog0 * (1 + 3.5 * gloom); scene.fog.color.setRGB(0.765 - 0.24 * gloom, 0.824 - 0.25 * gloom, 0.878 - 0.24 * gloom); }
@@ -1193,12 +1227,6 @@ function updateWeather(dt) {
     scene.fog.density = Math.hypot(WX.fog0 * (1 + 1.65 * gloom), 0.0037 * gloom);
     scene.fog.color.setRGB(0.765 - 0.425 * gloom, 0.824 - 0.409 * gloom, 0.878 - 0.363 * gloom);
     renderer.toneMappingExposure = 0.89 - 0.085 * gloom;
-  }
-  for (const [m, dry, wetR, dark, env] of WX.mats) {   // wet track: darker with a soft sheen (not a mirror)
-    m.roughness = dry + (wetR - dry) * wt;
-    m.color.setScalar((m.userData.tint ?? 1) * (1 - dark * wt));
-    m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
-    if (m.userData.wetU) m.userData.wetU.value = wt;
   }
   if (sky?.material.uniforms.turbidity) sky.material.uniforms.turbidity.value = (hyper ? 3.4 : 3.8) + 10 * gloom;
   // festive: a winter dusk (lower light, a darker blue-grey haze) so the Christmas lights glow against it
@@ -1722,11 +1750,11 @@ function syncCars(cars, dt) {
       const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
       const previousLod = m.lod;
-      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", v3.low || MOBILE ? 1 : 0);   // no helmet in the onboard camera's face
+      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", v3.low || MOBILE || (broadcast && !isSel && k > 4) ? 1 : 0);   // no helmet in the onboard camera's face
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
-          hyper.receiveShadows(mesh);
+          if (!broadcast) hyper.receiveShadows(mesh);
         }
       }
       poseNova(m, c, dt);
@@ -1742,7 +1770,7 @@ function syncCars(cars, dt) {
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
-    if (m.brake) m.brake.material.emissiveIntensity = (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
+    if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
       m.discMat.emissiveIntensity = m.heat * m.heat * 24;
@@ -2244,7 +2272,7 @@ function pickShot(kind) {
 function cutTo(car, kind, now, prio, text, cars) {
   const shot = pickShot(kind), prevSel = cars.find((c) => c.id === S.selected);
   // nearby action: pan the camera there instead of a hard cut
-  const pan = camera && prevSel && car.id !== prevSel.id && Math.hypot(car.x - prevSel.x, car.y - prevSel.y) < 220 && (kind === "slide" || kind === "contact" || kind === "off" || kind === "pass");
+  const pan = !broadcast && camera && prevSel && car.id !== prevSel.id && Math.hypot(car.x - prevSel.x, car.y - prevSel.y) < 220 && (kind === "slide" || kind === "contact" || kind === "off" || kind === "pass");
   if (pan) director.pan = { p: camera.position.clone(), t: smooth ? smooth.t.clone() : P(prevSel.x, prevSel.y), start: now, dur: 850 };
   else director.pan = null;
   select(car.id, "director"); director.shot = shot; director.recent = director.recent.concat(shot).slice(-3);
@@ -2307,7 +2335,7 @@ function showCaption(text, kind) {
 
 // ---------------------------------------------------------- cameras
 const tmp = new THREE.Vector3();
-function place(c, dt) {
+function place(c, dt, cars) {
   const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
   const pos = c ? P(c.x, c.y) : null;
   let fov = 60, want, target, lerpK = 1;
@@ -2347,6 +2375,12 @@ function place(c, dt) {
     }
     case "heli": want = pos.clone().addScaledVector(fwd, -45).addScaledVector(side, 18).add(tmp.set(0, 42, 0)); target = pos.clone().addScaledVector(fwd, 12); fov = 42; lerpK = 1 - Math.exp(-dt * 2.2); break;
     case "tv": {
+      if (v3.trackside) {
+        const frame = v3.trackside(c, cars, pos, camera.aspect, dt);
+        if (frame.cut) v3.mbLast = null;
+        want = frame.station; target = frame.target; fov = frame.fov;
+        break;
+      }
       let best = tvCams[0], bd = 1e9;
       for (const p of tvCams) { const d = p.distanceTo(pos); if (d < bd) { bd = d; best = p; } }
       want = best.clone(); target = pos.clone().add(tmp.set(0, 0.7, 0));
@@ -2377,6 +2411,10 @@ function place(c, dt) {
     camera.rotation.x += Math.sin(t * 37) * k; camera.rotation.z += Math.sin(t * 23 + 1) * k;
   }
   // depth precision: near plane scales with how far away we're looking (onboard shots keep it tight)
+  if (broadcast) {
+    const far = Math.max(430, 2.5 * camera.position.distanceTo(smooth.t) + 120);
+    if (Math.abs(camera.far - far) > 40) { camera.far = far; camera.updateProjectionMatrix(); }
+  }
   const near = ["cockpit", "tcam", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
   if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
   const zoom = !hyper && (shot === "tv" || shot === "chase" || shot === "cockpit");
@@ -2412,6 +2450,13 @@ function resizeView(adaptiveRatio) {
   // In fixed mode the target dimensions are physical pixels already. The
   // canvas still fills the CSS stage, so overlays and pointer picking stay put.
   const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
+  if (broadcast && !gfx.uhd) {
+    const scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
+    const budget = broadcast.limits(width, height, gov.hi.max, scale, MOBILE);
+    // Start at the ceiling on resize or an explicit preference change.
+    if (width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
+    Object.assign(gov, budget);
+  }
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
   camera.aspect = r.width / r.height;
   camera.updateProjectionMatrix();
@@ -2434,7 +2479,15 @@ const gov = { ema: 16, at: 0, max: MOBILE ? 1.5 : Math.min(2, window.devicePixel
 gov.hi = { max: gov.max, min: gov.min };
 gov.lo = { max: MOBILE ? 0.75 : 1, min: MOBILE ? 0.6 : 0.75 };
 function govern(dt, now) {
-  if (gfx.uhd || dt <= 0 || dt > 0.1 || document.hidden) return;
+  if (gfx.uhd || document.hidden) return;
+  if (broadcast) {
+    const pr = renderer.getPixelRatio();
+    const next = broadcast.adapt(gov, dt, now, pr, v3.ao?.enabled);
+    if (gov.aoOff && v3.ao) v3.ao.enabled = false;
+    if (next !== pr) resizeView(next);
+    return;
+  }
+  if (dt <= 0 || dt > 0.1) return;
   gov.ema += (dt * 1000 - gov.ema) * 0.05;
   if (now - gov.at < 1500) return;
   const pr = renderer.getPixelRatio();
@@ -2463,7 +2516,7 @@ function applyQuality() {
   if (v3.shadows) v3.shadows.setEnabled(!v3.low && gfx.shadows);
   else if (sunLight) sunLight.castShadow = !v3.low && gfx.shadows;
   if (v3.ao) v3.ao.enabled = !v3.low && !gov.aoOff && gfx.ao;
-  if (v3.bloom) v3.bloom.enabled = !v3.low && renderer.getPixelRatio() >= 1 && gfx.bloom;
+  if (v3.bloom) v3.bloom.enabled = !v3.low && (broadcast || renderer.getPixelRatio() >= 1) && gfx.bloom;
   if (v3.grass) v3.grass.group.visible = !v3.low;   // photo: blade grass and motion blur go with the shadows on Low
   if (v3.mb) v3.mb.enabled = !v3.low;
   if (sunLight) {   // the quality preset's shadow map size; a new size needs a new map, which three allocates on the next render
@@ -2540,7 +2593,9 @@ function loop(now) {
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
-  place(sel, dt);
+  place(sel, dt, cars);
+  v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog);
+  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase");
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;
@@ -2555,7 +2610,7 @@ function loop(now) {
     u.blur.value = !v3.low && !hyper && ["chase", "cockpit", "tcam", "wheel"].includes(shot) && sel ? Math.max(0, Math.min(1, ((sel.v || 0) - 45) / 45)) * (shot === "chase" ? 0.006 : 0.01) : 0;
     const sp = _v.copy(camera.position).addScaledVector(sunDirV, 3000).project(camera);
     const on = sp.z < 1 && Math.abs(sp.x) < 1.6 && Math.abs(sp.y) < 1.6;
-    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on ? Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
+    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && !broadcast ? Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
   }
   updateGantry();

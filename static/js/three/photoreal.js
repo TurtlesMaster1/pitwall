@@ -968,7 +968,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
 // difference, so a tracking shot streaks the verge and the barrier. The camera's own pan would also smear the car it is
 // following (which is sharp in a real panned photograph), so a screen-space ellipse around the followed car is exempt.
 // Hyper combines lens focus with the shutter samples and reads the scene depth directly.
-export function makeMotionBlur(lens = false) {
+export function makeMotionBlur(lens = false, motion) {
   return new ShaderPass({
     defines: lens ? { LENS: 1 } : {},
     uniforms: {
@@ -980,6 +980,7 @@ export function makeMotionBlur(lens = false) {
     },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
+      ${motion?.glsl || ""}
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
       uniform vec2 carUv, carR, aperture; varying vec2 vUv;
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
@@ -997,13 +998,13 @@ export function makeMotionBlur(lens = false) {
           float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
         #endif
         vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
-        vec4 pc = prevVP * world; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
+        vec4 pc = prevVP * ${motion ? "priorSurface(world)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
         vec2 v = (vUv - prevUv) * strength;
-        if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
+        ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));
           v *= 1.0 - inside * zm;
-        }
+        }`}
         float len = length(v);
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }

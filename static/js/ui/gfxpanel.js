@@ -1,4 +1,4 @@
-// The graphics settings button and its panel: a quality preset slider (Potato through Hyper), then
+// The graphics settings button and its panel: a quality preset slider (Potato through Broadcast), then
 // resolution, shadows, ambient occlusion and bloom on top of it (js/graphics.js), independent of the Auto/High/Low stream-quality button beside it (js/quality.js controls what the
 // feed itself sends; this only controls how the 3D view draws it). Used by js/ui/broadcast.js (camera bar).
 import { prefs, setGraphicsPref, resetGraphics, onGraphics, PRESETS, preset, setPreset, customised } from "../graphics.js";
@@ -39,10 +39,12 @@ export function toggleGfxPanel(anchor, host) {
     <div class="gfx__row"><span>Quality</span><b data-presetv>${presetLabel()}</b></div>
     <label class="slider gfx__q"><input type="range" min="0" max="${PRESETS.length - 1}" step="1" data-preset value="${pi}" style="--fill:${presetFill(pi)}" aria-label="Quality preset" aria-valuetext="${preset().name}"></label>
     <div class="gfx__ticks muted" aria-hidden="true">${PRESETS.map((p) => `<span>${p.name}</span>`).join("")}</div>
+    ${prefs.preset === "broadcast" ? `<div class="gfx__row"><span>Rain effect</span><label class="sw"><input type="checkbox" data-k="broadcastRain"${prefs.broadcastRain ? " checked" : ""} aria-label="Rain effect"><i></i></label></div>
+    <p class="snd__hint muted">Floodlit night racing targets 30 fps with adaptive resolution. Rain is visual only. Switch it off to follow race weather.</p>` : ""}
     <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${res - 50}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
     ${TOGGLES.map(([k, n]) => `<div class="gfx__row"><span>${n}</span><label class="sw"><input type="checkbox" data-k="${k}"${prefs[k] ? " checked" : ""} aria-label="${n}"><i></i></label></div>`).join("")}
     <div class="gfx__row"><span>Festive: snow &amp; lights</span><label class="sw"><input type="checkbox" data-festive${festive() ? " checked" : ""} aria-label="Festive: snow and lights"><i></i></label></div>
-    <p class="snd__hint muted">4K locks the 3D render size up to 3840 × 2160 and can lower frame rate. Turn it off for adaptive resolution. Switching to or from Photo or Hyper reloads the view.</p>`;
+    <p class="snd__hint muted">4K locks the 3D render size up to 3840 × 2160 and can lower frame rate. Turn it off for adaptive resolution. Switching to or from Photo, Hyper or Broadcast reloads the view.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
   const resInput = el.querySelector("[data-res]"), resVal = el.querySelector("[data-resv]");
@@ -76,7 +78,7 @@ export function toggleGfxPanel(anchor, host) {
   }
   repaint();
   // beside the button: above it when it's low on the screen (camera bar), below when high (phone strip)
-  const r = anchor.getBoundingClientRect(), w = Math.min(300, innerWidth - 24);
+  const r = anchor.getBoundingClientRect(), w = Math.min(370, innerWidth - 24);
   el.style.width = w + "px";
   el.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + "px";
   if (r.top > innerHeight / 2) el.style.bottom = innerHeight - r.top + 8 + "px"; else el.style.top = r.bottom + 8 + "px";

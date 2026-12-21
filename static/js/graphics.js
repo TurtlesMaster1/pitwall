@@ -1,5 +1,5 @@
 // Manual graphics overrides, independent of the Auto/High/Low stream-quality pick (js/quality.js): a quality preset
-// (Potato through Hyper), and on top of it shadows, ambient occlusion and bloom can each be turned off and the render
+// (Potato through Broadcast), and on top of it shadows, ambient occlusion and bloom can each be turned off and the render
 // resolution scaled, regardless of what quality tier is active. js/three/view3d.js folds these into its existing
 // quality governor; js/ui/gfxpanel.js is the only way to reach them (the settings button next to the camera bar).
 import { local } from "./store.js";
@@ -7,7 +7,7 @@ import { local } from "./store.js";
 const KEY = "pw_gfx";
 // The quality slider's stops, lightest to heaviest. Picking one sets the panel's resolution and switches; shadowRes
 // (the sun's shadow map) and smaa (antialiasing) come only from the preset. Medium is the site's standard look.
-// Photo and Hyper build different scenes, so switching to or from either reloads the 3D view.
+// Photo, Hyper and Broadcast build different scenes, so switching between them reloads the 3D view.
 export const PRESETS = [
   { key: "potato", name: "Potato", resolution: 0.6, shadows: false, ao: false, bloom: false, shadowRes: 1024, smaa: false },
   { key: "low", name: "Low", resolution: 0.8, shadows: true, ao: false, bloom: true, shadowRes: 1024, smaa: true },
@@ -17,6 +17,8 @@ export const PRESETS = [
   { key: "photo", name: "Photo", resolution: 1, shadows: true, ao: true, bloom: true, shadowRes: 4096, smaa: true, photo: true },
   // Match Ultra's render and shadow resolution while keeping Hyper's photo scene and effects.
   { key: "hyper", name: "Hyper", resolution: 1.5, shadows: true, ao: true, bloom: true, shadowRes: 8192, smaa: true, photo: true },
+  // Night racing uses local floodlights and contact patches instead of sun shadows.
+  { key: "broadcast", name: "Broadcast", resolution: 1, shadows: false, ao: false, bloom: true, shadowRes: 2048, smaa: false, photo: true },
 ];
 // Fit UHD within the device limits without stretching the circuit on phones
 // or ultrawide displays. The stage is measured in CSS pixels, independent of DPR.
@@ -26,7 +28,7 @@ export function uhdSize(width, height, limit = 3840) {
     (landscape ? 2160 : 3840) / height, limit / Math.max(width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
-const DEFAULTS = { uhd: false, preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
+const DEFAULTS = { broadcastRain: true, uhd: false, preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
 
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get(KEY) || "{}")); } catch { return { ...DEFAULTS }; }

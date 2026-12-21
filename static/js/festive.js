@@ -2,6 +2,7 @@
 // "Festive" switch in the graphics panel remembers a visitor's own pick (localStorage pw_festive).
 // The site side lives here: a string of lights under the top bar, a Santa hat on the wordmark and gentle snow over
 // the pages. The 3D side (snow, lights on the catch fences, lit-up trees) is js/three/christmas.js.
+import { prefs } from "./graphics.js";
 import { local } from "./store.js";
 
 const KEY = "pw_festive";
@@ -9,14 +10,15 @@ const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 
 const forced = (() => { try { const v = new URLSearchParams(location.search).get("festive"); return v == null ? null : v !== "0"; } catch { return null; } })();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-let on = forced ?? (local.get(KEY) ? local.get(KEY) === "on" : inSeason());
+const seasonalDefault = () => prefs.preset !== "broadcast" && inSeason();
+let on = forced ?? (local.get(KEY) ? local.get(KEY) === "on" : seasonalDefault());
 const subs = new Set();
 export const festive = () => on;
 /** fn(on) whenever the switch flips. -> unsubscribe */
 export function onFestive(fn) { subs.add(fn); return () => subs.delete(fn); }
 export function setFestive(v) {
   on = !!v;
-  local.set(KEY, on === inSeason() ? null : on ? "on" : "off");   // only remember a pick that differs from the calendar
+  local.set(KEY, on === seasonalDefault() ? null : on ? "on" : "off");   // only remember a pick that differs from the calendar
   paint();
   subs.forEach((fn) => { try { fn(on); } catch (e) { console.error(e); } });
 }

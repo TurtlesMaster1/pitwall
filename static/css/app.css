@@ -665,7 +665,7 @@ a.rc:hover { border-color: var(--line-3); }
 .gfx { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .gfx [data-res]:disabled { opacity: .4; cursor: default; }
 .gfx__q { grid-template-columns: minmax(0, 1fr); }
-.gfx__ticks { display: flex; justify-content: space-between; margin: -6px 0 4px; font-size: var(--fs-12); }
+.gfx__ticks { display: flex; justify-content: space-between; margin: -6px 0 4px; font-size: clamp(9px, 3vw, 11px); }
 .gfx__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-13); }
 .snd, .gfx { position: fixed; z-index: var(--z-modal); padding: var(--s-3) var(--s-4) var(--s-2); border-radius: var(--r-4); display: grid; gap: var(--s-2); }
 .snd__h { display: flex; align-items: center; justify-content: space-between; }

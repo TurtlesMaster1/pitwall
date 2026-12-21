@@ -59,9 +59,7 @@ export class TemporalPass extends ShaderPass {
           ${spray ? `
           vec4 cloud = texture2D(spray, vUv);
           float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
-          vec3 mist = cloud.rgb/max(0.0001,cloud.a);
-          mist *= 0.91+0.18*glint+0.7*step(0.987,glint);
-          c = mix(c, mist, 1.0-exp(-min(1.45,cloud.a)));` : ""}
+          c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
           vec3 lighting = c - original;
           vec4 prior = prevVP * ${motion ? "priorSurface(world)" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;

@@ -14,7 +14,7 @@ export function adapt(gov, seconds, now, ratio, ao) {
   gov.ema += (Math.min(65, seconds*1000) - gov.ema) * 0.09;
   if (gov.ema > 22) gov.headroom = now;
   if (now - gov.at < 1000) return ratio;
-  if (gov.ema > 34) {
+  if (gov.ema > (ao ? 28 : 34)) {
     gov.at = now;
     if (ao) { gov.aoOff = true; return ratio; }
     return Math.max(gov.min, ratio * (gov.ema > 42 ? 0.76 : 0.88));

@@ -19,11 +19,14 @@ import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
 import { attachSound, toggleSound, onSound, soundState, setSoundView } from "../sound/index.js";
 import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel.js";
-import { onGraphics } from "../graphics.js";
+import { onGraphics, sceneMode } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
 const MOBILE = matchMedia("(max-width: 1024px)");
 const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
+if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
+  CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
+}
 const ROW_H = 24;
 
 export async function mount(el) {

@@ -18,7 +18,7 @@ export const PRESETS = [
   // Match Ultra's render and shadow resolution while keeping Hyper's photo scene and effects.
   { key: "hyper", name: "Hyper", resolution: 1.5, shadows: true, ao: true, bloom: true, shadowRes: 8192, smaa: true, photo: true },
   // Night racing uses local floodlights and contact patches instead of sun shadows.
-  { key: "broadcast", name: "Broadcast", resolution: 1, shadows: false, ao: false, bloom: true, shadowRes: 2048, smaa: false, photo: true },
+  { key: "broadcast", name: "Broadcast", resolution: 1, shadows: false, ao: true, bloom: true, shadowRes: 2048, smaa: false, photo: true },
 ];
 // Fit UHD within the device limits without stretching the circuit on phones
 // or ultrawide displays. The stage is measured in CSS pixels, independent of DPR.

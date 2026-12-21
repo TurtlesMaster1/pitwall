@@ -1,7 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { Vector3 } from "three";
-import { adapt, limits, motion, sprayVolume, trackside } from "./broadcast.js";
+import { adapt, directorShot, limits, motion, sprayVolume, trackside } from "./broadcast.js";
 
 const budget = limits(1920,1080,2,1,false);
 assert.equal(budget.max,1);
@@ -15,7 +15,7 @@ assert.ok(ratio > budget.min && ratio <= budget.max);
 
 const camera = { position: new Vector3() };
 function wake(y) {
-  const volume = sprayVolume(null,{value:0},"");
+  const volume = sprayVolume(null,{value:0});
   camera.position.set(0,1,-y);
   const car = {id:1,x:0,y,h:0,v:90};
   for (let frame=0; frame<30; frame++) {
@@ -54,3 +54,47 @@ const pos = new Vector3(10,0,0);
 const frame = shot({id:1,x:10,y:0},[],pos,1.7,0.033);
 assert.equal(frame.station.x,50, "reject nearer camera behind a wall");
 assert.ok(Number.isFinite(frame.fov));
+
+for (const shot of ["chase","wheel","orbit","cockpit","parade"]) {
+  assert.ok(["tv","tcam","rear"].includes(directorShot(shot)),shot);
+}
+for (const shot of ["tv","tcam","rear","heli","pitwide"]) assert.equal(directorShot(shot),shot);
+
+const blocked = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2],[30,2],[30,-2]],false]]);
+assert.equal(blocked({id:1,x:10,y:0},[],pos,1.7,0.033),null,"no view through the pit wall");
+
+const raised = trackside({...track, curvature:[0,0.01]},(cl,i)=>cl[i],[[[[47,-2],[47,2]],false]]);
+const bend = raised({id:2,x:37,y:0},[],new Vector3(37,0,0),1.7,1/30);
+assert.equal(bend.station.x,50,"a high camera can clear its own fence");
+assert.ok(bend.station.y>4.2);
+
+const pan = trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
+for (let x=-24; x<=21; x+=3) {
+  const rig = pan({id:1,x,y:0,h:0,v:90},[],new Vector3(x,0,0),16/9,1/30);
+  assert.ok(Math.abs(rig.station.z)>=track.wall-0.4,"camera remains on the wall");
+  const width = Math.tan(rig.fov*Math.PI/360)*Math.hypot(x-rig.station.x,rig.station.z)*16/9;
+  assert.ok(width>=4.2,"room for a broadside pass");
+}
+
+const clock = {value:0}, water = sprayVolume(null,clock);
+const leader = {id:8,x:0,y:0,h:0,v:75};
+camera.position.set(0,1,0);
+for (let i=0;i<20;i++) {
+  clock.value += 0.04;
+  leader.x += 3;
+  water.update([leader],camera,0.8,[],8,false);
+}
+leader.v = 0;
+clock.value += 0.04;
+water.update([leader],camera,0.8,[],8,false);
+assert.ok(water.mesh.count > 0,"the cloud survives sudden braking");
+let previousDistance = Infinity;
+for (let i=0; i<water.mesh.count; i++) {
+  const center = new Vector3().fromArray(water.mesh.instanceMatrix.array,i*16+12);
+  const d = center.distanceToSquared(camera.position);
+  assert.ok(d <= previousDistance,"distant scattering is composited first");
+  previousDistance = d;
+}
+clock.value += 1.1;
+water.update([leader],camera,0.8,[],8,false);
+assert.equal(water.mesh.count,0,"a stopped car's wake dissipates");

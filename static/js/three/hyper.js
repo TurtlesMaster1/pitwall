@@ -7,7 +7,7 @@ import { Reflector } from "three/addons/objects/Reflector.js";
 export { flyDrop } from "./waves.js";
 export { treeModels } from "./woodland.js";
 
-export function roadReflection(mobile, time) {
+export function roadReflection(mobile, time, maxSize = 1536) {
   // Use the Three reflector for its mirrored frustum and oblique near plane.
   // The visible surface is still the normal asphalt mesh, with its own BRDF.
   const mirror = new Reflector(new THREE.PlaneGeometry(), { multisample: 0, textureWidth: 1, textureHeight: 1 });
@@ -178,7 +178,7 @@ export function roadReflection(mobile, time) {
       if (!strength.value) return;
       rain.value = drops?.visible ? drops.material.uniforms.inten.value : 0;
       renderer.getDrawingBufferSize(size);
-      const scale = Math.min(mobile ? 0.65 : 0.75, (mobile ? 640 : 1536) / Math.max(1, size.x, size.y));
+      const scale = Math.min(mobile ? 0.65 : 0.75, (mobile ? 640 : maxSize) / Math.max(1, size.x, size.y));
       target.setSize(Math.max(1, Math.round(size.x * scale)), Math.max(1, Math.round(size.y * scale)));
       // Don't sample the target while rendering to it, or reflect name tags.
       const hidden = [...roads, grass, drops].filter(o => o?.visible);
@@ -295,10 +295,11 @@ export function contactPatch(ctx, w, h, wheels) {
 
 // The tread runs around the wheel's local Z axis. Noise across its width
 // makes the polished bands continuous as it spins. Fade out subpixel detail.
-export function slickMaterial(wet) {
+export function slickMaterial(wet, broadcast = false) {
   const mat = new THREE.MeshStandardMaterial({ name: "Slick", color: 0x323235, roughness: 0.72 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.wetRoad = wet;
+    if (broadcast) shader.defines.RAIN_TREAD = 1;
     shader.vertexShader = "varying vec3 tyrePos;\n" + shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n tyrePos = position;");
     shader.fragmentShader = `
@@ -317,7 +318,17 @@ export function slickMaterial(wet) {
         float polish = 0.55 * rubberNoise(z * 48.0) + 0.45 * mix(0.5, rubberNoise(z * 240.0), grain);
         diffuseColor.rgb *= mix(0.78, 0.96 + 0.62 * polish, tread) * (1.0 - wetRoad * 0.26);`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor -= tread * (0.27 * polish + wetRoad * 0.19);`);
+        roughnessFactor -= tread * (0.27 * polish + wetRoad * 0.19);
+        #ifdef RAIN_TREAD
+          // Continuous drainage grooves with angled sipes between them.
+          float channel = abs(fract(z*15.0)-0.5);
+          float angle = atan(tyrePos.y,tyrePos.x);
+          float cut = abs(fract(angle*8.91268 + abs(z)*11.0)-0.5);
+          float grooves = (1.0-smoothstep(0.07,0.14,channel)) + 0.6*(1.0-smoothstep(0.035,0.1,cut));
+          grooves = min(1.0,grooves)*tread*wetRoad*(1.0-smoothstep(0.004,0.024,fwidth(z)));
+          diffuseColor.rgb *= 1.0-0.86*grooves;
+          roughnessFactor += 0.19*grooves;
+        #endif`);
   };
   return mat;
 }

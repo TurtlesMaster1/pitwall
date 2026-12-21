@@ -780,6 +780,10 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
     if (shrink > 0.04) {
       float hA = hash11(aInst.z * 971.0), hB = hash11(aInst.z * 971.0 + 17.3), hC = hash11(aInst.w * 733.0 + 3.7), hD = hash11(aInst.w * 733.0 + 41.1);
       float bw = mix(0.036, 0.062, hB) * uSize.x, bh = mix(0.14, 0.34, hA) * uSize.y * shrink;
+      #ifdef GRASS_CLUMPS
+        float patchHeight = vn(bxz*1.27)*0.64+vn(bxz*5.67)*0.36;
+        bh *= 0.48+1.16*patchHeight;
+      #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
@@ -841,7 +845,7 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   { S: 96, rho: 28, seg: 2, w: 2.1, h: 1.35, fadeIn: [8.5, 17.5], fadeOut: [30, 44], seed: 202 },
 ];
 const MASK_N = 1024, MASK_SIZE = 112;
-export function buildGrass({ scene, renderer, cover, time, density = 1, ground, width = 1, height = 1 }) {
+export function buildGrass({ scene, renderer, cover, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
   const U = {
     uCenter: ground.userData.centerU, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
     uMask: ground.userData.maskU, uMaskC: ground.userData.maskCU, ...ground.userData.tfU,
@@ -888,6 +892,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
+    if (clumps) mat.defines.GRASS_CLUMPS = 1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader

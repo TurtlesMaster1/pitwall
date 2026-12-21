@@ -2,7 +2,7 @@
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
 export { limits, adapt } from "./frame-budget.js";
-export { sprayVolume } from "./volume.js";
+export { sprayVolume, tyreJets } from "./volume.js";
 
 const clamp = THREE.MathUtils.clamp;
 const smooth = THREE.MathUtils.smoothstep;
@@ -190,6 +190,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
         .filter(o => o.d < 85**2).sort((a,b) => a.d-b.d);
       motion.update(nearby);
+
       lamps.forEach((lamp,i) => {
         if (!nearby[i]) { lamp.w = 0; return; }
         const { c, d } = nearby[i], dx = Math.cos(c.h), dz = -Math.sin(c.h);
@@ -197,6 +198,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
         const facing = ((head.x-camera.position.x)*dx + (head.z-camera.position.z)*dz) / Math.max(0.1, head.distanceTo(camera.position));
         lamp.set(head.x, head.z, 0, smooth(facing,0.02,0.58) * (1-smooth(d,50**2,85**2)));
       });
+      return nearby;
     },
   };
 }
@@ -241,6 +243,14 @@ export function motion() {
   };
 }
 
+// Map the existing event weights to rigs a TV crew can actually operate.
+// Keep game cameras available to a viewer who explicitly selects them.
+export function directorShot(shot) {
+  if (shot === "wheel") return "rear";
+  if (shot === "cockpit") return "tcam";
+  return ["tv","heli","rear","tcam","pitcam","pitwide","pitfront"].includes(shot) ? shot : "tv";
+}
+
 // A low long lens on straights, higher cameras at bends. Test the sightline
 // against actual wall segments so a hairpin never selects the other straight.
 export function trackside(track, offset, runs) {
@@ -250,10 +260,13 @@ export function trackside(track, offset, runs) {
     if (track.s[i] < next) continue;
     const bend = Math.abs(track.curvature[i]) > 0.004;
     const side = track.curvature[i] > 0 ? -1 : 1;
-    const [x,y] = offset(track.centerline,i,side*(track.wall-2.4));
-    const h = bend ? 3.2 : [1.12,1.55,2.4][cameras.length%3];
+    // Remote head on the barrier cap or raised operator platform behind
+    // the catch fence. The remote sits just in front of the mesh.
+    const high = bend && cameras.length%3 === 1;
+    const [x,y] = offset(track.centerline,i,side*(track.wall+(high ? 2.8 : -0.35)));
+    const h = high ? 7.6 : [1.26,1.56,1.85][cameras.length%3];
     cameras.push(new THREE.Vector3(x,h,-y));
-    next = track.s[i] + (bend ? 80 : 185);
+    next = track.s[i] + (bend ? 87 : 192);
   }
   function blocked(p, car) {
     const dx = car.x-p.x, dy = car.y+p.z;
@@ -264,21 +277,27 @@ export function trackside(track, offset, runs) {
         const det = dx*ey-dy*ex;
         if (Math.abs(det) < 1e-6) continue;
         const s = (u*ey-v*ex)/det, t = (u*dy-v*dx)/det;
-        if (s>0 && s<1 && t>=0 && t<=1) return true;
+        if (s>0 && s<1 && t>=0 && t<=1 && p.y+(0.52-p.y)*s<4.26) return true;
       }
     }
     return false;
   }
-  const center = new THREE.Vector3();
+  const center = new THREE.Vector3(), aim = new THREE.Vector3();
   let active = null, subject = null, zoom = 0;
   return (car, cars, pos, aspect, dt) => {
     const score = p => p.distanceToSquared(pos) * (p === active ? 0.62 : 1);
     cameras.sort((a,b) => score(a)-score(b));
-    const station = cameras.slice(0, 4).find(p => !blocked(p,car)) || cameras[0];
+    // If even the pit wall blocks every station, cut to a mounted
+    // camera instead of pointing the lens through a concrete barrier.
+    const station = cameras.find(p => !blocked(p,car));
+    if (!station) { active = null; return null; }
     const cut = active !== station || subject !== car.id;
     active = station; subject = car.id;
     const distance = station.distanceTo(pos);
-    center.copy(pos).setY(0.66);
+    const lead = Math.min(1.07,(car.v || 0)*0.015);
+    center.copy(pos).setY(0.78);
+    center.x += Math.cos(car.h || 0)*lead;
+    center.z -= Math.sin(car.h || 0)*lead;
     let rival = null, gap = 15;
     for (const c of cars) {
       if (c.id === car.id) continue;
@@ -294,10 +313,19 @@ export function trackside(track, offset, runs) {
       center.z += 0.5*w*dz;
       span = w*Math.abs(dx*(station.z-pos.z)-dz*(station.x-pos.x))/Math.max(1,distance);
     }
-    const halfHeight = Math.max(2.85,(4.55+0.55*span)/Math.max(aspect,0.2));
-    const desired = clamp(2*Math.atan2(halfHeight,distance)*180/Math.PI,1.5,85);
-    zoom = cut ? desired : THREE.MathUtils.lerp(zoom,desired,1-Math.exp(-dt*16));
-    return { station, target: center, fov: zoom, cut };
+    // Let the car grow on approach. The operator anticipates the pan
+    // but needs a little time to pull the lens out on the pass.
+    const halfHeight = Math.max(2.76,(4.75+0.56*span)/Math.max(aspect,0.2));
+    const size = halfHeight*(0.91+0.46*smooth(distance,23,101));
+    const desired = clamp(2*Math.atan2(size,distance)*180/Math.PI,1.5,85);
+    zoom = cut ? desired : THREE.MathUtils.lerp(zoom,desired,1-Math.exp(-dt*8));
+    // Bound the lag on a fast broadside pass. Even at full angular
+    // velocity the 5.93 m car and the operator's lead need to fit.
+    const minimum = 2*Math.atan2((4.23+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
+    zoom = Math.max(zoom,Math.min(85,minimum));
+    const pan = cut ? 1 : 1-Math.exp(-dt*42);
+    aim.lerp(center,pan);
+    return { station, target: aim, fov: zoom, cut };
   };
 }
 
@@ -353,3 +381,36 @@ export function rainStreaks(scene, intensity, time, mobile) {
     exposure.value = lens.strength.value;
   } };
 }
+
+// A protective glass element on the pod cameras. Droplets catch light
+// from the rendered frame and refract the image beneath them. They belong
+// to the camera, so keep them out of the road reflection and TAA history.
+export const lens = `
+  uniform float sensorTime, glassWet, pod;
+  float grain(vec2 p) {
+    return fract(52.982 * fract(dot(p,vec2(0.06711,0.00584))));
+  }
+  vec3 throughGlass(vec3 scene) {
+    if (glassWet>0.02) {
+      vec2 p = (vUv-0.5)*vec2(aspect,1.0)*11.0+pod;
+      vec2 id = floor(p);
+      float seed = grain(id);
+      float age = fract(sensorTime*(0.26+0.42*seed)+grain(id+7.2));
+      float radius = mix(0.065,0.21,grain(id+13.1));
+      vec2 offset = fract(p)-0.5+(vec2(grain(id+2.1),grain(id+3.4))-0.5)*0.39;
+      offset.y += age*age*0.12;
+      vec2 n = offset/radius;
+      float r = dot(n,n);
+      float strength = glassWet*step(0.68,seed)*smoothstep(0.0,0.08,age)*(1.0-smoothstep(0.64,1.0,age));
+      if (strength>0.0 && r<1.5) {
+        vec2 bent = vUv-n*vec2(0.023/aspect,0.023);
+        vec3 light = texture2D(tDiffuse,bent).rgb*0.5;
+        light += 0.25*(texture2D(tDiffuse,bent+0.003).rgb+texture2D(tDiffuse,bent-0.003).rgb);
+        float rim = exp(-abs(r-0.64)*6.0);
+        light += (0.04+0.28*max(0.0,n.y))*rim;
+        scene = mix(scene,light,0.72*strength*(1.0-smoothstep(0.18,1.5,r)));
+      }
+    }
+    float noise = grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
+    return scene + noise*0.014;
+  }`;

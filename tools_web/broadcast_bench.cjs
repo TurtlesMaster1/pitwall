@@ -25,7 +25,7 @@ async function benchmark(browser) {
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     return { gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), cars: v3.cars.size, feed:S.conn };
   }));
-  for (const cam of ["tv","chase","tcam","auto"]) {
+  for (const cam of ["tv","chase","tcam","rear","heli","auto"]) {
     await page.evaluate(cam => v3.setCam(cam), cam);
     const sample = await page.evaluate(async () => {
       const next = () => new Promise(resolve => requestAnimationFrame(resolve));

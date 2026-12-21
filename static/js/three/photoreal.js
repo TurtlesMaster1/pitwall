@@ -522,7 +522,16 @@ vec3 grassWorn(vec3 g, float wear, vec2 wp) {
 vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
   float meadow = smoothstep(0.38, 0.71, vn(wp * 0.014) + 0.18 * (vn(wp * 0.091) - 0.5));
   g *= mix(vec3(1.0), mix(vec3(0.72, 0.87, 0.92), vec3(1.38, 1.06, 0.78), meadow), 1.0 - tk.z);
-  return grassWorn(g, tk.y, wp);
+  #ifdef GRASS_CLUMPS
+    // Use the same soaked patches and wheel tracks on blades and ground.
+    float sod = vn(wp*0.16+0.46*vn(wp*1.9)) + 0.27*vn(wp*3.8);
+    float worn = smoothstep(0.56,1.13,sod);
+    g *= mix(vec3(0.90,0.94,0.99),vec3(0.65,0.55,0.43),worn);
+    g *= 1.0+0.12*tk.x;
+    return mix(g,vec3(0.77,0.48,0.68)*g,tk.y);
+  #else
+    return grassWorn(g, tk.y, wp);
+  #endif
 }
 vec3 grassMacro(vec2 wp, float dcam) {
   vec3 g = vec3(1.0);
@@ -577,7 +586,7 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } 
   u.uTF.value = tex; u.uTFbox.value.set(x0, z0, size, size); u.uTFedge.value = edge;
   return tex;
 }
-export function grassMaterial() {
+export function grassMaterial(night = false) {
   const { map, normal, mean } = grassTextures();
   const bladeU = { value: 0 };   // 1 once the blade field exists: the ground under it is then the dark undergrowth
   const centerU = { value: new THREE.Vector3() };
@@ -595,6 +604,7 @@ export function grassMaterial() {
         g *= mix(1.0, 0.6, under * vergeHeight(cov));
       }`,
   });
+  if (night) m.defines.GRASS_CLUMPS = 1;
   m.userData.mean = mean; m.userData.bladeU = bladeU; m.userData.centerU = centerU; m.userData.maskU = maskU; m.userData.maskCU = maskCU; m.userData.tfU = tfU;
   return m;
 }
@@ -729,11 +739,31 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
-export function gravelMaterial() {
+export function gravelMaterial(outer = 0, wet) {
   const { map, normal } = gravelTextures();
   return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
     normal, tile: GRAVEL_TILE, bumpNear: 1.6, bumpFar: 0.0,
-    albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
+    ...(outer ? {
+      defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
+      // The UVs are in six metre units along and across the run-off.
+      // Drag marks follow the bend. Fade fine ridges before they alias.
+      albedo: `
+        float width = abs(vMapUv.y)*6.0;
+        float verge = ${f1(outer)}-width;
+        float rake = verge+0.16*vn(wp*0.17)+0.032*vn(wp*1.5);
+        float ridge = cos(rake*47.0)*(1.0-smoothstep(0.018,0.1,fwidth(rake)));
+        float rut = abs(abs(fract(rake/3.3)-0.5)-0.27);
+        float tracks = 1.0-smoothstep(0.023,0.065,rut);
+        float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
+        float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
+        g *= mix(vec3(0.87,0.84,0.83),vec3(0.39,0.34,0.32),soaked);
+        g *= (0.93+0.18*ridge-0.20*tracks)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+      `,
+      rough: "roughnessFactor -= 0.41 * soaked;",
+      bumpFar: 0.37,
+    } : {
+      albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
+    }),
   });
 }
 

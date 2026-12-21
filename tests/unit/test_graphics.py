@@ -1,6 +1,8 @@
 """The Quality slider selects separate rendering modes and saves its settings."""
+import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 
 import pytest
@@ -83,3 +85,32 @@ def test_broadcast(tmp_path):
         '{"type":"module","name":"three","exports":"./three.module.min.js"}')
     shutil.copy(static.parent / "tests/broadcast.mjs", tmp_path)
     subprocess.run(["node", "broadcast.mjs"], cwd=tmp_path, check=True)
+
+
+def test_car_visibility_matches_render_meshes():
+    """Re-exporting a mesh can invalidate the baked per-vertex attributes."""
+    assets = Path(__file__).resolve().parents[2] / "static/assets"
+    data = (assets / "car_nova_visibility.bin").read_bytes()
+    cursor = 0
+    for level in range(3):
+        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
+        size, = struct.unpack_from("<I", glb, 12)
+        model = json.loads(glb[20:20 + size])
+
+        def vertices(index):
+            node = model["nodes"][index]
+            if "mesh" in node:
+                for part in model["meshes"][node["mesh"]]["primitives"]:
+                    yield model["accessors"][part["attributes"]["POSITION"]]["count"]
+            for child in node.get("children", []):
+                yield from vertices(child)
+
+        roots = model["scenes"][model.get("scene", 0)]["nodes"]
+        counts = [n for root in roots for n in vertices(root)]
+        header = struct.Struct(f"<{1 + len(counts)}I")
+        assert header.unpack_from(data, cursor) == (len(counts), *counts)
+        cursor += header.size
+        sky = data[cursor:cursor + sum(counts)]
+        assert min(sky) < 16 and max(sky) > 200
+        cursor += sum(counts)
+    assert cursor == len(data)

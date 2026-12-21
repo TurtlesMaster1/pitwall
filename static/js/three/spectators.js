@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // Grass banks with groups of fans on the near slope and hospitality tents behind.
 // Batch by shape so the number of draw calls doesn't grow with the crowd.
-export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots, rnd, mobile, bankMaterial }) {
+export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots, rnd, mobile, bankMaterial, night = false }) {
   // A broad crest tapering into the field, with a different outline on each side.
   const rise = (x, z) => Math.max(0, 1 - x ** 4 - (z + 0.09 * Math.sin(x * 5)) ** 2) ** 2;
   const bank = new THREE.PlaneGeometry(2, 2.2, 44, 32).rotateX(-Math.PI / 2);
@@ -16,6 +16,10 @@ export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots
     ["roof", new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4)],
     ["head", new THREE.IcosahedronGeometry(1, 0)],
   ]);
+  if (night) {
+    batches.set("coat",new THREE.CylinderGeometry(0.39,0.55,1,7));
+    batches.set("canopy",new THREE.SphereGeometry(1,8,3,0,Math.PI*2,0,Math.PI/2));
+  }
   const parts = new Map([...batches.keys()].map(key => [key, []]));
   const shirts = [0xf14b37, 0xffb423, 0xffffff, 0x18304a, 0x2285b4, 0x167765, 0xffefda];
   const skin = [0x874d35, 0xd78b5c, 0xedba91, 0x633a2c];
@@ -48,8 +52,13 @@ export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots
         const ground = surface(u, v);
         const size = 0.85 + rnd() * 0.2;
         part("box", 0x293344, u, ground + 0.35, v, 0.36, 0.95, 0.29);
-        part("box", rnd() < 0.6 ? color : pick(shirts), u, ground + 1.12 * size, v, 0.5, 0.81, 0.34);
+        part(night ? "coat" : "box", rnd() < 0.6 ? color : pick(shirts), u, ground + 1.12 * size, v, 0.5, 0.81, 0.34);
         part("head", pick(skin), u, ground + 1.68 * size, v, 0.19, 0.23, 0.19);
+        if (night && k%2 === 0 && rnd()<0.43) {
+          const top = ground + 1.96*size;
+          part("box",0x343744,u+0.21,top-0.38,v,0.027,0.88,0.027);
+          part("canopy",rnd()<0.55 ? 0x202733 : pick(shirts),u+0.12,top,v,0.77,0.33,0.77);
+        }
       }
     }
     for (const u of [-19, 0, 19]) {

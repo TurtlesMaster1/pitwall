@@ -23,8 +23,10 @@ function turbulence() {
 const vertex = `
   uniform vec4 flood[4];
   attribute vec3 plume;
+  attribute vec4 wake;
   varying vec3 exitPoint, eye, lamp, illumination, segment;
   varying float density, exitDepth;
+  varying vec4 current;
   void main() {
     mat3 axes = mat3(instanceMatrix);
     vec3 center = instanceMatrix[3].xyz;
@@ -34,6 +36,7 @@ const vertex = `
     segment = ray + axes*position;
     lamp = vec3(plume.x,0.38,plume.y);
     density = plume.z;
+    current = wake;
     vec3 direction = ray / max(length(ray),0.001);
     float backlight = 0.0;
     for (int i = 0; i < 4; i++) {
@@ -43,7 +46,10 @@ const vertex = `
       float phase = 0.6975 * pow(max(0.22,1.3025-1.1*mu),-1.5);
       backlight += (0.3+phase) * flood[i].w / (100.0+dot(light,light));
     }
-    illumination = vec3(0.08,0.105,0.14) + vec3(0.95,0.97,1.0)*backlight;
+    // The active point lights follow the TV subject. Older spray still
+    // scatters local stadium light beyond that pool of four sources.
+    illumination = vec3(0.105,0.133,0.174) + vec3(0.95,0.97,1.0)*backlight;
+    illumination += vec3(0.08,0.089,0.095)*smoothstep(0.36,1.05,wake.x);
     illumination = mix(illumination,vec3(0.05,0.065,0.09),smoothstep(80.0,220.0,length(ray)));
     vec4 view = viewMatrix * vec4(axes*position+center,1.0);
     exitDepth = -view.z;
@@ -57,6 +63,7 @@ const fragment = `
   uniform float time;
   varying vec3 exitPoint, eye, lamp, illumination, segment;
   varying float density, exitDepth;
+  varying vec4 current;
   void main() {
     float z = texture2D(depthMap,gl_FragCoord.xy*pixel).x;
     float depth = planes.x * planes.y / mix(planes.y,planes.x,z);
@@ -75,27 +82,44 @@ const fragment = `
     vec3 axis = segment / len;
     // A faint, old lobe spans several neighbours. It needs fewer
     // samples than the dense core directly behind the contact patch.
-    int samples = density < 0.072 ? 3 : 6;
+    int samples = density < 0.048 ? 3 : 7;
     float ds = (b-a) / float(samples);
     float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*3.1));
     float t = b - (0.16+0.68*jitter)*ds;
     float pathLength = density*ds*min(length(axis),3.8);
     vec4 sum = vec4(0.0);
+    float age = current.x;
+    float dispersed = smoothstep(0.08,1.18,age);
+    vec2 across = vec2(-current.z,current.y);
+    float roll = current.w*(1.0-dispersed);
+    float shear = 0.13+0.63*dispersed;
     for (int i=0; i<samples; i++, t-=ds) {
       vec3 p = cameraPosition + axis*(mid+t);
-      // Ascending eddies get carried downwind. Sample in world space so
-      // newly deposited lobes join the existing turbulence without a seam.
-      vec3 q = p - vec3(1.6,1.4,0.9)*time;
-      vec4 curl = textureLod(flow,q*(0.9/64.0),0.0)-0.5;
-      vec3 twisted = q + curl.yzx*0.52;
-      vec4 fine = textureLod(flow,twisted*(3.6/64.0),0.0)-0.5;
-      float grit = textureLod(flow,(twisted+fine.zyw*0.1)*(12.0/64.0),0.0).x-0.5;
-      float mass = max(0.0,0.84+2.2*curl.w+1.8*fine.x+1.3*grit);
+      // Two counter-rotating streams lift water off the floor. Stretch
+      // new filaments along the car's heading. As momentum decays they
+      // unravel into intermittent patches that travel with the crosswind.
+      vec3 local = closest + t*ray;
+      vec3 q = p-vec3(1.6,0.72,0.9)*time;
+      vec4 eddy = textureLod(flow,q*(0.54/64.0),0.0)-0.5;
+      q.xz += across*(roll*(local.y*0.48+eddy.w*0.53));
+      q.y -= roll*(local.z*0.77+eddy.x*0.68);
+      q += eddy.xyz*shear;
+      vec4 curl = textureLod(flow,q*(1.42/64.0),0.0)-0.5;
+      vec3 fineUV = q+curl.zyx*0.25;
+      fineUV.xz -= current.yz*local.x*3.2*(1.0-dispersed);
+      vec4 fine = textureLod(flow,fineUV*(5.1/64.0),0.0)-0.5;
+      float grit = textureLod(flow,(q+fine.xyz*0.086)*(15.0/64.0),0.0).x-0.5;
+      float folds = 0.65+2.24*curl.w+1.76*fine.x+1.28*grit;
+      float wisps = smoothstep(-0.24,0.29,eddy.w+curl.y*0.37+fine.z*0.17);
+      float mass = max(0.0,folds)*(0.25+1.52*wisps);
       float shell = max(0.0,radius2-t*t);
-      float tau = mass*shell*shell;
-      // Shadow the dense core and keep the sunward edges silver. The red
-      // lamp is a local source inside the volume, attenuated by the water.
-      float shade = (0.56+0.44*smoothstep(0.0,1.8,p.y))/(1.0+0.46*tau);
+      // Retain a low, fast sheet of larger droplets underneath the
+      // suspended aerosol. The coarse fraction settles first.
+      float low = (1.0-smoothstep(0.035,0.43,age))*exp(-abs(p.y-0.14)*4.0);
+      float tau = shell*shell*(mass+low*1.25);
+      // In-scattering is strongest at the thin, illuminated top edge.
+      float top = smoothstep(-0.22,0.84,local.y+0.34*curl.y);
+      float shade = (0.60+0.57*top)/(1.0+0.31*tau+0.33*shell*(1.0-top));
       vec3 d = p-lamp;
       float r2 = dot(d,d);
       vec3 scatter = illumination*shade + vec3(1.64,0.012,0.003)/(0.40+r2*(1.0+0.18*r2));
@@ -104,15 +128,21 @@ const fragment = `
     gl_FragColor = sum;
   }`;
 
-const segments = 16;
+// Store a longer path than the near tyre jets. After 48 metres the two
+// streams overlap. March one broad lobe for each further six metres.
+const paired = 16, segments = 36, diffuser = 6;
+const pair = [-1,1], triple = [-1,1,0], single = [0];
 export function sprayVolume(depth, time) {
-  const cap = 32 * segments * 2;
+  const cap = 32 * (paired*2+diffuser+(segments-paired)/2);
   const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   // Circumscribe the analytic sphere with a tight hull. The coarsest
   // triangles of this subdivided icosahedron have an inradius of 0.934.
   const geometry = new THREE.IcosahedronGeometry(1.075,1);
   const plume = new THREE.InstancedBufferAttribute(new Float32Array(cap*3), 3).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("plume", plume);
+  const wake = new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("wake",wake);
+  const flowData = new Float32Array(cap*4);
   const flood = Array.from({length:4}, () => new THREE.Vector4());
   const planes = new THREE.Vector2(), pixel = new THREE.Vector2();
   const mesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
@@ -135,7 +165,7 @@ export function sprayVolume(depth, time) {
   return {
     mesh, texture: buffer.texture,
     reset() { paths.clear(); },
-    update(cars, camera, wet, lights, selected, chase) {
+    update(cars, camera, wet, lights, selected, chase, water) {
       lights.forEach((l,i) => flood[i].set(l.position.x,l.position.y,l.position.z,l.intensity*0.089));
       let count = 0;
       const seen = new Set(), now = time.value;
@@ -143,7 +173,10 @@ export function sprayVolume(depth, time) {
         if (wet < 0.06 || (c.x-camera.position.x)**2+(c.y+camera.position.z)**2 > 210**2) continue;
         const x = c.x - 2.26*Math.cos(c.h), z = -c.y + 2.26*Math.sin(c.h);
         const speed = c.v || 0;
-        const head = { x,z, time: now, strength: THREE.MathUtils.smoothstep(speed,9,58)*wet };
+        // The tyre samples the same basin mask as the reflective road.
+        // Record the water carried away at emission, even on a dry exit.
+        const film = water ? 0.78+0.67*water(x,z,wet,0.5,true) : 1;
+        const head = { x,z, time: now, strength: THREE.MathUtils.smoothstep(speed,9,58)*wet*film };
         let path = paths.get(c.id);
         if (!path && speed < 10) continue;
         seen.add(c.id);
@@ -153,7 +186,7 @@ export function sprayVolume(depth, time) {
         // instantly shrink a cloud that the car left behind at full speed.
         if (prev) {
           const distance = Math.hypot(x-prev.x,z-prev.z);
-          if (distance > 18 || now < prev.time || now-prev.time > 1.2) path.length = 0;
+          if (distance > 18 || now < prev.time || now-prev.time > 1.65) path.length = 0;
           else for (let d = step; d <= distance; d += step) {
             const f = d/distance;
             path.unshift({ x: prev.x+(x-prev.x)*f, z: prev.z+(z-prev.z)*f,
@@ -162,33 +195,46 @@ export function sprayVolume(depth, time) {
         }
         if (!path.length) path.push(head);
         if (path.length > segments+1) path.length = segments+1;
-        for (let i=0; i<path.length-1 && count<cap; i++) {
-          const from = i ? path[i-1] : head, at = path[i], to = path[i+1];
+        for (let i=0; i<path.length-1 && count<cap; i+=i<paired ? 1 : 2) {
+          const tail = i>=paired;
+          const from = i ? path[i-1] : head, at = path[i], to = path[Math.min(i+(tail?2:1),path.length-1)];
           const d = Math.hypot(from.x-to.x, from.z-to.z);
           if (d < 0.001) continue;
           const tx = (from.x-to.x)/d, tz = (from.z-to.z)/d;
           const age = now - (at.time+to.time)*0.5;
-          if (age > 1.05) break;
-          const fade = (1-THREE.MathUtils.smoothstep(age,0.48,1.05)) *
-            (1-THREE.MathUtils.smoothstep(i,10,16));
-          const radius = 0.42 + 6.3*age, height = 0.43 + 8.6*age - 3*age*age;
-          const opacity = at.strength * fade * (chase && c.id === selected ? 0.095 : 0.82) /
-            (1+6.4*age+42*age*age);
+          if (age > 1.58) break;
+          const mix = THREE.MathUtils.smoothstep(age,0.25,1.28);
+          const fade = (1-THREE.MathUtils.smoothstep(age,0.75,1.58)) *
+            (1-THREE.MathUtils.smoothstep(i,24,segments));
+          // Horizontal spread continues after gravity arrests the rise.
+          const rise = 1-Math.exp(-2.8*age);
+          const radius = 0.41+4.7*age+1.22*rise+(tail ? 1.4 : 0);
+          const height = 0.29+2.72*rise+1.13*mix;
+          const opacity = at.strength * fade * (chase && c.id === selected ? 0.11 : 1.10) *
+            (tail ? 1.56 : 1)/(1+6.4*age+36*age*age);
           if (opacity < 0.001) continue;
-          for (const side of [-1,1]) {
-            const width = side*(0.82+2.1*age);
+          // A third, lower sheet is entrained by the diffuser. It
+          // fills the gap before the two tyre vortices fold together.
+          for (const side of tail ? single : i<diffuser ? triple : pair) {
+            const floor = !tail && side===0;
+            const width = side*(0.82+(0.78*rise+0.38*age)*(1-mix));
+            const lateral = floor ? 0.94+3.1*age : radius;
             const a = transforms, j = count*16;
-            const length = i ? 4.7 : 3.1 + 0.5*d;
-            a[j] = tx*length; a[j+2] = tz*length; a[j+5] = height;
-            a[j+8] = -tz*radius; a[j+10] = tx*radius;
+            const length = tail ? 8.8 : i ? 4.7 : 2.1 + 0.5*d;
+            a[j] = tx*length; a[j+2] = tz*length; a[j+5] = floor ? height*0.7 : height;
+            a[j+8] = -tz*lateral; a[j+10] = tx*lateral;
             a[j+12] = (at.x+to.x)*0.5 - tz*width + 1.6*age;
-            a[j+13] = 0.19 + 3.7*age;
+            a[j+13] = floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix;
             a[j+14] = (at.z+to.z)*0.5 + tx*width + 0.9*age;
             distances[count] = (a[j+12]-camera.position.x)**2 + (a[j+13]-camera.position.y)**2 +
               (a[j+14]-camera.position.z)**2;
+            flowData[count*4] = age;
+            flowData[count*4+1] = tx;
+            flowData[count*4+2] = tz;
+            flowData[count*4+3] = side;
             sources[count*3] = x;
             sources[count*3+1] = z;
-            sources[count*3+2] = opacity;
+            sources[count*3+2] = floor ? opacity*0.61*(1-i/diffuser) : opacity;
             order[count] = count;
             count++;
           }
@@ -201,9 +247,10 @@ export function sprayVolume(depth, time) {
         const k = order[i], j = k*3;
         for (let l=0; l<16; l++) mesh.instanceMatrix.array[i*16+l] = transforms[k*16+l];
         plume.setXYZ(i,sources[j],sources[j+1],sources[j+2]);
+        wake.setXYZW(i,flowData[k*4],flowData[k*4+1],flowData[k*4+2],flowData[k*4+3]);
       }
       mesh.count = count;
-      mesh.instanceMatrix.needsUpdate = plume.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = plume.needsUpdate = wake.needsUpdate = true;
     },
     render(renderer, camera, width, height) {
       const saved = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
@@ -230,46 +277,63 @@ export function sprayVolume(depth, time) {
 export function tyreJets(scene, time, mobile, wheels) {
   const capacity = mobile ? 4 : 12, perWheel = mobile ? 430 : 2400;
   const geometry = new THREE.InstancedBufferGeometry();
-  const seeds = new Float32Array(4*perWheel*2*3);
+  const seeds = new Float32Array(4*perWheel*2*4);
   for (let i=0; i<4*perWheel; i++) {
-    const phase = Math.random(), wheel = i%4;
-    for (let j=0; j<2; j++) seeds.set([phase,wheel,j-0.5],i*6+j*3);
+    // Independent phase and velocity prevent visible bursts of
+    // identical highlights as one generation of droplets recycles.
+    const phase = Math.random(), wheel = i%4, seed = Math.random();
+    for (let j=0; j<2; j++) seeds.set([phase,wheel,j-0.5,seed],i*8+j*4);
   }
-  geometry.setAttribute("position",new THREE.BufferAttribute(seeds,3));
-  const source = new THREE.InstancedBufferAttribute(new Float32Array(4*capacity),4).setUsage(THREE.DynamicDrawUsage);
-  const spray = new THREE.InstancedBufferAttribute(new Float32Array(3*capacity),3).setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute("source",source);
+  const vertices = new THREE.InterleavedBuffer(seeds,4);
+  geometry.setAttribute("position",new THREE.InterleavedBufferAttribute(vertices,3,0));
+  geometry.setAttribute("seed",new THREE.InterleavedBufferAttribute(vertices,1,3));
+  const spray = new THREE.InstancedBufferAttribute(new Float32Array(2*capacity),2).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("spray",spray);
+  // Each car has two rows. Store position and velocity at release,
+  // then water under FL, FR, RL and RR. 0.2 seconds at 30 Hz covers
+  // the entire flight, including the last interpolation endpoint.
+  const samples = 7, history = new Map();
+  const data = new Float32Array(samples*capacity*8);
+  const trail = new THREE.DataTexture(data,samples,capacity*2,THREE.RGBAFormat,THREE.FloatType);
   const mat = new THREE.ShaderMaterial({
-    uniforms: { time, axles: { value:new THREE.Vector4(wheels.F[0],wheels.R[0],wheels.F[2],wheels.R[2]) } },
+    uniforms: { time, trail:{ value:trail }, axles: { value:new THREE.Vector4(wheels.F[0],wheels.R[0],wheels.F[2],wheels.R[2]) } },
     vertexShader: `
       uniform float time;
       uniform vec4 axles;
-      attribute vec4 source;
-      attribute vec3 spray;
+      attribute float seed;
+      attribute vec2 spray;
+      uniform highp sampler2D trail;
       varying vec4 scatter;
+      vec4 releaseAt(int row, float index) {
+        int i = int(index);
+        return mix(texelFetch(trail,ivec2(i,row),0),texelFetch(trail,ivec2(i+1,row),0),fract(index));
+      }
       void main() {
-        float seed = position.x;
         vec4 rand = fract(seed*vec4(37.122,139.412,247.49,501.89));
+        float age = fract(position.x+spray.y+time*5.5)*0.1818;
+        int row = gl_InstanceID*2;
+        vec4 source = releaseAt(row,age*30.0);
+        float film = releaseAt(row+1,age*30.0)[int(position.y)];
         float rear = step(1.5,position.y);
         float side = mod(position.y,2.0)*2.0-1.0;
-        float v = spray.x;
-        float power = spray.y * mix(0.50,1.0,rear);
-        float age = fract(seed+time*5.5)*0.1818;
+        float v = max(0.01,length(source.zw));
+        source.zw /= v;
+        float power = spray.x*smoothstep(12.0,66.0,v)*mix(0.59,1.0,rear)*(0.69+0.66*film);
         float drag = 4.7+rand.z*8.4;
         float travel = (1.0-exp(-age*drag))/drag;
-        float outward = (rand.y-0.18)*(5.1+spray.z*5.0);
-        float rise = (1.0+rand.x*rand.x*9.4)*power;
+        float outward = (rand.y-0.18)*(5.1+film*5.0);
+        float rise = (1.0+rand.x*rand.x*10.2)*power;
         float forward = v*(0.12+0.44*rand.w);
-        float x = mix(axles.x,axles.y,rear)-0.12-v*age+forward*travel;
+        float x = mix(axles.x,axles.y,rear)-0.12+forward*travel;
         float z = side*(mix(axles.z,axles.w,rear)+(rand.z-0.5)*0.25+outward*travel);
         float y = 0.06+(rise+9.81/drag)*travel-9.81*age/drag;
         vec2 right = vec2(-source.w,source.z);
         vec2 p = source.xy+source.zw*x+right*z;
-        vec2 velocity = source.zw*(forward-v)+right*side*outward;
-        float t = position.z*0.0013;
-        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,y+t*rise,p.y+t*velocity.y,1.0);
-        float highlight = pow(rand.z,8.0);
+        float decay = 1.0-drag*travel;
+        vec2 velocity = source.zw*(forward*decay-v)+right*side*outward*decay;
+        float t = position.z*(0.00055+0.0007*rand.y);
+        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,y+t*(rise*decay-9.81*travel),p.y+t*velocity.y,1.0);
+        float highlight = pow(fract(seed*1231.7),9.0);
         float alpha = power*(0.09+0.36*highlight)*(1.0-smoothstep(0.045,0.18,age))
           *smoothstep(0.0,0.09,y)*(1.0-smoothstep(32.0,108.0,length(eye.xyz)));
         vec3 light = vec3(0.76,0.83,0.92)*(0.48+highlight*2.4);
@@ -286,15 +350,40 @@ export function tyreJets(scene, time, mobile, wheels) {
   lines.userData.noAO = true;
   scene.add(lines);
   return (nearby, wet, water) => {
-    let n=0;
+    const now = time.value;
+    let n = 0;
     for (const {c} of nearby) {
       if (n===capacity || wet<0.06) break;
       if (!(c.v>12)) continue;
-      source.setXYZW(n,c.x,-c.y,Math.cos(c.h),-Math.sin(c.h));
-      spray.setXYZ(n++,c.v,wet*THREE.MathUtils.smoothstep(c.v,12,66),water(c.x,-c.y,wet,0.5,true));
+      const dx = Math.cos(c.h), dz = -Math.sin(c.h);
+      const pickup = (axle,side) => water(c.x+dx*axle[0]-side*dz*axle[2],
+        -c.y+dz*axle[0]+side*dx*axle[2],wet,0.5,true);
+      const state = [c.x,-c.y,c.v*dx,c.v*dz,pickup(wheels.F,-1),pickup(wheels.F,1),
+        pickup(wheels.R,-1),pickup(wheels.R,1)];
+      let path = history.get(c.id);
+      if (!path) history.set(c.id,path=[]);
+      const last = path[0];
+      if (last && (now<=last.time || now-last.time>0.2 ||
+          Math.hypot(c.x-last.state[0],-c.y-last.state[1])>18)) path.length = 0;
+      path.unshift({time:now,state});
+      let k = 0;
+      for (let j=0;j<samples;j++) {
+        const t = now-j/30;
+        while (k+1<path.length && path[k+1].time>=t) k++;
+        const a = path[k], b = path[k+1];
+        const f = b ? (a.time-t)/(a.time-b.time) : 0;
+        for (let i=0;i<8;i++) {
+          // Extrapolate only on acquisition, before a full trail exists.
+          const delta = b ? f*(b.state[i]-a.state[i]) : i<2 ? (t-a.time)*a.state[i+2] : 0;
+          data[(n*2+(i>>2))*samples*4+j*4+(i%4)] = a.state[i]+delta;
+        }
+      }
+      path.length = Math.min(path.length,k+2);
+      spray.setXY(n++,wet,(Number(c.id)||0)*0.381966);
     }
+    for (const [id,path] of history) if (path[0].time!==now) history.delete(id);
     geometry.instanceCount = n;
     lines.visible = n>0;
-    source.needsUpdate = spray.needsUpdate = true;
+    trail.needsUpdate = spray.needsUpdate = true;
   };
 }

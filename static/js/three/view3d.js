@@ -433,7 +433,7 @@ function buildCircuit() {
       }
     });
   });
-  const grassMat = PHOTO ? PH.grassMaterial() : worldShader(std({ map: grassTex, roughness: 0.97 }), `
+  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
     vec3 g = mix(texture2D(map, wp * 0.11).rgb, texture2D(map, wp * 0.017).rgb, 0.45) / max(sampledDiffuseColor.rgb, vec3(0.001));
     float meadow = fbm(wp * 0.012 + 3.0);
@@ -525,7 +525,7 @@ function buildCircuit() {
   // apron and gravel distances beyond the verge.
   {
     const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial() : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
+    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     for (const sd of [1, -1]) {
@@ -537,9 +537,10 @@ function buildCircuit() {
     }
   }
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
+  nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   // barriers with PITWALL boards + catch fence
   {
-    const banner = new THREE.TextureLoader().load("/assets/banner.png");
+    const banner = nightCircuit?.signs() || new THREE.TextureLoader().load("/assets/banner.png");
     banner.colorSpace = THREE.SRGBColorSpace; banner.wrapS = THREE.RepeatWrapping; banner.anisotropy = 8;
     const board = std({ map: banner, roughness: 0.6, side: THREE.DoubleSide });
     if (PHOTO) board.onBeforeCompile = (sh) => {   // seen from behind the wall the sponsor text would read mirrored
@@ -728,8 +729,8 @@ function buildCircuit() {
     diffuseColor.rgb *= mix(0.56, 1.26, fbm(vWP.xz * 0.13)) * mix(0.65, 1.23, vn(vWP.xz * 6.0));`, { instanced: true });
   bankMaterial.customProgramCacheKey = () => "spectator-bank";
   v3.bankMat = bankMaterial;   // festive.js snows on the spectator banks
-  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE });
-  nightCircuit?.surroundings({ scene, track: T, offset, clearOf, addPt, rnd, mobile: MOBILE, bankMaterial });
+  nightCircuit?.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11), mobile: MOBILE, bankMaterial });
+  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, night: !!broadcast });
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
   if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {
@@ -1010,10 +1011,14 @@ function build() {
     PAINT.slick = hyper.slickMaterial(WX.roadWet, !!broadcast);
     PAINT.finish = shader => {
       hyper.lacquer(shader, WX.roadWet, broadcast ? { value: 0 } : WX.cover);
-      finish?.weatherPaint(shader, GLSL_NOISE);
+      finish?.weatherPaint(shader, GLSL_NOISE, broadcast.panelLights);
     };
   }
-  if (broadcast) v3.motion = broadcast.motion();
+  if (broadcast) {
+    v3.motion = broadcast.motion();
+    PAINT.hub = std({ color:0x424246, metalness:0.8, roughness:0.36 });
+    PAINT.shade = finish.shade;
+  }
   loadCar();
   buildLighting();
   if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME, broadcast ? 1152 : undefined);
@@ -1708,15 +1713,14 @@ function loadCar() {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  }, MOBILE ? 1 : 0);   // phones never select the 1 MB close-up model
+  }, MOBILE ? 1 : 0, finish?.loadVisibility());   // phones never select the 1 MB close-up model
 }
 function buildCarMeshes(m, c) {
   if (finish) {
     m.trim?.dispose();
     m.trim = m.liv || MOBILE ? null : finish.raceTrim(c);
   }
-  buildNova(m, m.color, m.livTex || m.trim);
-  finish?.helmet(m.mats);
+  buildNova(m, m.color, m.livTex || m.trim, finish?.detailRig);
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
@@ -2649,7 +2653,7 @@ function loop(now) {
   place(sel, dt, cars);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog);
   v3.jets?.(nearby, WX.wet, PH.puddleAt);
-  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase");
+  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", PH.puddleAt);
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;

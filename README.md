@@ -77,6 +77,13 @@ With Chrome and Playwright installed, run the following against the local server
 node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=rain'
 ```
 
+After re-exporting the NOVA car meshes, rebuild the Broadcast lighting data with the static server running. The bake records how much light reaches each vertex at all three levels of detail. The graphics tests check that the resulting file still matches the meshes.
+
+```sh
+node tools_web/bake_nova_visibility.cjs http://127.0.0.1:4174
+python3 -m pytest tests/unit/test_graphics.py
+```
+
 ## Playing
 
 1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.

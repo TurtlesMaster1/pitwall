@@ -31,8 +31,8 @@ export function lighting(renderer, scene) {
           float a = atan(d.x, d.z);
           float row = abs(fract(a * 2.54648 + 0.5) - 0.5);
           float h = d.y - 0.39 - 0.14 * sin(floor(a * 2.54648 + 0.5) * 3.0);
-          light += vec3(1.0,0.97,0.92) * 26.0 * (1.0-smoothstep(0.08,0.12,row)) * exp(-h*h*2600.0);
-          light += vec3(0.52,0.61,0.80) * exp(-abs(d.y)*16.0);
+          light += vec3(1.0,0.97,0.92) * 9.5 * (1.0-smoothstep(0.08,0.12,row)) * exp(-h*h*2600.0);
+          light += vec3(0.32,0.37,0.45) * exp(-abs(d.y)*16.0);
           light += vec3(0.11,0.14,0.19) * smoothstep(0.0,0.6,d.y);
         }
         gl_FragColor = vec4(light,1.0);
@@ -163,6 +163,13 @@ function wetLights(reflection) {
   return lamps;
 }
 
+// World-space position and the horizontal axis of each nearby light bank.
+// Both live and mirrored cameras use the same moving set of sources.
+export const panelLights = {
+  bankCenter: {value:Array.from({length:8},()=>new THREE.Vector4())},
+  bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
+};
+
 export function circuit(scene, track, offset, clearOf, reflection, motion) {
   const banks = buildMasts(scene, track, offset, clearOf);
   const lights = Array.from({length: 4}, () => new THREE.PointLight(0xfff7ed, 0, 66, 2));
@@ -178,6 +185,13 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       // budget fades to zero before the next one takes its slot.
       for (const b of banks) b.d = b.pos.distanceTo(target);
       banks.sort((a,b) => a.d - b.d);
+      const reach = Math.min(114,banks[8]?.d ?? 114);
+      for (const [i,center] of panelLights.bankCenter.value.entries()) {
+        const b = banks[i];
+        if (!b) { center.w=0; continue; }
+        center.set(b.pos.x,b.pos.y,b.pos.z,1-smooth(b.d,reach-22,reach));
+        panelLights.bankAxis.value[i].set(Math.cos(b.yaw),-Math.sin(b.yaw));
+      }
       const limit = Math.min(65, banks[lights.length]?.d ?? 65);
       for (const [i, light] of lights.entries()) {
         const b = banks[i];

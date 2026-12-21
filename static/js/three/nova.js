@@ -52,9 +52,10 @@ function pivotOf(part) {
   return null;
 }
 // glb -> { part: [{ geo, name, src }] } with geometry moved into its part's pivot frame
-function collect(gltf, prefix, lod = 0) {   // lod 2: one static mesh set (far cars: no rig worth animating)
+function collect(gltf, prefix, lod = 0, visibility = null) {   // lod 2: one static mesh set (far cars: no rig worth animating)
   const flat = lod === 2;
   const out = {};
+  if (visibility) visibility.apply(gltf.scene, lod);
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -92,6 +93,7 @@ function mergePlain(list, keepRe, isBody, coarse) {
     const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", it.geo.getAttribute("position")); g.setAttribute("normal", it.geo.getAttribute("normal"));
+    if (it.geo.attributes.skyAccess) g.setAttribute("skyAccess", it.geo.attributes.skyAccess);
     if (it.geo.index) g.setIndex(it.geo.index);
     const n = g.getAttribute("position").count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = m.color.r; col[i * 3 + 1] = m.color.g; col[i * 3 + 2] = m.color.b; }
@@ -119,12 +121,16 @@ function loadMask() {
 }
 
 /** Loads the far LOD first (the field appears quickly), then the rest; calls onReady each time a level arrives. */
-export function loadNova(onReady, best = 0) {
+export function loadNova(onReady, best = 0, visibility = null) {
   proto = { lods: [null, null, null] };
   loadMask();
   const L = loader();
   for (let i = 2; i >= best; i--) {
-    L.load(`/assets/car_nova_${LODS[i]}.glb`, (g) => { proto.lods[i] = collect(g, `L${i}_`, i); onReady(i); },
+    L.load(`/assets/car_nova_${LODS[i]}.glb`, async (g) => {
+      const baked = visibility && await visibility;
+      proto.lods[i] = collect(g, `L${i}_`, i, baked);
+      onReady(i);
+    },
       undefined, (e) => console.warn("NOVA lod", i, "failed to load", e));
   }
 }
@@ -242,7 +248,7 @@ function matFor(name, src, M, part = "body") {
  * Builds the rigged car into m.g (keeps m.label / m.shadow). Sets the fields view3d.js drives:
  * m.hi (rig root), m.body (sprung), m.wheels [{steer, spin, ring, front}] FL FR RL RR, m.brake, m.discMat.
  */
-export function buildNova(m, color, liv) {
+export function buildNova(m, color, liv, detailRig) {
   m.g.remove(...m.g.children.filter((c) => c !== m.label && c !== m.shadow));
   const M = m.mats = carMaterials(color, liv);
   const rig = new THREE.Group(); m.g.add(rig); m.hi = rig;
@@ -264,6 +270,7 @@ export function buildNova(m, color, liv) {
   m.parts = groups; m.drs = drs; m.sw = sw; m.inside = null; m.tub = [];
   m.lodMeshes = [[], [], []]; m.lod = -1;
   m.discMat = M.disc; m.brake = { material: M.rain };
+  detailRig?.(m); // apply material hooks before the visibility wrapper, including for already loaded levels
   for (let i = 0; i < 3; i++) addLod(m, i);
   m.dirty = false;
 }
@@ -271,7 +278,10 @@ function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
   for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
     const slick = name === "F1_Rubber" && part.startsWith("spin_") && PAINT.slick;
-    const mesh = new THREE.Mesh(geo, slick || matFor(name, src, m.mats, part));
+    // The source model reuses the rain-light material on hub fasteners.
+    const hub = PAINT.hub && name === "F1_RainLight" && part !== "body";
+    const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
+    const mesh = new THREE.Mesh(geo, geo.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray

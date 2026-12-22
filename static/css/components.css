@@ -199,10 +199,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @keyframes pw-up { 0%, 30% { box-shadow: inset 3px 0 0 var(--good); background: rgba(52, 210, 123, .16); } }
 @keyframes pw-down { 0%, 30% { box-shadow: inset 3px 0 0 var(--alert); background: rgba(255, 77, 79, .12); } }
 .trow--fastest .trow__g { color: var(--fastest); }
-/* Compact timing keeps driver, interval and compound. */
-.tower--collapsed { width: 210px; }
-.tower--collapsed .trow { grid-template-columns: 22px 3px minmax(0, 1fr) 48px 16px; column-gap: 6px; }
-.tower--collapsed :is(.bat, .v1tag, .drsdot) { display: none; }
 /* team rows under the cars */
 .trow--team { cursor: default; grid-template-columns: 24px 3px minmax(0, 1fr) auto; }
 

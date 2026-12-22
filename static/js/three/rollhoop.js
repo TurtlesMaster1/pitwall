@@ -10,13 +10,20 @@ const yAxis = new THREE.Vector3(0,1,0);
 
 export function onCar(body,heading,reverse,origin,up) {
   const direction=reverse ? -1 : 1;
-  const orient = vector => vector.applyQuaternion(body.quaternion).applyAxisAngle(yAxis,heading);
   const eye=pod.clone();
   eye.x+=direction*lensOffset;
-  const want = orient(eye).add(origin).add(body.position);
-  const target = orient(new THREE.Vector3(20*direction,reverse ? -1.32 : -2.55,0)).add(want);
-  orient(up.set(0,1,0));
-  return {want,target,fov:reverse ? 56 : 71};
+  return mountedView(body, heading, origin, up, eye,
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -2.55,0), reverse ? 56 : 71);
+}
+
+// The eye, sightline and up vector must share the same local frame. Filtering
+// only the eye in world space makes the halo bounce against the dashboard.
+export function mountedView(body, heading, origin, up, eye, sight, fov) {
+  const rotate = vector => vector.applyQuaternion(body.quaternion).applyAxisAngle(yAxis, heading);
+  const want = rotate(eye).add(body.position.clone().applyAxisAngle(yAxis, heading)).add(origin);
+  const target = rotate(sight).add(want);
+  rotate(up.set(0, 1, 0));
+  return {want, target, fov};
 }
 
 // Round only the exposed edges of the cast housings. Both sides, optics

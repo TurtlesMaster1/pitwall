@@ -5,9 +5,9 @@ import { dragPanel, GRID } from "./hud-geometry.js";
 // broadcast's responsive defaults, including when the viewport changes.
 const KEY = "pw.hudLayout.v1";
 const panels = {
-  tower: { name: "Standings", x: 0, y: 0, width: [256, 480, 272], height: true },
-  card: { name: "Car", x: 100, y: 100, width: [340, 580, 380], height: true },
-  battle: { name: "Battle", x: 50, y: 100, width: [420, 780, 600], bottom: 80 },
+  tower: { name: "Standings", x: 0, y: 0, width: [216, 480, 216], height: true },
+  card: { name: "Car", x: 100, y: 100, width: [284, 580, 284], height: true },
+  battle: { name: "Battle", x: 50, y: 100, width: [420, 780, 430], bottom: 80 },
   top: { name: "Race alerts", x: 50, y: 0 },
   cam: { name: "Camera controls", x: 0, y: 100 },
 };
@@ -90,7 +90,7 @@ export function hudLayout(root, mobile, showSheet) {
   let saved = load(), draft = null, tab = "standings", previousSheet, drag;
   const mode = () => mobile.matches ? "mobile" : "desktop";
   const selected = () => picker.value;
-  const folded = node => node.matches(".tower--collapsed, .cc--compact");
+  const folded = node => node.classList.contains("tower--collapsed");
   const active = () => (draft || saved)[mode()];
 
   // The race renderer replaces panel contents on each tick. Keep the grips

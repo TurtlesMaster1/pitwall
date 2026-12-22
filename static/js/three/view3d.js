@@ -2471,6 +2471,9 @@ function place(c, dt, cars) {
     frame = v3.trackside(c, cars, pos, camera.aspect, dt);
     if (!frame) shot = "tcam";
   }
+  // The temporary loading box is centred above the ground and has no sprung frame.
+  const mount = broadcast && c && v3.cars.get(c.id);
+  const body = mount?.lodMeshes && mount.body;
   v3.audioShot=shot;
   switch (shot) {
     case "parade": {
@@ -2493,12 +2496,23 @@ function place(c, dt, cars) {
       if (!hyper && v3.cam === "auto") lerpK = 1 - Math.exp(-dt * 7);
       break;
     }
-    case "cockpit": want = pos.clone().addScaledVector(fwd, 0.02).add(tmp.set(0, 0.8, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -0.6, 0)); fov = 74 + Math.min(8, (c.v || 0) / 12); break;   // want = the NOVA driver's eyes
+    case "cockpit": case "wheel": {
+      const wheel = shot === "wheel";
+      const eye = wheel ? new THREE.Vector3(-0.9, 0.42, 1.05) : new THREE.Vector3(0.02, 0.8, 0);
+      const sight = new THREE.Vector3(20, wheel ? 0.1 : -0.6, 0);
+      fov = wheel ? 70 : 74 + Math.min(8, (c.v || 0) / 12);
+      if (body) {
+        ({want, target} = finish.mountedView(body, c.h, mount.g.position, camera.up, eye, sight, fov));
+      } else {
+        want = pos.clone().addScaledVector(fwd, eye.x).addScaledVector(side, eye.z).setY(eye.y);
+        target = want.clone().addScaledVector(fwd, sight.x).setY(want.y + sight.y);
+      }
+      break;
+    }
     case "rear": case "tcam": {
       const reverse = shot === "rear";
-      const body = broadcast && v3.cars.get(c.id)?.body;
       if (body) {
-        ({want,target,fov}=finish.onCar(body,c.h,reverse,pos,camera.up));
+        ({want,target,fov}=finish.onCar(body,c.h,reverse,mount.g.position,camera.up));
         break;
       }
       want = pos.clone().addScaledVector(fwd, -1.05).setY(1.32);
@@ -2507,7 +2521,6 @@ function place(c, dt, cars) {
       fov = reverse ? 57 : 64;
       break;
     }
-    case "wheel": want = pos.clone().addScaledVector(fwd, -0.9).addScaledVector(side, 1.05).add(tmp.set(0, 0.42, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, 0.1, 0)); fov = 70; break;
     case "pitcam": case "pitwide": case "pitfront": {   // fixed cameras on the pit box: the car drives into frame
       const cr = crews.get(c.id), bx = T.pit && T.pit.boxes && T.pit.boxes[c.slot];
       const b = cr ? cr.frame : bx ? { x: bx.x, y: bx.y, h: bx.heading } : { x: c.x, y: c.y, h: c.h };
@@ -2562,10 +2575,9 @@ function place(c, dt, cars) {
       camera.position.copy(pn.p).lerp(smooth.p, Math.min(1, e * 1.15)); camera.lookAt(tp);
     }
   }
-  // subtle camera shake on onboard shots at speed
-  if (c && (shot === "cockpit" || shot === "tcam" || shot === "rear" || shot === "wheel")) {
+  // Broadcast mounts already inherit the suspension and steering load.
+  if (!broadcast && c && (shot === "cockpit" || shot === "tcam" || shot === "rear" || shot === "wheel")) {
     const k = Math.min(1, (c.v || 0) / 90) * 0.0018, t = performance.now() / 1000;
-    if (broadcast && (shot==="cockpit" || shot==="wheel")) camera.rotateZ(-(v3.cars.get(c.id)?.body?.rotation.x || 0));
     camera.rotateX(Math.sin(t * 37) * k);
     camera.rotateZ(Math.sin(t * 23 + 1) * k);
   }

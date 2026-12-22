@@ -4,7 +4,8 @@ import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wea
 import { LIV, prepTexture } from "./livery.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
-export { onCar } from "./rollhoop.js";
+import { applyRide } from "./ride.js";
+export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 
 // Paint the template in projection space, in px at the garage template's
@@ -208,21 +209,12 @@ function weatherPaint(shader, noise, lights, wear, stock) {
     `);
 }
 
-// Contact patch vibration in road coordinates. The suspension rings briefly
-// after leaving a kerb. The onboard camera takes the same motion as the tub.
 export function suspension(m, car, dt) {
   updateWear(m,car);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
-  const speed = Math.min(1,(car.v || 0)/72);
-  m.travel = ((m.travel || 0)+dt*(car.v || 0))%4096;
-  m.bump = Math.max((m.bump || 0)*Math.exp(-dt*12), car.surf === "kerb" ? 1 : car.surf === "grass" ? 1.3 : 0);
-  const t = m.travel, amplitude = speed*(0.004+0.016*m.bump);
-  m.bounce = amplitude*(Math.sin(t*0.81)+0.44*Math.sin(t*1.73));
-  m.body.position.y = m.heave + m.bounce;
-  m.body.rotation.z += amplitude*0.52*Math.sin(t*0.81+1.2);
-  m.body.rotation.x += amplitude*0.68*Math.sin(t*1.24);
+  applyRide(m, car, dt);
 }
 
 function helmet({ helmet, pal }, wet, speed, time) {

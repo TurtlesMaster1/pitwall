@@ -28,7 +28,6 @@ const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit"
 if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
   CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
 }
-const ROW_H = 24;
 
 export async function mount(el) {
   const demo = S.demo;
@@ -88,12 +87,7 @@ export async function mount(el) {
     <div class="bc__finish glass" role="status"></div>
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
-    <div class="bc__card glass" id="card" hidden>
-      <div class="cc__details" id="telemetry"></div>
-      <button class="cc__toggle" aria-controls="telemetry" aria-expanded="false">
-        <span class="cc__summary"></span><span class="cc__toggle-label">Telemetry</span>${C.icon.chevronD}
-      </button>
-    </div>
+    <div class="bc__card glass" id="card" hidden></div>
     <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop" id="mtop">
@@ -176,8 +170,9 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- tower
   const towerEl = $("tower");
-  let towerMode = "int", towerPicked = false, collapsed = true;
-  try { collapsed = localStorage.getItem("pw_tower") !== "full"; } catch {}
+  let rowHeight;
+  let towerMode = "int", towerPicked = false, collapsed = false;
+  try { collapsed = localStorage.getItem("pw_tower") === "focus"; } catch {}
   const rowEls = new Map(), flashes = new Map();
   towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
@@ -274,7 +269,7 @@ export async function mount(el) {
   });
   function toggleTower() {
     collapsed = !collapsed;
-    try { localStorage.setItem("pw_tower", collapsed ? "min" : "full"); } catch {}
+    try { localStorage.setItem("pw_tower", collapsed ? "focus" : "full"); } catch {}
     towerEl.scrollTop = 0;
     paint();
   }
@@ -354,6 +349,11 @@ export async function mount(el) {
     loadGrid(s);
     if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
     if (twl.matches(":active")) return;
+    const pitch = innerHeight < 680 ? 18 : 20;
+    if (rowHeight !== pitch) {
+      rowHeight = pitch;
+      towerEl.style.setProperty("--row-height", pitch + "px");
+    }
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
@@ -367,20 +367,20 @@ export async function mount(el) {
     towerEl.classList.add("tower");
     const sc = s.sc && s.sc.on;
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
-    const collapseBtn = `<button class="btn btn--icon" data-collapse aria-label="Collapse timing tower" aria-expanded="true" aria-controls="twl" title="Compact standings (T)">${C.icon.chevronL}</button>`;
+    const collapseBtn = `<button class="btn btn--icon" data-collapse aria-label="Focus standings on selected driver" aria-expanded="true" aria-controls="twl" title="Focus on selected driver (T)">${C.icon.chevronL}</button>`;
     const head = collapsed
       ? `<button class="tower__expand" data-collapse aria-expanded="false" aria-controls="twl" title="All standings (T)">
           <span class="label">${sc ? "Safety car" : demo ? "Sprint" : PR ? "Practice" : inQ ? "Qualifying" : "Standings"}</span>
           <span>All ${rows.length}${C.icon.chevronD}</span></button>`
       : PR || demo ? `<span class="label">${demo ? "SPRINT" : "BEST LAPS"}</span>${collapseBtn}` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div>${collapseBtn}`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
-    paintBattle(pair);
     if (mode === "grid" && !collapsed) {
       twl.classList.remove("tower__list--split");
       return paintGridTower(s, mine);
     }
+    paintBattle(pair);
     const indices = timingRows(rows.length, rows.findIndex(c => c.id === S.selected), collapsed);
-    twl.style.height = indices.length * ROW_H + "px";
+    twl.style.height = indices.length * rowHeight + "px";
     twl.classList.toggle("tower__list--split", indices[1] > 1);
     const seen = new Set(), now = performance.now();
     indices.forEach((i, slot) => {
@@ -392,9 +392,9 @@ export async function mount(el) {
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
-      if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${slot * ROW_H}px)`; twl.append(r); rowEls.set(c.id, r); }
+      if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${slot * rowHeight}px)`; twl.append(r); rowEls.set(c.id, r); }
       if (r._h !== html) { r.innerHTML = html; r._h = html; }
-      const ty = `translateY(${slot * ROW_H}px)`;
+      const ty = `translateY(${slot * rowHeight}px)`;
       if (r.style.transform !== ty) {
         const was = r._i ?? i;
         r.style.transform = ty;
@@ -414,16 +414,16 @@ export async function mount(el) {
 
   function paintGridTower(s, mine) {
     const g = gridRows(s), pole = g[0] && g[0].time, racing = phase(s) === "race" || phase(s) === "results";
-    twl.style.height = g.length * ROW_H + "px";
+    twl.style.height = g.length * rowHeight + "px";
     const seen = new Set(), now = performance.now();
     g.forEach((r, i) => {
       const key = r.car ? r.car.id : "g:" + r.name;
       seen.add(key);
       const html = gridRowHTML(r, pole, racing, mine);
       let el2 = rowEls.get(key);
-      if (!el2) { el2 = document.createElement("div"); el2.style.transform = `translateY(${i * ROW_H}px)`; twl.append(el2); rowEls.set(key, el2); }
+      if (!el2) { el2 = document.createElement("div"); el2.style.transform = `translateY(${i * rowHeight}px)`; twl.append(el2); rowEls.set(key, el2); }
       if (el2._h !== html) { el2.innerHTML = html; el2._h = html; }
-      const ty = `translateY(${i * ROW_H}px)`;
+      const ty = `translateY(${i * rowHeight}px)`;
       if (el2.style.transform !== ty) { const was = el2._i ?? i; el2.style.transform = ty; el2._moveUntil = now + 450; el2._up = i < was; }
       el2._i = i;
       el2.className = "tower__slot" + (el2._moveUntil > now ? " is-moving" + (el2._up ? " is-up" : "") : "");
@@ -436,10 +436,6 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- battle panel
   const battleEl = $("battle");
-  // Keep the button itself stable while the gap changes on every frame.
-  battleEl.innerHTML = '<button class="bt__toggle" aria-label="Battle details" aria-expanded="false"></button>';
-  const battleToggle = battleEl.firstElementChild;
-  battleToggle.onclick = () => battleToggle.setAttribute("aria-expanded", String(battleToggle.getAttribute("aria-expanded") !== "true"));
   let battleSince = new Map();
   function paintBattle(pair) {
     if (!pair || PR || MOBILE.matches || phase() !== "race") { battleEl.hidden = true; return; }
@@ -451,34 +447,16 @@ export async function mount(el) {
     const side = (c, right) => {
       const [o, n] = driverParts(c);
       const name = `<span class="bt__name">${esc(o)} ${multiCar() ? esc(n) : ""}</span>`;
-      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} laps</span>` : "", c.bat != null ? `<span class="meter" style="width:84px"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
+      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} ${c.age === 1 ? "lap" : "laps"}</span>` : "", c.bat != null ? `<span class="meter"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
       return `<div class="bt__side${right ? " r" : ""}" style="${C.teamStyle(c.color)}"><div class="bt__who">${right ? `<span class="bt__p">P${c.pos}</span>${name}${C.tick(c.color, true)}` : `${C.tick(c.color, true)}${name}<span class="bt__p">P${c.pos}</span>`}</div><div class="bt__meta">${(right ? meta.slice().reverse() : meta).join("")}</div></div>`;
     };
     battleEl.hidden = false;
-    battleToggle.innerHTML = `<div class="bt__h"><span class="label">Battle for P${held.pos}</span><span class="label faint">${secs > 60 ? Math.round(secs / 60) + " min" : Math.round(secs) + " s"}</span></div>
-      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "dropping back" : "holding"}</span></div>${side(held, true)}</div>${C.icon.chevronD}`;
+    battleEl.innerHTML = `<div class="bt__h"><span class="label">Battle for P${held.pos}</span><span class="label faint">${secs > 60 ? Math.round(secs / 60) + " min" : Math.round(secs) + " s"}</span></div>
+      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "dropping back" : "holding"}</span></div>${side(held, true)}</div>`;
   }
 
   // ---------------------------------------------------------------- selected-car card
-  const cardEl = $("card"), telemetry = $("telemetry");
-  const telemetryToggle = cardEl.querySelector(".cc__toggle");
-  const summary = telemetryToggle.querySelector(".cc__summary");
-  let expanded = false;
-  try { expanded = localStorage.getItem("pw.telemetry") === "full"; } catch {}
-  function showTelemetry(open) {
-    expanded = open;
-    telemetryToggle.setAttribute("aria-expanded", String(open));
-    telemetryToggle.querySelector(".cc__toggle-label").textContent = open ? "Hide telemetry" : "Telemetry";
-    cardEl.classList.toggle("cc--compact", !open);
-    telemetry.hidden = !open;
-    if (!open) telemetry.replaceChildren();
-  }
-  showTelemetry(expanded);
-  telemetryToggle.onclick = () => {
-    showTelemetry(!expanded);
-    try { localStorage.setItem("pw.telemetry", expanded ? "full" : "compact"); } catch {}
-    paintCard(true);
-  };
+  const cardEl = $("card");
   subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions));
   let openRequested = !demo && !S.sample && watchQuery.get("decisions") === "1";
   let requestedCamera = openRequested ? watchQuery.get("camera") || "map" : null;
@@ -501,7 +479,6 @@ export async function mount(el) {
     if (hudOff) { hudOff = false; paintHud(); }
     openRequested = false;
     layout.revealCar();
-    if (!MOBILE.matches) showTelemetry(true);
     pick(car.id);
     startDecisions();
     if (requestedCamera && CAMS.some(([key]) => key === requestedCamera)) setCamMode(requestedCamera, true);
@@ -549,13 +526,6 @@ export async function mount(el) {
     const gear = kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44));
     cardEl.style.setProperty("--team", c.color || "");
     cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
-    // Sample the trace even when folded, but skip building the graphs and tables.
-    if (!MOBILE.matches && !expanded) {
-      const html = `<b class="cc__rank">P${c.pos ?? "–"}</b>${C.tick(c.color, true)}<strong>${shortName(c)}</strong>
-        <span class="cc__pace"><b>${speed(c.v)}</b> ${speedUnit()} <span>${gear === "N" ? "N" : "G" + gear}</span></span>`;
-      if (summary._h !== html) { summary.innerHTML = html; summary._h = html; }
-      return;
-    }
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
     const top = Math.max(0, ...trace.pts.map((p) => p[1]));
     const ahead = PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
@@ -568,7 +538,7 @@ export async function mount(el) {
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
-    telemetry.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
+    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
         <div class="cc__spd"><div><div class="cc__v">${speed(c.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
           <div class="cc__gear">${gear}</div>
@@ -690,6 +660,9 @@ export async function mount(el) {
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
   const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
+  const also = document.createElement("div");
+  also.className = "tower__also";
+  towerEl.append(also);
   let guide, demoFailed = false, joining = false;
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
@@ -748,8 +721,9 @@ export async function mount(el) {
         <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">Today's schedule</a>${S.auth.user ? `<button class="btn btn--sm" data-act="script">My script</button>` : `<button class="btn btn--sm" data-act="login">Enter a bot</button>`}</div></div>`;
     }
     const rb = s && s.race_b;
+    let f2Link = "";
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
-      pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
+      pill = f2Link = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (!demo && guestEntry) {
@@ -764,6 +738,13 @@ export async function mount(el) {
       pill = `<a class="bc__pill bc__pill--link glass" href="/team/${encodeURIComponent(S.auth.user)}">My team &amp; results ›</a>`;
     }
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
+    // Keep the other division with the timing data. The alert slot stays
+    // available for incidents without stacking two banners over the action.
+    const withTower = !MOBILE.matches && !towerEl.hidden && !towerEl.classList.contains("hud-disabled") &&
+      f2Link && pill === f2Link;
+    const secondary = withTower ? pill : "";
+    if (withTower) pill = "";
+    if (also._h !== secondary) { also.innerHTML = secondary; also._h = secondary; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
     // Leave the focused guide controls intact while the live reading changes.
     if (speeds) {
@@ -878,7 +859,7 @@ export async function mount(el) {
       const car = selectedCar();
       if (car) {
         paintCard(true);
-        html = `<div class="bc__mcard" style="${C.teamStyle(car.color)}">${telemetry.innerHTML}</div>`;
+        html = `<div class="bc__mcard" style="${C.teamStyle(car.color)}">${cardEl.innerHTML}</div>`;
       } else html = '<div class="empty">Select a car in Standings to follow it.</div>';
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;

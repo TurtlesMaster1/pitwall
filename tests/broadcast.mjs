@@ -8,7 +8,8 @@ import { audience, spectatorMesh } from "./audience.js";
 import { updateWear } from "./wear.js";
 import { bayWidth } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
-import { instrumentPod, onCar } from "./rollhoop.js";
+import { applyRide } from "./ride.js";
+import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 
 import { readFileSync } from "node:fs";
@@ -289,6 +290,38 @@ const moved=onCar(chassis,Math.PI/2,false,new Vector3(6,0,-5),up);
 assert.ok(Math.abs(moved.want.y-(0.04+front.want.y*Math.cos(0.12)))<1e-6);
 assert.ok(moved.target.z<moved.want.z);
 assert.ok(Math.abs(up.x)>0.1);
+
+// A rough verge must not displace the halo relative to the driver. Check
+// the same physical instant across frame rates, including surface changes.
+const rideSamples = [];
+for (const fps of [30, 60, 120]) {
+  const body = new Object3D(), car = {v: 90}, rig = {body, heave: -0.03};
+  const samples = [];
+  const start = new Vector3(8, 0, 5), heading = 1.4;
+  const eye = new Vector3(0.02, 0.8, 0), look = new Vector3(20, -0.6, 0);
+  const camera = new PerspectiveCamera();
+  let peak = 0;
+  for (let i = 0; i < 4 * fps; i++) {
+    car.surf = i < fps ? "track" : i < 2*fps ? "grass" : i < 3*fps ? "kerb" : "track";
+    body.rotation.set(0, 0, 0);
+    applyRide(rig, car, 1/fps);
+    const lift = body.position.y - rig.heave;
+    assert.ok(Math.abs(lift) < 0.004 && Math.abs(body.rotation.z) < 0.001 && Math.abs(body.rotation.x) < 0.0013);
+    if (i === fps) assert.ok(rig.rideRoughness < 0.3);
+    if (car.surf === "grass") peak = Math.max(peak, Math.abs(lift));
+    if ((i+1) % (fps/30) === 0) samples.push(lift);
+    const view = mountedView(body, heading, start, camera.up, eye.clone(), look.clone(), 74);
+    camera.position.copy(view.want);
+    camera.lookAt(view.target);
+    const localEye = camera.position.clone().sub(start).applyAxisAngle(new Vector3(0,1,0), -heading)
+      .sub(body.position).applyQuaternion(body.quaternion.clone().invert());
+    assert.ok(localEye.distanceTo(eye) < 1e-8);
+  }
+  assert.ok(peak > 0.002 && rig.rideRoughness < 0.001);
+  rideSamples.push(samples);
+}
+for (const samples of rideSamples.slice(1))
+  samples.forEach((value, i) => assert.ok(Math.abs(value - rideSamples[0][i]) < 1e-9));
 
 // Small and large meshes must agree on the local pose and stay finite.
 for (const stand of [true,false]) {

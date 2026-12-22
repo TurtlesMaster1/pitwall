@@ -5,7 +5,7 @@ import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
-import { applyRide } from "./ride.js";
+import { applyRide, supportBody } from "./ride.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 
@@ -273,6 +273,12 @@ export function suspension(m, car, dt) {
   }
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
   applyRide(m, car, dt);
+  if(m.lod===2) {
+    // The distant mesh includes its wheels. Keep their contact with the
+    // road instead of pitching the entire car about its centre.
+    m.body.rotation.set(0,0,0);
+    m.body.position.y=0;
+  } else supportBody(m.body);
 }
 
 function helmet({ helmet, pal }, wet, speed, time, print, stint) {

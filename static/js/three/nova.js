@@ -265,6 +265,7 @@ export function buildNova(m, color, liv, detailRig) {
   m.g.remove(...m.g.children.filter((c) => c !== m.label && c !== m.shadow));
   const M = m.mats = carMaterials(color, liv);
   const rig = new THREE.Group(); m.g.add(rig); m.hi = rig;
+  m.caster=null;
   const body = new THREE.Group(); rig.add(body); m.body = body;
   const groups = { body, tub: body, hubs: rig };
   const drs = new THREE.Group(); drs.position.copy(DRS_P); body.add(drs); groups.drs = drs;
@@ -324,6 +325,52 @@ export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
   m.lod = want; m.hideHelmet = hideHelmet;
 }
 
+// A 15 cm texel in the outer shadow map cannot resolve the cockpit
+// instruments, separate wheel rims or suspension joints. Use the actual
+// flattened far silhouette in ONE depth draw, including team body shape.
+// Keep the articulated rig in both shadow maps for close cars and pit work.
+const casters=new WeakMap();
+const shadowOnly=new THREE.ShaderMaterial({
+  colorWrite:false, depthWrite:false,
+  // Three uses a separate depth program when casting shadows. Clip this
+  // draw before rasterisation in colour, mirror and reflection views.
+  vertexShader:"void main(){gl_Position=vec4(2.,2.,2.,1.);}",
+  fragmentShader:"void main(){gl_FragColor=vec4(0.);}",
+});
+function silhouette(parts) {
+  const key=parts.reduce((a,b)=>a.attributes.position.count>b.attributes.position.count?a:b);
+  if(!casters.has(key)) {
+    const faces=[],points=[];
+    for(const g of parts) {
+      const p=g.attributes.position,base=points.length/3;
+      for(let i=0;i<p.count;i++) points.push(p.getX(i),p.getY(i),p.getZ(i));
+      if(g.index) for(const j of g.index.array) faces.push(base+j);
+      else for(let i=0;i<p.count;i++) faces.push(base+i);
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
+    g.setIndex(faces);
+    g.computeBoundingSphere();
+    casters.set(key,g);
+  }
+  return casters.get(key);
+}
+
+export function carShadows(m, k, selected, changed) {
+  const far=m.lodMeshes[2];
+  const compact=!!far.length && (m.lod===2 || (!selected && m.lod===1 && k>(m.caster?.visible ? 8 : 11)));
+  if(!changed && compact===!!m.caster?.visible) return;
+  if(compact && !m.caster) {
+    m.caster=new THREE.Mesh(silhouette(far.map(part=>part.geometry)),shadowOnly);
+    m.caster.name="NOVA silhouette";
+    m.caster.matrixAutoUpdate=false;
+    m.caster.castShadow=true;
+    m.g.add(m.caster);
+  }
+  if(m.caster) m.caster.visible=compact;
+  for(const mesh of m.lodMeshes[m.lod] || []) mesh.castShadow=!compact;
+}
+
 const q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
 /** Pose the rig from the car's telemetry: c.v (m/s), c.str (-1..1, + = left), c.drs (0..100), c.thr / c.brk (0..1). */
 export function poseNova(m, c, dt) {
@@ -350,7 +397,7 @@ export function poseNova(m, c, dt) {
   m.drsS = (m.drsS || 0) + Math.max(-dt * 5, Math.min(dt * 5, drsT - (m.drsS || 0)));
   m.drs.quaternion.setFromAxisAngle(Z, DRS_MAX * m.drsS);
   // sprung mass: squat with downforce (body heave limits -15 mm .. +50 mm in the model), pitch and roll
-  const heave = -0.03 * Math.min(1, (v / 85) ** 2);
+  const heave = -0.013 * Math.min(1, (v / 85) ** 2);
   m.heave = (m.heave || 0) + (heave - (m.heave || 0)) * Math.min(1, dt * 4);
   m.body.position.y = m.heave;
 }

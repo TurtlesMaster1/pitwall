@@ -274,7 +274,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
   const head = new THREE.Vector3();
   return {
     lights,
-    update(camera, target, cars, wet, fog, power) {
+    update(camera, target, cars, wet, fog, power, subject) {
       if (glow) {
         glow.visible=power>0.001;
         glow.material.uniforms.power.value=power;
@@ -309,7 +309,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       }
       const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
         .filter(o => o.d < 85**2).sort((a,b) => a.d-b.d);
-      motion.update(nearby);
+      motion.update(nearby,subject);
 
       lamps.forEach((lamp,i) => {
         if (!nearby[i]) { lamp.w = 0; return; }
@@ -346,7 +346,9 @@ export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
-  let last = new Map();
+  const ids = new Array(current.length);
+  const old = poses();
+  const slots = new Array(current.length);
   return {
     uniforms, shutter, maxTaps: mobile ? 14 : 32,
     glsl: `
@@ -355,7 +357,7 @@ export function motion(mobile = false) {
       // The lens can then reject foreground hits during a panning shot.
       bool vehiclePixel = false;
       vec4 priorSurface(vec4 world, bool canMove) {
-        if (!canMove || world.y < 0.026 || world.y > 1.25) return world;
+        if (!canMove || world.y < 0.026 || world.y > 1.36) return world;
         for (int i = 0; i < 4; i++) {
           vec4 a = carNow[i], b = carThen[i];
           vec2 p = world.xz - a.xy;
@@ -368,17 +370,26 @@ export function motion(mobile = false) {
         }
         return world;
       }`,
-    update(nearby) {
-      const next = new Map();
-      for (let i=0; i<current.length; i++) {
-        const c = nearby[i]?.c;
-        if (!c) { current[i].set(1e6,1e6,1,0); continue; }
-        const pose = current[i].set(c.x,-c.y,Math.cos(c.h),-Math.sin(c.h));
-        const old = last.get(c.id);
-        previous[i].copy(old && ((old.x-pose.x)**2 + (old.y-pose.y)**2) < 225 ? old : pose);
-        next.set(c.id, pose.clone());
+    update(nearby, subject) {
+      // The T-cam looks twenty metres down the road. Cars around that
+      // point can fill the entire motion budget on a packed grid. Reserve
+      // the first transform for the chassis carrying the camera, without
+      // changing the distance order used by spray and wet lamp reflections.
+      let n=0;
+      if(subject) slots[n++]=subject;
+      for(const {c} of nearby) {
+        if(n===slots.length) break;
+        if(c.id!==subject?.id) slots[n++]=c;
       }
-      last = next;
+      for(let i=0;i<current.length;i++) old[i].copy(current[i]);
+      for (let i=0; i<current.length; i++) {
+        if(i>=n) { current[i].set(1e6,1e6,1,0); continue; }
+        const c=slots[i];
+        const pose = current[i].set(c.x,-c.y,Math.cos(c.h),-Math.sin(c.h));
+        const prior=old[ids.indexOf(c.id)];
+        previous[i].copy(prior && ((prior.x-pose.x)**2 + (prior.y-pose.y)**2) < 225 ? prior : pose);
+      }
+      for(let i=0;i<ids.length;i++) ids[i]=i<n ? slots[i].id : null;
     },
   };
 }

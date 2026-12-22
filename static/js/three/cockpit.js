@@ -142,10 +142,17 @@ export function mirrors() {
   const atlas=new THREE.WebGLRenderTarget(width*2,height,{type:THREE.HalfFloatType});
   const camera=new THREE.PerspectiveCamera(22,width/height,0.06,166);
   const aim=new THREE.Vector3();
-  let bound, last=-Infinity;
+  // Repaint the older eye first. At 60 Hz each eye still gets 30 live
+  // views per second but rendering two scenes never lands on one frame.
+  // Light both on a cut, or if either eye would fall behind at 30 Hz.
+  let bound, last=-Infinity, left=-Infinity, right=-Infinity;
+  atlas.scissorTest=true;
   return function render(renderer,scene,model,time,grass,reflection) {
     const feed=model?.mirrorFeed;
-    if(feed && feed===bound && time-last<1/35) return;
+    const dt=time-last;
+    const both=bound!==feed || dt>0.024;
+    if(feed && !both && time-Math.min(left,right)<1/36 && dt<1/68) return;
+    const older=left<=right ? -1 : 1;
     // Never sample the active colour attachment, including in a mirror
     // behind the player on an abrupt change of the selected driver.
     if(bound) {
@@ -164,18 +171,20 @@ export function mirrors() {
       if(grass) grass.visible=false;
       renderer.shadowMap.autoUpdate=false;
       renderer.autoClear=false;
-      atlas.viewport.set(0,0,2*width,height);
-      renderer.setRenderTarget(atlas);
-      renderer.clear();
       const body=model.body.matrixWorld;
       for(const side of [-1,1]) {
+        if(!both && side!==older) continue;
         camera.position.set(0.429,0.753,0.55*side).applyMatrix4(body);
         camera.up.set(0,1,0).transformDirection(body);
         aim.set(-1,-0.012,side*0.34).transformDirection(body).add(camera.position);
         camera.lookAt(aim);
         atlas.viewport.set(side<0 ? 0 : width,0,width,height);
+        atlas.scissor.copy(atlas.viewport);
         renderer.setRenderTarget(atlas);
+        renderer.clear();
         renderer.render(scene,camera);
+        if(side<0) left=time;
+        else right=time;
       }
     } finally {
       renderer.setRenderTarget(oldTarget);

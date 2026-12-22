@@ -12,7 +12,7 @@ import { audience, spectatorMesh } from "./audience.js";
 import { updateWear } from "./wear.js";
 import { bayWidth } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
-import { applyRide } from "./ride.js";
+import { applyRide, carDatum, supportBody } from "./ride.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 
@@ -195,6 +195,16 @@ assert.deepEqual(wake(0),wake(-630));
 const damp = wake(0,()=>0), pooled = wake(0,()=>1);
 assert.ok(Math.max(...pooled) > Math.max(...damp)*1.7, "puddles feed denser spray");
 
+for (const pitch of [-0.006,0,0.003]) for(const roll of [-0.012,0,0.012]) {
+  const body=new Object3D();
+  body.rotation.set(roll,0,pitch);
+  body.position.y=-0.016;
+  supportBody(body);
+  for(const z of [-0.98,0.98]) for(const [x,y] of [[2.84,0.026],[2.12,0.026],[-2.78,0.036]]) {
+    const corner=body.localToWorld(new Vector3(x,y,z));
+    assert.ok(corner.y+carDatum>0.0269,"braking and roll preserve endplate clearance");
+  }
+}
 const poses = motion();
 const road=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(s){s.original=true;}});
 const shader={fragmentShader:"#include <opaque_fragment>"};
@@ -209,6 +219,18 @@ assert.equal(poses.uniforms.carThen.value[0].x,15);
 car.x = 90;
 poses.update([{ c: car }]);
 assert.equal(poses.uniforms.carThen.value[0].x,90);
+// Five rivals are closer to the optical aim point than the camera car.
+// Never drop its motion, nor reorder the wake and rain-light candidates.
+const pack=Array.from({length:5},(_,id)=>({c:{id,x:110+id,y:20,h:0}}));
+poses.update(pack,car);
+assert.deepEqual(poses.uniforms.carNow.value.map(p=>p.x),[90,110,111,112]);
+assert.equal(pack[0].c.id,0);
+car.x=91;
+poses.update([pack[2],{c:car},pack[0],pack[1]],car);
+assert.deepEqual(poses.uniforms.carThen.value.map(p=>p.x),[90,112,110,111]);
+poses.update([],car);
+assert.equal(poses.uniforms.carNow.value[0].x,91);
+assert.equal(poses.uniforms.carNow.value[1].x,1e6);
 
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);

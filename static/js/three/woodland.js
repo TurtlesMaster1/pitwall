@@ -55,7 +55,10 @@ function broadleaf(seed, width, mobile) {
     if (i % 2 === 0) cluster(elbow, a, 0.14);
   }
   cluster(stem(0.97), 0, 0.18);
-  return { near: finishGeo(near), far: finishGeo(far), wood: mergeGeometries(wood) };
+  // In the distance the trunk and lower forks still show against the
+  // sky. Small twigs are entirely inside the crown or below a pixel.
+  return { near: finishGeo(near), far: finishGeo(far), wood: mergeGeometries(wood),
+    stem:mergeGeometries(wood.slice(0,3).concat(wood.slice(3,19).filter((_,i)=>i%3===0))) };
 }
 
 function spruce(seed, width, mobile) {

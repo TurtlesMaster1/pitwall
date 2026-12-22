@@ -392,7 +392,9 @@ export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, cle
       if (clearOf(qx, qy, W + 14)) pts.push([qx, qy]);
     }
   }
-  const CH = span / 4, chunks = new Map();
+  // Keep a camera skimming the edge of the forest from submitting
+  // hundreds of detailed trees behind it or beyond the far shadow map.
+  const CH = Math.min(290,span / 4), chunks = new Map();
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
@@ -406,6 +408,8 @@ export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, cle
       const mat = kind ? matConif : matBroad;
       const hi = new THREE.InstancedMesh(hiG, mat, arr.length), lo = new THREE.InstancedMesh(loG, mat, arr.length);
       const tr = new THREE.InstancedMesh(model ? model.wood : trunkG, barkMat, arr.length);
+      const stem = model?.stem && new THREE.InstancedMesh(model.stem,barkMat,arr.length);
+      if(stem) stem.instanceMatrix=tr.instanceMatrix;
       arr.forEach(([x, y], i) => {
         const s = kind ? 7 + R() * 9 : 6 + R() * 8, trunkH = kind ? s * 0.2 : s * (0.24 + R() * 0.16), rot = R() * Math.PI * 2;
         q.setFromAxisAngle(up, rot);
@@ -413,6 +417,11 @@ export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, cle
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
           m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+          // Lean the trunk and both crown levels together. Groups exposed
+          // to the same wind lean in a similar direction, to varying degrees.
+          const lean=kind ? 0.039 : 0.096;
+          m4.elements[4]+=lean*height*(0.36+0.74*Math.sin(x*0.13-y*0.18));
+          m4.elements[6]+=lean*height*Math.cos(y*0.21+x*0.09);
         } else m4.compose(ps.set(x, trunkH * (kind ? 0.5 : 0.75), -y), q, sc.set(sxz, sy, sxz));
         hi.setMatrixAt(i, m4); lo.setMatrixAt(i, m4);
         if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
@@ -447,14 +456,32 @@ export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, cle
       }
       hi.userData.treeKind = kind;   // 0 broadleaf, 1 conifer: festive.js hangs lights on these
       scene.add(hi, lo, tr);
-      near.push({ hi, lo, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+      if(stem) {
+        stem.boundingSphere=tr.boundingSphere;
+        stem.castShadow=stem.receiveShadow=true;
+        scene.add(stem);
+      }
+      near.push({ hi, lo, tr, stem, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });
   }
-  const NEAR = 190;
-  const update = (camPos) => {
-    for (const t of near) { const isNear = t.c.distanceTo(camPos) - t.r < NEAR; t.hi.visible = isNear; t.lo.visible = !isNear; }
+  const secondary = active=>{
+    for(const t of near) {
+      const high=t.close && !active;
+      t.hi.visible=high;
+      t.lo.visible=!high;
+      if(t.stem) {
+        t.tr.visible=high;
+        t.stem.visible=!high;
+      }
+    }
   };
-  return { update, count: pts.length };
+  const update = (camPos, focal=1200) => {
+    // A telephoto lens resolves more detail at the same distance.
+    const reach=THREE.MathUtils.clamp(focal/7.8,104,270);
+    for(const t of near) t.close=t.c.distanceTo(camPos)-t.r < reach*(t.close?1.1:1);
+    secondary(false);
+  };
+  return { update, secondary, count: pts.length };
 }
 
 // ---------------------------------------------------------- ground materials (world-space sampled: no visible tiling)

@@ -20,7 +20,8 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
-import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { carDatum } from "./ride.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
@@ -1728,7 +1729,7 @@ function contactShadow(m) {   // soft dark footprint: grounds the car at every d
     x.setTransform(1, 0, 0, 0.5, 0, h / 4); x.fillStyle = g; x.fillRect(0, 0, w, w);
   }, false);
   const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.75 }), 6));
-  s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
+  s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035-carDatum, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
   const g = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.7, 1.9), std({ color, roughness: 0.5 }));
@@ -1765,7 +1766,7 @@ function syncCars(cars, dt) {
     }
     if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, c); else if (!m.body) simpleCar(m, m.color); }
     m.g.visible = true;
-    m.g.position.set(c.x, 0, -c.y);
+    m.g.position.set(c.x, carDatum, -c.y);
     m.g.rotation.y = c.h;
     const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
@@ -1779,6 +1780,7 @@ function syncCars(cars, dt) {
           hyper.receiveShadows(mesh);
         }
       }
+      if(broadcast && gfx.shadows) carShadows(m,k,isSel || crews.has(c.id),m.lod!==previousLod);
       poseNova(m, c, dt);
       m.xrayK = Math.max(0, Math.min(1, (m.xrayK || 0) + (isSel && v3.xray ? dt : -dt) * 2.5));
       if (m.xrayK > 0 || m.inside) setXray(m, m.xrayK);
@@ -1787,7 +1789,7 @@ function syncCars(cars, dt) {
     }
     const v = c.v || 0;
     // body pitch under braking/throttle, roll with lateral load
-    const pitchT = (c.brk || 0) * 0.012 - (c.thr || 0) * 0.004, rollT = -(c.str || 0) * Math.min(1, (v / 70) ** 2) * 0.018;
+    const pitchT = (c.brk || 0) * 0.0058 - (c.thr || 0) * 0.0022, rollT = -(c.str || 0) * Math.min(1, (v / 70) ** 2) * 0.012;
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
@@ -1856,7 +1858,7 @@ on("session", () => {
   stopPlans.clear();
 });
 let crewGfx = null;
-const HUB_Y = PIV.F[1], LIFT = 0.085;
+const HUB_Y = PIV.F[1]+carDatum, LIFT = 0.085;
 // FL FR RL RR, same order as m.wheels: [x, side (+1 = garage side), +1 front / -1 rear, hub z]
 const WHEELS = [[PIV.F[0], -1, 1, PIV.F[2]], [PIV.F[0], 1, 1, PIV.F[2]], [PIV.R[0], -1, -1, PIV.R[2]], [PIV.R[0], 1, -1, PIV.R[2]]];
 const ROLES = [["gun", 0], ["gun", 1], ["gun", 2], ["gun", 3], ["off", 0], ["off", 1], ["off", 2], ["off", 3],
@@ -1869,7 +1871,7 @@ function buildCrewGfx() {
   const N = CREW_MAX * ROLES.length;
   const mk = (geo, mat, n, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, n);
-    im.castShadow = cast; im.frustumCulled = false; im.count = 0;
+    im.castShadow = cast; im.count = 0;
     im.setColorAt(0, new THREE.Color(1, 1, 1));   // create the colour buffer before the first compile
     scene.add(im); return im;
   };
@@ -1983,7 +1985,10 @@ function ensureMen(count) {
     for (const m of b.__meshes) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
       if (service && m.material === mm.head) m.visible = false;
-      m.castShadow = true; m.frustumCulled = false;
+      m.castShadow = true;
+      // A skinned mesh's bind-pose bounds are invalid once the hips have
+      // moved to the pit box. Track a conservative sphere around the suit.
+      m.boundingSphere=new THREE.Sphere();
     }
     o.visible = false; o.updateMatrixWorld(true);
     men.push({ o, b });
@@ -2013,6 +2018,13 @@ function poseMan(man, f, suit) {
   const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob;
   const lean = f.lean || 0, tdir = _UP.clone().multiplyScalar(Math.cos(lean)).addScaledVector(fwd, Math.sin(lean));
   man.o.visible = true;
+  for(const m of man.b.__meshes) {
+    if(!m.visible) continue;
+    const bounds=m.boundingSphere;
+    bounds.center.set(f.x,0.91-crouch*0.24,f.z).applyMatrix4(_F);
+    bounds.radius=1.55;
+    bounds.applyMatrix4(_m4.copy(m.matrixWorld).invert());
+  }
   aim(man, "hips", tdir, root.clone().setY(hipH).addScaledVector(fwd, -crouch * 0.06));
   if (service) {
     const center=boneB(man,"head").addScaledVector(tdir,M.skull).addScaledVector(fwd,0.022);
@@ -2349,7 +2361,11 @@ function renderCrews(now) {
   }
   for (const im of crewGfx.list) {
     im.visible = im.count > 0;
-    if (im.visible) { im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+    if (im.visible) {
+      im.instanceMatrix.needsUpdate = true;
+      im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+    }
   }
 }
 v3.crews = crews;
@@ -2764,13 +2780,13 @@ function loop(now) {
   place(sel, dt, cars);
   v3.paddock?.(cars,now/1000);
   v3.audience?.update(camera,canvas.height,sel);
-  const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps);
+  const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
   v3.jets?.(nearby, WX.wet, PH.puddleAt);
   v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", PH.puddleAt);
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;
-  if (v3.trees) v3.trees.update(camera.position);
+  if (v3.trees) v3.trees.update(camera.position,canvas.height*camera.projectionMatrix.elements[5]/2);
   if (v3.grass) {
     const subject = sel && curShot() !== "orbit" && v3.cars.get(sel.id);
     // Long-lens shots also resolve the foreground at the base of the rig.
@@ -2801,6 +2817,7 @@ function loop(now) {
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
     secondaryCars(true);
+    v3.trees?.secondary(true);
     v3.audience?.secondary(true);
   }
   if (hyper) scene.updateMatrixWorld();
@@ -2814,6 +2831,7 @@ function loop(now) {
   } finally {
     if (secondary) {
       secondaryCars(false);
+      v3.trees?.secondary(false);
       v3.audience?.secondary(false);
     }
   }

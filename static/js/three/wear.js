@@ -231,7 +231,10 @@ export function detailPanel(mat, wear, wet, wing, print) {
         ${print ? `
         // Project in the rest pose so the print follows the moving flap.
         if(surfaceP.x< -2.53 && abs(surfaceP.z)<0.60 && abs(surfaceP.y-1.006)<0.086) {
-          vec2 uv=vec2(0.5-surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
+          // Each face has its own print. Choose in rest space so neither
+          // the camera position nor opening DRS can flip the lettering.
+          float face=dot(vLivN.xy,vec2(0.85,0.53))>0.0 ? -1.0 : 1.0;
+          vec2 uv=vec2(0.5+face*surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
           vec4 ink=texture2D(chassisPrint,uv*vec2(1.0,0.5));
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         }` : ""}
@@ -317,7 +320,7 @@ export function tyreMaterial(m, wet) {
         float y = modelMatrix[3].y + dot(localUp,transformed);
         float squash = 1.0-smoothstep(0.0,0.13,y);
         transformed.z *= 1.0 + 0.042*squash;
-        transformed -= localUp*min(y-0.0008,0.012*squash);
+        transformed -= localUp*min(y-0.0148,0.009*squash);
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;

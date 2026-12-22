@@ -30,6 +30,13 @@ export function spectatorMesh(standing, detailed, distant=false) {
     for(let i=1; i<n-1; i++) index.push(first,first+i+1,first+i,last,last+i,last+i+1);
   }
   function block(role, joint, x,y,z,w,h,d,ao=1) {
+    if(distant) {
+      // Closed triangular sections still shade from the side and back.
+      // They need six vertices per joint, including the cap and coat.
+      ring(role,joint,[[x,y-h/2,z,w*0.56,d*0.62,ao*0.78],
+        [x,y+h/2,z,w*0.56,d*0.62,ao]],3);
+      return;
+    }
     // A four-sided ring has its corners at 45 degrees.
     const a=w*Math.SQRT1_2, b=d*Math.SQRT1_2;
     ring(role,joint,[[x,y-h/2,z,a,b,ao*0.78],[x,y+h/2,z,a,b,ao]],4);

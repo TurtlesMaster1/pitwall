@@ -388,7 +388,7 @@ function buildCircuit() {
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
 
-  // asphalt with the telemetry-baked rubber line and brake marks
+  // Asphalt and tyre deposits share the track’s distance coordinates.
   // asphalt: soft mottling + fine, low-contrast aggregate (high contrast reads as grain/shimmer at speed)
   const AS = 1024;
   const aspTex = PHOTO ? null : canvasTex(AS, AS, (x, w, h) => {
@@ -496,21 +496,22 @@ function buildCircuit() {
       sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "vec4 sampledDiffuseColor = texture2D(map, gl_FrontFacing ? vMapUv : vec2(-vMapUv.x, vMapUv.y)); diffuseColor *= sampledDiffuseColor;");
     };
     const cap = std({ color: 0xc9ccd2, roughness: 0.5, metalness: 0.4 });
-    const fence = std({
+    const fence = nightCircuit ? null : std({
       map: canvasTex(64, 64, (x, w, h) => {   // fine chain-link diamonds
         x.clearRect(0, 0, w, h); x.strokeStyle = "rgba(120,126,134,0.95)"; x.lineWidth = 1.4;
         x.beginPath(); x.moveTo(0, h / 2); x.lineTo(w / 2, 0); x.lineTo(w, h / 2); x.lineTo(w / 2, h); x.closePath(); x.stroke();
       }), transparent: false, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.6,
     });
-    fence.map.repeat.set(1, 1);
+    fence?.map.repeat.set(1, 1);
     // The chain mesh falls below pixel size at speed. Horizontal tension
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
     const posts = [], nearPit = pitNear(T);
-    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit));   // festive.js strings lights along the top
+    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
     for (const [w, closed] of v3.fenceRuns) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
       scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
+      if (nightCircuit) continue;
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
       if (hyper) {
@@ -519,14 +520,17 @@ function buildCircuit() {
       }
       scene.add(f);
       let acc = 0;
-      for (let i = 1; i < w.length; i++) { acc += Math.hypot(w[i][0] - w[i - 1][0], w[i][1] - w[i - 1][1]); if (acc > (broadcast ? 4.5 : 9)) { acc = 0; posts.push(w[i]); } }
+      for (let i = 1; i < w.length; i++) { acc += Math.hypot(w[i][0] - w[i - 1][0], w[i][1] - w[i - 1][1]); if (acc > 9) { acc = 0; posts.push(w[i]); } }
     }
     if (cables.length) scene.add(new THREE.Mesh(mergeGeos(cables),
       std({ color: 0x555e68, roughness: 0.6, metalness: 0.42, side: THREE.DoubleSide })));
-    const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
-    const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
-    posts.forEach((p, i) => pm.setMatrixAt(i, mt.makeTranslation(p[0], 2.65, -p[1])));
-    scene.add(pm);
+    if (nightCircuit) nightCircuit.catchFence(scene,v3.fenceRuns);
+    else {
+      const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
+      const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
+      posts.forEach((p, i) => pm.setMatrixAt(i, mt.makeTranslation(p[0], 2.65, -p[1])));
+      scene.add(pm);
+    }
   }
   const audience = v3.audience = fans?.audience(scene, PH.rng((T.scenery_seed || 11)+143), TIME, WX.cover, MOBILE);
   // pit lane + garages
@@ -655,6 +659,18 @@ function buildCircuit() {
   nightCircuit.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11),
     mobile: MOBILE, bankMaterial, audience, venues, hyper, merge:mergeGeos, flagSpots });
   const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
+  // Follow the outer boundary with loose wooded stretches. Leave gaps
+  // for the access roads and adjoining corners. buildTrees runs the same
+  // clearance test for all these points and counts them in its budget.
+  const margins=PH.rng((T.scenery_seed || 11)+521);
+  const fringe=[];
+  for (let i=0; i<n; i+=MOBILE?8:4) {
+    for (const sign of [-1,1]) {
+      if (margins()<0.21) continue;
+      fringe.push(offset(cl,i,sign*(W+62+23*margins())));
+    }
+  }
+  groves.unshift(...fringe);
   // Seed tree groups behind the seating within the existing tree budget.
   for (const {bays} of venues) for (const bay of bays) groves.push(nightCircuit.sitePoint(bay,0,-80));
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
@@ -1165,6 +1181,12 @@ function updateWeather() {
   v3.sun=v3.rig.update(serverNow(),gloom,wt,scene,WX.fog0);
   WX.daylight.value=v3.sun.day;
   WX.paintCover.value=v3.sun.day*gloom;
+  if (broadcast && v3.temporal) {
+    const u=v3.temporal.uniforms, { x,y,z,day,dusk,direct }=v3.sun;
+    u.airLight.value.copy(scene.fog.color).multiplyScalar(0.47+0.13*day);
+    u.sunRay.value.set(x,y,z,direct*(1-gloom));
+    u.airDensity.value=0.00047+0.00023*day+0.00057*dusk+0.00042*gloom;
+  }
 }
 
 function buildFx() {

@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
+export { catchFence } from "./catch-fence.js";
 export { circuitWear, edgePaint } from "./racing-surface.js";
 export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
@@ -111,8 +112,9 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   const p = hill.attributes.position;
   for (let i=0; i<p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
-    const ridge = (1-x*x)*(1-z*z);
-    p.setY(i,ridge*ridge*(0.86+0.16*Math.sin(5*x+2*z)+0.07*Math.cos(12*x-3*z)+0.09*rnd()));
+    // A long cut bank with a flattened crest and irregular shoulder.
+    const ridge = Math.min(1,(1-x*x)*1.45)*Math.max(0,1-z*z);
+    p.setY(i,ridge*(0.86+0.11*Math.sin(5*x+2*z)+0.035*Math.cos(12*x-3*z)+0.042*rnd()));
   }
   hill.computeVertexNormals();
   function terrace(rows,covered,accent) {
@@ -221,7 +223,9 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
       };
       // Leave unspectated stretches of woodland and grass between venues.
       if (rnd()<0.62 && setup(39,33)) {
-        part(hill,bankMaterial,0x435633,0,-0.06,0,28,4+rnd()*8,16);
+        const h=2.8+rnd()*3.9;
+        part(hill,bankMaterial,0x4a5931,0,-0.065,0,29,h,21);
+        part(hill,bankMaterial,0x3a502c,4,-0.08,-12,25,h*1.14,19);
       }
       if (rnd()<0.2 && setup(11.4,8)) {
         transporter();

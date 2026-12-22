@@ -12,6 +12,9 @@ export class TemporalPass extends ShaderPass {
         pixel: { value: new THREE.Vector2() }, valid: { value: false },
         invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
         eye: { value: new THREE.Vector3() },
+        airLight: { value: new THREE.Color(0,0,0) },
+        sunRay: { value: new THREE.Vector4(0,1,0,0) },
+        airDensity: { value: 0 },
       },
       vertexShader: CopyShader.vertexShader,
       fragmentShader: `
@@ -22,6 +25,9 @@ export class TemporalPass extends ShaderPass {
         uniform vec2 pixel;
         uniform mat4 invVP, prevVP;
         uniform vec3 eye;
+        uniform vec3 airLight;
+        uniform vec4 sunRay;
+        uniform float airDensity;
         uniform bool valid;
         uniform float rain, time, cameraNear, cameraFar;
         float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
@@ -45,6 +51,23 @@ export class TemporalPass extends ShaderPass {
             bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);
           }
           c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));
+          // Integrate a shallow aerosol layer along the reconstructed
+          // camera ray. The exponential density falls off with height.
+          // The sky already contains its own scattering. Restrict the
+          // extra layer to opaque geometry before resolving the spray.
+          if (airDensity>0.0 && z<1.0) {
+            vec3 ray=world.xyz-eye;
+            float distanceM=max(0.01,length(ray));
+            float a=max(0.0,eye.y)*0.057;
+            float b=max(0.0,world.y)*0.057;
+            float average=abs(b-a)<0.001 ? exp(-0.5*(a+b)) : (exp(-a)-exp(-b))/(b-a);
+            float amount=1.0-exp(-airDensity*max(0.0,distanceM-3.0)*(0.27+0.73*average));
+            float alignment=max(0.0,dot(ray/distanceM,sunRay.xyz));
+            float forward=alignment*alignment;
+            forward*=forward;
+            vec3 scattered=airLight+vec3(0.74,0.55,0.38)*sunRay.w*forward*(0.29+forward*forward);
+            c=mix(c,scattered,amount);
+          }
           // Integrate low drifting mist only along the visible part of the ray.
           if (rain > 0.01 && depth > 3.0) {
             vec3 ray = world.xyz - eye;

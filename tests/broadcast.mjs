@@ -1,6 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { catchFence } from "./catch-fence.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
@@ -41,6 +42,16 @@ for (let t=0;t<1200;t++) {
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
 {
   const track=archive.track;
+  const fence=new Scene();
+  catchFence(fence,[[track.wall_left,true,1],[track.wall_right.slice(10,53),false,-1]]);
+  assert.equal(fence.children.length,3);
+  for(const mesh of fence.children) {
+    mesh.geometry.computeBoundingSphere();
+    assert.ok(Number.isFinite(mesh.geometry.boundingSphere.radius));
+    assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
+  }
+  assert.equal(fence.children[2].material.depthWrite,false);
+  assert.ok(fence.children[0].count>100);
   const line=racingLine(track);
   assert.equal(line.length,track.centerline.length);
   for (let i=0;i<line.length;i++) {

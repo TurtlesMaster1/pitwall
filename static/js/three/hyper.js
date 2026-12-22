@@ -396,6 +396,37 @@ const shadowGLSL = `
     }
     return sum / 12.0;
   }
+  // The near cascade covers 38 metres and spans 899 metres in depth.
+  // Estimate the caster-to-receiver distance with four taps, then open
+  // the kernel with that distance. A tyre touching the road keeps its
+  // edge while a fence or tree several metres above casts a soft shadow.
+  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres) {
+    if (metres>=0.5) return sampleRange(depths,s,coord,footprint,metres);
+    vec2 texel=1.0/s.shadowMapSize;
+    vec3 p=coord.xyz/coord.w;
+    p.z+=s.shadowBias;
+    float blocked=0.0, separation=0.0;
+    for (int j=0;j<4;j++) {
+      vec2 dir=vec2((j==0 || j==2)?1.0:-1.0,j<2?1.0:-1.0);
+      float depth=unpackRGBAToDepth(texture2D(depths,p.xy+dir*texel*1.34));
+      float delta=clamp((p.z-depth)*899.0,0.0,20.0);
+      float hit=smoothstep(0.07,0.21,delta);
+      separation+=delta*hit;
+      blocked+=hit;
+    }
+    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/38.0,0.0,3.25);
+    // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
+    // the same tap budget distributed over a disc in light space.
+    if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+    float total=texture2DCompare(depths,p.xy,p.z);
+    vec2 v=vec2(0.9659,0.2588);
+    for(int j=0;j<12;j++) {
+      vec2 offset=texel*v*(radius+0.63)*sqrt((float(j)+0.5)/12.0);
+      total+=texture2DCompare(depths,p.xy+offset,p.z);
+      v=mat2(-0.73737,0.67549,-0.67549,-0.73737)*v;
+    }
+    return total/13.0;
+  }
   float trackShadow() {
     #if NUM_DIR_LIGHT_SHADOWS == 1
       DirectionalLightShadow s = directionalLightShadows[0];
@@ -408,7 +439,7 @@ const shadowGLSL = `
     float metres = length(dFdy(vViewPosition));
     float closeVisibility = 1.0, distantVisibility = 1.0;
     if (blend < 1.0) {
-      closeVisibility = sampleRange(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
+      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
     }
     if (blend > 0.0 && fade < 1.0) {
       distantVisibility = sampleRange(directionalShadowMap[1], directionalLightShadows[1], vDirectionalShadowCoord[1], farStep, metres);

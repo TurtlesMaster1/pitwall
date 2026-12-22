@@ -78,7 +78,7 @@ def test_broadcast(tmp_path):
         shutil.copy(static / "js" / (module + ".js"), tmp_path)
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
     for module in ("broadcast", "frame-budget", "cycle", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
-                   "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface"):
+                   "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
     # Use the same module as the browser's import map, without npm.
     shutil.copy(static / "vendor/three/build/three.module.min.js", tmp_path)

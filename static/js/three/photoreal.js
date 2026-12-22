@@ -395,7 +395,7 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
   const CH = span / 4, chunks = new Map();
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-  const near = [], variant = rng(567);
+  const near = [], variant = rng(567), undergrowth = rng(781);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
@@ -427,6 +427,23 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
       hi.castShadow = lo.castShadow = tr.castShadow = true; hi.receiveShadow = lo.receiveShadow = true; tr.receiveShadow = true;
       hi.userData.noAO = lo.userData.noAO = true;   // the AO pre-pass draws cards as solid quads; leave foliage out of it
+      // Shorter, broader trees occupy the light gaps at the edge of
+      // each grove. Batch them with sparse crowns to keep the cost low.
+      if (models && !kind && arr.length>=3) {
+        const count=Math.ceil(arr.length*(mobile?0.39:0.77));
+        const shrubs=new THREE.InstancedMesh(loG,mat,count);
+        for(let i=0;i<count;i++) {
+          const [x,y]=arr[Math.floor(i*arr.length/count)];
+          const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
+          q.setFromAxisAngle(up,undergrowth()*6.28);
+          m4.compose(ps.set(x+undergrowth()*7-3.5,-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          shrubs.setMatrixAt(i,m4);
+          shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
+        }
+        shrubs.receiveShadow=true;
+        shrubs.userData.noAO=true;
+        scene.add(shrubs);
+      }
       hi.userData.treeKind = kind;   // 0 broadleaf, 1 conifer: festive.js hangs lights on these
       scene.add(hi, lo, tr);
       near.push({ hi, lo, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
@@ -593,7 +610,7 @@ export function grassMaterial(night = false) {
   const { map, normal, mean } = grassTextures();
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, tile: GRASS_TILE, bumpNear: 1.1, bumpFar: 0.0,
+    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
       g *= grassMacro(wp, dcam);
@@ -603,7 +620,7 @@ export function grassMaterial(night = false) {
       float tufts = vn(wp*1.27)*0.64+vn(wp*5.67)*0.36;
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
-      g *= 0.93 + (tufts-0.5)*0.32 + detail*(wisps-0.5)*0.29;`,
+      g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;`,
   });
   if (night) m.defines.GRASS_CLUMPS = 1;
   m.userData.mean = mean; m.userData.tfU = tfU;
@@ -839,7 +856,7 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // occasional uncut stalk. Taper the strip closest to the paint.
         float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
         bh *= (0.62+0.61*patchHeight+0.46*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
-        bw *= 0.83+0.31*hD;
+        bw *= 0.94+0.39*hD;
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
@@ -884,9 +901,15 @@ function bladeShape(seg) {
 function bladeTiles(shape, S, rho, density, seed, TILES) {
   const R = rng(seed), n = Math.ceil(Math.sqrt(rho * density) * S / TILES) * TILES, cell = S / n, per = n / TILES, out = [];
   for (let ty = 0; ty < TILES; ty++) for (let tx = 0; tx < TILES; tx++) {
-    // a jittered grid: even coverage with no bald spots or clumps, which uniform random points would give
+    // Jitter beyond the cell edges so clumps straddle adjacent rows.
+    // This remains deterministic as the lattice wraps past the camera.
     const a = new Float32Array(per * per * 4);
-    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) { const k = (j * per + i) * 4; a[k] = (tx * per + i + R()) * cell; a[k + 1] = (ty * per + j + R()) * cell; a[k + 2] = R(); a[k + 3] = R(); }
+    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
+      const k = (j * per + i) * 4;
+      a[k] = (tx * per + i + 1.56*R() - 0.28) * cell;
+      a[k + 1] = (ty * per + j + 1.56*R() - 0.28) * cell;
+      a[k + 2] = R(); a[k + 3] = R();
+    }
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute("position", shape.pos); g.setIndex(shape.index);
     g.setAttribute("aInst", new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = per * per;

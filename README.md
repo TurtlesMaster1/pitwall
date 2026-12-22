@@ -65,23 +65,21 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 ## Watching in Broadcast mode
 
-Open **Graphics** beside the camera controls and move **Quality** to **Broadcast**. The view reloads. Try **TV** for trackside shots, **T-cam** for the view over the halo, or **Rear** to look over the rear wing. **Director** cuts between trackside, onboard, pit and aerial cameras. You can still select **Chase** manually. Press **H** to hide the HUD.
+Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
 
-Broadcast starts with **Night** and **Rain**. In **Graphics**, choose **Day** or **Night** independently of the weather. **Race** follows the server, **Clear** shows a dry track and **Rain** adds rain, standing water and tyre spray. Switch conditions during a race without reloading. The choices stay in your browser. Grip, tyre strategy, telemetry and results always use the server's weather.
+The server clock synchronizes a full day and night every 20 minutes. The sun rises five minutes into the cycle and sets at minute 15. Clouds, shadows and floodlights follow the sun. The live feed supplies rain and surface wetness. Old weather and lighting links and saved display settings cannot change them.
 
-On desktop, try **Onboard** to check the mirrors, gear display and shift lights. The cockpit uses the same gearbox model as the audio. The detailed presets add a satin finish, race wear and moving spectators. Cars without an uploaded livery get a default race design on desktop. Tyre tread follows the compound fitted in the race, even during a local rain preview.
+**Graphics** defaults to **Auto**. It uses the browser's logical processor count, available device memory estimate and pointer type to choose **Low**, **Medium** or **High**. You can also select a level yourself. Older Low and Potato preferences carry over as Low. Changing levels reloads the scene. Resolution adapts to measured frame times unless you enable **Fixed 4K** on High. Performance depends on the GPU, browser and scene.
 
 The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
 
-Leave **4K rendering** off to let resolution adapt toward 30 fps. At 100%, the pixel budget is up to 1920 × 1080 on desktop and 1280 × 720 on mobile. Performance depends on the GPU, browser and scene.
+The [wet pit replay](https://pitwalls.vercel.app/?broadcast=pit&camera=cockpit) loops 26 seconds of Harrowfield from Pitwall's replay archive. The 22 cars, weather, tyres and service events come from race `2026-12-25-1030`, chunk 18. Camera cuts and pit crew movements are animated. Run `python3 tools_web/bake_pit_replay.py` to rebuild the clip while the archive is available.
 
-For a simulated race, open `/?fixtures&phase=race&broadcast=day` or `/?fixtures&phase=race&broadcast=night`. The links start in dry daylight or wet night conditions. Opening one leaves your saved graphics preferences untouched.
-
-With Chrome and Playwright installed, run the benchmark against a local server with 24 simulated cars. Omit the query string to measure a running local race. Add `--extra` for the cockpit and wheel cameras. The output includes frame rates, 95th and 99th percentile frame times, the smallest drawing buffer and the first car's displacement.
+With Chrome and Playwright installed, benchmark a local server. The first command measures the live race. The second measures the replay with a throttled CPU. Add `--extra` for cockpit and wheel cameras. The benchmark reports rendered frames, frame times, internal and output resolution and car movement. CPU throttling does not simulate a low-end GPU.
 
 ```sh
-node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=rain'
-node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=race' --day --weather=clear --extra
+node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/' --mode=auto --seconds=10
+node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?broadcast=pit' --mode=auto --level=low --seconds=27 --cpu=4 --uncapped
 ```
 
 After re-exporting the NOVA car meshes, rebuild the Broadcast lighting data with the static server running. The bake records how much light reaches each vertex at all three levels of detail. The graphics tests check that the resulting file still matches the meshes.
@@ -210,12 +208,7 @@ every page footer and the More menu. Keep them true to the code:
 
 ## Festive season
 
-From 1 December to 6 January the site dresses up for the holidays (`static/js/festive.js`): a string of
-Christmas lights under the top bar, a Santa hat on the wordmark and light snow over the pages (not on the live
-view, and none of it moves with reduced motion). On the 3D circuit (`static/js/three/christmas.js`) snow falls and
-covers the ground, the spectator banks and the tree tops, the light turns to a winter dusk, the catch fences carry
-strings of coloured bulbs and every tree is wound with lights. Visitors can switch it off with "Festive: snow &
-lights" in the graphics panel (stored as `pw_festive`). `?festive=1` or `?festive=0` forces it on or off for testing.
+From 1 December to 6 January, non-racing pages show holiday lights and snow. The site respects reduced motion and previous opt-outs. The live circuit follows the same game weather and clock throughout the year.
 
 ## Hosting on Railway (always on)
 

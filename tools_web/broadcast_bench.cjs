@@ -1,17 +1,15 @@
 // Run with Playwright and Chrome against a local server. Use a fresh profile
 // and count actual TemporalPass frames, including camera cuts and resizes.
-// node tools_web/broadcast_bench.cjs 'http://127.0.0.1:8193/?broadcast=pit&festive=0' --mode=auto --seconds=27
+// node tools_web/broadcast_bench.cjs 'http://127.0.0.1:8193/?broadcast=pit' --mode=auto --seconds=27
 // --cpu=4 slows the browser main thread only. --uncapped tests throughput
 // without vsync. Neither emulates a specific integrated GPU.
 const { chromium } = require("playwright");
-// Add --day and/or --weather=clear|race|rain to measure other lighting.
 const option = (name, fallback) => process.argv.find(a=>a.startsWith("--"+name+"="))?.split("=")[1] ?? fallback;
 const seconds=+option("seconds",8), cpu=+option("cpu",1), dpr=+option("dpr",1);
 const uncapped=process.argv.includes("--uncapped");
-const day = process.argv.includes("--day");
-const weather = process.argv.find(a=>a.startsWith("--weather="))?.slice(10) || "rain";
-if (!["clear","race","rain"].includes(weather)) throw new Error("Choose clear, race or rain");
-const url = process.argv.slice(2).find(arg=>!arg.startsWith("--")) || "http://127.0.0.1:8193/?broadcast=pit&festive=0";
+const level=option("level","auto");
+if (!["auto","low","medium","high"].includes(level)) throw new Error("Unknown rendering level");
+const url = process.argv.slice(2).find(arg=>!arg.startsWith("--")) || "http://127.0.0.1:8193/?broadcast=pit";
 
 async function benchmark(browser) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor:dpr });
@@ -21,20 +19,12 @@ async function benchmark(browser) {
   page.on("console", m => {
     if (/GL_INVALID|GL_OUT_OF_MEMORY|Shader Error|context lost/i.test(m.text())) errors.push(m.text());
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(level => {
+    localStorage.pw_gfx = JSON.stringify({level});
     localStorage.pw_consent = JSON.stringify({ v:1, media:false, analytics:false });
     localStorage.pw_quality = "high";
-  });
+  },level);
   await page.goto(url);
-  if(!["pit","live"].includes(new URL(url).searchParams.get("broadcast"))) {
-    await page.evaluate(async ({day,weather}) => {
-      const gfx = await import("/js/graphics.js");
-      gfx.setGraphicsPref("broadcastDay",day);
-      gfx.setGraphicsPref("broadcastWeather",weather);
-      gfx.setPreset("broadcast");
-    },{day,weather});
-    await page.reload();
-  }
   console.log({cpu, uncapped, dpr, seconds});
   await page.waitForFunction(() => window.v3?.mist && v3.cars.size && v3.temporal.frame > 90, null, { timeout: 60000 });
   console.log(await page.evaluate(async () => {
@@ -42,7 +32,7 @@ async function benchmark(browser) {
     const gl = v3.gfx.renderer.getContext();
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     const { prefs } = await import("/js/graphics.js");
-    return { day:prefs.broadcastDay, weather:prefs.broadcastWeather, gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), cars: v3.cars.size, feed:S.latest?.pitReplay ? S.latest.race.race_id : S.conn };
+    return { level:prefs.level, tier:prefs.tier, rain:S.latest.weather?.rain, gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), cars: v3.cars.size, feed:S.latest?.pitReplay ? S.latest.race.race_id : S.conn };
   }));
   const modes = option("mode","tv,chase,tcam,rear,heli,auto").split(",");
   if (process.argv.includes("--extra")) modes.push("cockpit","wheel");
@@ -55,22 +45,27 @@ async function benchmark(browser) {
       const intervals = [], canvas = v3.gfx.renderer.domElement;
       const scene=()=>v3.gfx.composer.readBuffer;
       let minWidth=scene().width, minHeight=scene().height;
-      const car=v3.cars.values().next().value.g;
-      const initial=car.position.clone();
+      const [id,car]=v3.cars.entries().next().value;
+      const initial=car.g.position.clone();
+      // A full loop or long pit stop can put the car back at its starting
+      // position. Measure the furthest excursion during the sample.
+      let maxDisplacement=0;
       while (performance.now() < start + seconds*1000) {
         const t = await next();
         if (rendered === v3.temporal.frame) continue;
+        const current=v3.cars.get(id);
+        if (current) maxDisplacement=Math.max(maxDisplacement,current.g.position.distanceTo(initial));
         intervals.push(t-last);
-        minWidth=Math.min(minWidth,scene().width);
-        minHeight=Math.min(minHeight,scene().height);
+        minWidth=Math.floor(Math.min(minWidth,scene().width));
+        minHeight=Math.floor(Math.min(minHeight,scene().height));
         rendered = v3.temporal.frame;
         last = t;
       }
       intervals.sort((a,b) => a-b);
       const p = q => +intervals[Math.floor(q*intervals.length)].toFixed(1);
       return { fps: +((rendered-frame)*1000/(last-start)).toFixed(1), p95ms:p(0.95), p99ms:p(0.99),
-        minInternal:[minWidth,minHeight], endInternal:[scene().width,scene().height], output:[canvas.width,canvas.height],
-        movedM:Math.round(car.position.distanceTo(initial)) };
+        minInternal:[minWidth,minHeight], endInternal:[Math.floor(scene().width),Math.floor(scene().height)], output:[canvas.width,canvas.height],
+        maxDisplacementM:Math.round(maxDisplacement) };
     },seconds);
     console.log(cam, JSON.stringify(sample));
     if (sample.fps < 30) errors.push(cam+" averaged below 30 fps");

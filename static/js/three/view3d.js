@@ -11,33 +11,27 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
 import { clone as skClone } from "three/addons/utils/SkeletonUtils.js";
 import { spectatorBanks } from "./spectators.js";
-import { Sky } from "three/addons/objects/Sky.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
-import { S, interpCars, select, emit, on } from "../store.js";
+import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, poseNova, setXray, NOVA, PAINT } from "./nova.js";
-import { prefs as gfx, onGraphics, preset as gfxPreset, sceneMode, uhdSize } from "../graphics.js";
-import { buildFestive } from "./christmas.js";
+import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
   ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"],
 ];
 const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4, inter: 0x38c96b, wet: 0x3d8bff };
-const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-// Photo: the photoreal look (js/three/photoreal.js) - PBR ground built from procedural blade / aggregate textures
-// (grass blades around the action, packed-aggregate asphalt, gravel), leaf-card trees with light transmission, a sky
-// environment with ground bounce, AgX tone mapping with a restrained grade, and metallic-lacquer paint. Picked with the
-// graphics panel's Photo and Hyper presets, or forced with ?photo=1 / ?photo=0. Heavier than the other presets;
-// photoreal.js isn't even fetched without it. Extra dials: ?grass=0 (no blade grass), ?grassd= (blade density, 1),
-// ?trees= (tree density, 1), ?mb=1 (camera motion blur, off by default), ?mblur= (its shutter in ms, 3).
+const TIER=gfx.tier;
+const MOBILE = TIER==="low"; // Also used by low-core-count desktops.
+const BALANCED = TIER==="medium";
+// Circuit geometry, weather and the clock are shared across quality levels.
 const PQ = new URLSearchParams(location.search);
 const MODE = sceneMode(PQ), PHOTO = MODE !== "standard";
 const [PH, hyper, broadcast, finish, nightCircuit, fans, service, visor] = await Promise.all([
@@ -57,7 +51,7 @@ v3.setCam = (k) => setCam(k); v3.set3d = (on) => set3d(on);
 let renderer, composer, scene, camera, sky, sunLight, carProto = null, tvCams = [], gantryLights = [];
 let smooth = null, lastT = performance.now();
 const TIME = { value: 0 };          // shared shader clock (flags, clouds)
-let clouds = null, fx = null, sunDirV = null;
+let fx = null;
 const stage = document.getElementById("stage");
 
 // ---------------------------------------------------------- DOM: the canvas only (overlays are js/ui/broadcast.js)
@@ -306,102 +300,19 @@ function buildLighting() {
   setLighting();
 }
 
-// Keep the two sets of lights outside the circuit so a track reveal will
-// not dispose the sky. The HDR panorama loads only after Day is selected.
-// It can finish loading while the viewer is back under floodlights.
-const rigs = new Map();
+// A single continuous rig avoids swapping shader programs at sunset.
 function setLighting() {
-  const night = !!broadcast && !gfx.broadcastDay;
-  let rig = rigs.get(night);
-  if (!rig) {
-    const root = new THREE.Group();
-    root.name = night ? "Floodlights" : "Daylight";
-    rig = night ? broadcast.lighting(renderer,root) : daylight(root);
-    rig.root = root;
-    rigs.set(night,rig);
-    scene.add(root);
-  }
-  for (const other of rigs.values()) other.root.visible = other === rig;
-  v3.rig = rig;
-  v3.shadows = rig.shadows;
-  sky = rig.sky; clouds = rig.clouds; sunLight = rig.key; WX.hemi = rig.hemi;
-  sunDirV = rig.key.userData.dir;
-  scene.environment = rig.root.environment;
-  if (night) renderer.toneMappingExposure = 0.94;
-  if (v3.temporal) v3.temporal.uniforms.valid.value = false;
+  const root=new THREE.Group();
+  root.name="Race sky";
+  scene.add(root);
+  const rig=v3.rig=broadcast.lighting(renderer,root);
+  sky=rig.sky;
+  sunLight=rig.key;
+  scene.environment=root.environment;
+  sunLight.shadow.mapSize.set(gfx.shadowRes,gfx.shadowRes);
+  v3.shadows=hyper.shadowRanges(root,sunLight,TIER!=="high",true);
 }
 
-function daylight(scene) {
-  // sky + sun (late afternoon), image-based lighting from the same sky
-  const sky = new Sky(); sky.scale.setScalar(broadcast ? 150 : 8000);
-  const sun = hyper ? hyper.sun : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(PHOTO ? 57 : 61), THREE.MathUtils.degToRad(228));   // photo: a higher, less orange afternoon sun
-  Object.assign(sky.material.uniforms, {});
-  sky.material.uniforms.turbidity.value = hyper ? 3.4 : 3.8; sky.material.uniforms.rayleigh.value = hyper ? 1.5 : 2.4;
-  sky.material.uniforms.mieCoefficient.value = 0.003; sky.material.uniforms.mieDirectionalG.value = 0.86;
-  sky.material.uniforms.sunPosition.value.copy(sun);
-  scene.add(sky);
-
-  // clouds: a dome shaded with layered noise, lit from the sun side, carried by the wind and slowly changing shape
-  const clouds = new THREE.Mesh(new THREE.SphereGeometry(broadcast ? 140 : 5000, 48, 24), new THREE.ShaderMaterial({
-    uniforms: { time: TIME, sunDir: { value: sun.clone() }, cover: WX.cover, stormAlpha: { value: 1 } },
-    vertexShader: "varying vec3 vDir; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vDir = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }",
-    fragmentShader: GLSL_NOISE + `
-      uniform float time; uniform vec3 sunDir; uniform float cover, stormAlpha; varying vec3 vDir;
-      float fb5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.02 + 11.3; a *= 0.5; } return s; }
-      // p is a point on a flat cloud deck (1 unit ~ 0.6 x its height): a ~1.5 km deck in a 12 m/s wind moves 0.013
-      // units a second; the domain warp drifts too, so the clouds billow and break up as they go instead of sliding as one sheet
-      float cl(vec2 p){
-        p += vec2(0.024, 0.009) * time;
-        p += 0.42 * (vec2(vn(p * 0.45 + time * 0.0045), vn(p * 0.45 + 9.1 - time * 0.0045)) - 0.5);
-        return fb5(p);
-      }
-      void main(){
-        vec3 d = normalize(vDir);
-        if (d.y < 0.004) discard;
-        vec2 p = d.xz / (d.y + 0.06) * 1.6;
-        float n = cl(p);
-        float cov = smoothstep(0.5 - cover * 0.42, 0.8 - cover * 0.32, n);
-        if (cov < 0.01) discard;
-        float n2 = cl(p + sunDir.xz * 0.18);
-        float lit = clamp(1.0 - (n2 - n) * 5.0, 0.3, 1.15);
-        float toward = pow(max(dot(d, sunDir), 0.0), 5.0);
-        vec3 col = mix(vec3(0.42, 0.46, 0.56), vec3(1.0, 0.9, 0.78), lit) + vec3(1.0, 0.62, 0.3) * toward * 0.9 * (1.0 - cover);
-        col = mix(col, vec3(0.36, 0.39, 0.44) * (0.75 + 0.35 * lit), cover * 0.85);   // rain clouds: flat and grey
-        ${hyper ? `float depth = smoothstep(0.26, 0.74, n);
-        vec3 stormCol = mix(vec3(0.48,0.54,0.61), vec3(0.105,0.135,0.18), depth);
-        col = mix(col, stormCol * (0.68 + 0.42 * lit), cover * smoothstep(0.02,0.23,d.y));` : ""}
-        gl_FragColor = vec4(col * 0.9, stormAlpha * cov * smoothstep(0.0, 0.14, d.y) * (0.95 + 0.05 * cover));
-      }`,
-    transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
-  }));
-  clouds.renderOrder = -1; scene.add(clouds);
-  if (hyper && renderer.capabilities.isWebGL2) hyper.volumeClouds(clouds);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene(); const sky2 = new Sky(); sky2.scale.setScalar(100); sky2.material.uniforms.sunPosition.value.copy(sun);
-  for (const k of ["turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"]) sky2.material.uniforms[k].value = sky.material.uniforms[k].value;
-  envScene.add(sky2);
-  if (PHOTO) envScene.add(PH.groundBounceMesh());   // sunlit grass bouncing light back up into every downward-facing surface
-  const environment = pmrem.fromScene(envScene, 0, 0.1, 1000);
-  scene.environment = environment.texture;
-  if (hyper) hyper.loadSky(renderer, scene, sky, clouds, WX.cover, environment);
-  pmrem.dispose();
-  const hemi = new THREE.HemisphereLight(0xa9c6ff, 0x3a4628, hyper ? 0.42 : PHOTO ? 0.3 : 0.6);
-  scene.add(hemi);
-  hemi.userData.base = hemi.intensity;
-  const sunLight = new THREE.DirectionalLight(hyper ? 0xfff2e2 : PHOTO ? 0xffe2bc : 0xffcf9a, hyper ? 4.1 : PHOTO ? 5.2 : 6.4);
-  sunLight.castShadow = true; sunLight.userData.base = sunLight.intensity;
-  const shadowRes = shadowSize();
-  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  Object.assign(sunLight.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 900 });
-  sunLight.shadow.bias = hyper ? -0.000035 : -0.0004;
-  sunLight.shadow.normalBias = hyper ? 0.012 : 0.03;
-  sunLight.userData.dir = sun.clone();
-  scene.add(sunLight, sunLight.target);
-  const shadows = hyper && hyper.shadowRanges(scene, sunLight, MOBILE, !!broadcast);
-  return { sky, clouds, key:sunLight, hemi, shadows };
-}
-
-// Keep the renderer, lights, camera, car models and post-processing across reveals.
 let circuit = [];
 function disposeCircuit() {
   const assets = new Set();
@@ -793,7 +704,7 @@ function buildCircuit() {
     for (const root of scene.children.slice(first)) root.traverse(o => {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
-    v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", 1), ground: grassMat,
+    v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
       clumps: !!broadcast, width: broadcast ? 0.73 : hyper ? 0.58 : 1, height: broadcast ? 0.58 : hyper ? 0.48 : 1 });
     if (hyper) {
       v3.grass.U.uGain.value.set(0.92, 1.05);
@@ -804,7 +715,7 @@ function buildCircuit() {
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
     v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
-      mobile: MOBILE, density: pnum("trees", 1), treeModels: hyper?.treeModels });
+      mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -982,7 +893,6 @@ function buildCircuit() {
     scene.add(poles, flags);
   }
   fx = v3.fx = buildFx(); buildRain();
-  v3.festive = buildFestive({ scene, fenceRuns: v3.fenceRuns, mobile: MOBILE, time: TIME, ground: v3.groundMat, banks: v3.bankMat, grass: v3.grass });   // snow + Christmas lights (festive.js)
   // TV camera positions: every ~250 m outside the wall
   if (broadcast) v3.trackside = broadcast.trackside(T, offset, v3.fenceRuns);
   else for (let i = 0; i < n; i += 55) {
@@ -1012,7 +922,7 @@ class RacePass extends RenderPass {
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
-    if (MOBILE) return;
+    if (!gfx.ao) return;
     const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
     // Only the geometry pass needs depth. AO and denoising read it as a texture.
     if (hyper) ao.gtaoRenderTarget.depthBuffer = ao.pdRenderTarget.depthBuffer = false;
@@ -1072,7 +982,7 @@ function build() {
   }
   loadCar();
   buildLighting();
-  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME, broadcast ? 1152 : undefined);
+  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME, BALANCED ? 832 : 1152);
   buildCircuit();
 
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
@@ -1092,7 +1002,11 @@ function build() {
     if (MOBILE && !broadcast) composer.addPass(v3.mb);
     else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME, v3.mist?.texture, v3.motion));
   }
-  v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), broadcast ? 0.18 : PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, broadcast ? 1.25 : PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
+  if (gfx.bloom) {
+    v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),0.18,0.35,1.25);
+    hyper.preparePostEffects(v3.bloom);
+    composer.addPass(v3.bloom);
+  }
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
     uniforms: { ...(broadcast ? { glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
@@ -1127,9 +1041,6 @@ function build() {
     v3.mb = PH.makeMotionBlur(); v3.mb.shutter = pnum("mblur", 3) / 1000;   // shutter time; fast-shutter sports TV is ~1/250 s
     composer.addPass(v3.mb);
   }
-  v3.smaa = new SMAAPass(1, 1);
-  if (hyper) hyper.preparePostEffects(v3.bloom, v3.smaa, renderer.capabilities.isWebGL2);
-  composer.addPass(v3.smaa);
   if (PHOTO) Object.assign(PAINT, { clearcoatRoughness: 0.38, envMapIntensity: 0.84 });
   v3.gfx = { renderer, scene, camera, composer };   // for debugging from the console
   applyQuality();
@@ -1146,7 +1057,7 @@ function renderPackedDepth() {
   renderer.setRenderTarget(mbRT);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
-  if (v3.grass) v3.grass.group.visible = !v3.low;
+  if (v3.grass) v3.grass.group.visible = true;
   scene.overrideMaterial = prevOverride; scene.background = prevBg; scene.fog = prevFog;
 }
 function renderMotionBlur(sel, dt) {
@@ -1222,8 +1133,7 @@ function pointsPool(cap, frag, blending, header = "") {
 // ---------------------------------------------------------- weather: rain, wet track, spray, a darker sky
 // All driven by the server's weather {rain, wetness}: rain = falling streaks + clouds + light, wetness = the
 // track (darker, glossier, reflective) and spray behind cars.
-const WX = { rain: 0, wet: 0, roadWet: { value: 0 }, daylight: { value: 0 }, paintCover: { value: 0 }, cover: { value: 0 }, hemi: null, fog0: 0, mats: [], drops: null, spray: null, force: null };
-try { const m = /[?&]wx=([\d.]+)/.exec(location.search); if (m) WX.force = Math.min(1, +m[1]); } catch {}
+const WX = { rain: 0, wet: 0, roadWet: { value: 0 }, daylight: { value: 0 }, paintCover: { value: 0 }, cover: { value: 0 }, fog0: 0, mats: [], drops: null };
 function buildRain() {
   const N = MOBILE ? 2600 : 9000;
   if (hyper) {
@@ -1266,24 +1176,12 @@ function buildRain() {
   scene.add(lines);
   WX.drops = lines;
 }
-const DUSK = new THREE.Color(0.32, 0.38, 0.5);
-function updateWeather(dt) {
-  const w = (S.latest && S.latest.weather) || { rain: 0, wetness: 0 };
-  const localWeather = broadcast && gfx.broadcastWeather;
-  const force = WX.force ?? (localWeather === "rain" ? 0.78 : localWeather === "clear" ? 0 : null);
-  const tRain = force ?? (w.rain || 0), tWet = force != null ? Math.min(1, force * 1.1) : w.wetness || 0;
-  // A local preview takes effect on the next frame. Keep the natural
-  // transition for subsequent changes coming from the race server.
-  if (broadcast && WX.viewWeather !== localWeather) {
-    WX.rain=tRain;
-    WX.wet=tWet;
-    WX.viewWeather=localWeather;
-    v3.mist?.reset();
-    if(v3.temporal) v3.temporal.uniforms.valid.value=false;
-  }
-  WX.rain += (tRain - WX.rain) * Math.min(1, dt * 0.6);
-  WX.wet += (tWet - WX.wet) * Math.min(1, dt * 0.4);
-  const r = WX.rain, wt = WX.wet, gloom = Math.min(1, r * 1.2), winter = v3.festive?.overcast() || 0;   // festive: a dimmer winter sun
+function updateWeather() {
+  // Use the server snapshot directly. No local weather, speed or time of
+  // day controls, including preferences and URLs from older versions.
+  const w=S.latest?.weather;
+  const r=WX.rain=w?.rain ?? 0, wt=WX.wet=w?.wetness ?? 0;
+  const gloom=Math.min(1,r*1.2);
   if (WX.drops) {
     WX.drops.visible = r > 0.02;
     WX.drops.material.uniforms.inten.value = r;
@@ -1298,24 +1196,9 @@ function updateWeather(dt) {
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
-  scene.environment = v3.rig.root.environment;
-  WX.daylight.value = broadcast && !gfx.broadcastDay ? 0 : 1;
-  WX.paintCover.value = WX.daylight.value * gloom;
-  if (!WX.daylight.value) return;
-  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom) * (1 - 0.55 * winter);
-  if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + (hyper ? 0.48 : 0.25) * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
-  if (scene.fog && WX.fog0) { scene.fog.density = WX.fog0 * (1 + 3.5 * gloom); scene.fog.color.setRGB(0.765 - 0.24 * gloom, 0.824 - 0.25 * gloom, 0.878 - 0.24 * gloom); }
-  // Rain obscures distant stands even on circuits with a large bounding box.
-  if (hyper && scene.fog) {
-    scene.fog.density = Math.hypot(WX.fog0 * (1 + 1.65 * gloom), 0.0037 * gloom);
-    scene.fog.color.setRGB(0.765 - 0.425 * gloom, 0.824 - 0.409 * gloom, 0.878 - 0.363 * gloom);
-    renderer.toneMappingExposure = 0.89 - 0.085 * gloom;
-  }
-  if (sky?.material.uniforms.turbidity) sky.material.uniforms.turbidity.value = (hyper ? 3.4 : 3.8) + 10 * gloom;
-  // festive: a winter dusk (lower light, a darker blue-grey haze) so the Christmas lights glow against it
-  renderer.toneMappingExposure = (hyper ? 0.89 - 0.085 * gloom : PHOTO ? 0.72 : 0.66) * (1 - 0.24 * winter);
-  if (WX.hemi) WX.hemi.intensity *= 1 - 0.35 * winter;   // (both of these are set afresh above, every frame)
-  if (scene.fog && WX.fog0 && winter) scene.fog.color.multiplyScalar(1 - 0.3 * winter).lerp(DUSK, 0.25 * winter);
+  v3.sun=v3.rig.update(serverNow(),gloom,wt,scene,WX.fog0);
+  WX.daylight.value=v3.sun.day;
+  WX.paintCover.value=v3.sun.day*gloom;
 }
 
 function buildFx() {
@@ -1335,7 +1218,7 @@ function buildFx() {
     gl_FragColor = vec4(tint, density * vA);`,
     THREE.NormalBlending, `uniform float time; ${GLSL_NOISE}`);
   smoke.pts.material.uniforms.time = TIME;
-  const sprayCap = MOBILE ? 1400 : 4800;
+  const sprayCap = MOBILE ? 900 : BALANCED ? 2200 : 4800;
   const spray = {
     pts: hyper ? hyper.sprayMist(sprayCap, GLSL_NOISE) : new THREE.InstancedMesh(
       new THREE.SphereGeometry(1, 10, 8),
@@ -1355,7 +1238,7 @@ function buildFx() {
     ior: 1.333, envMapIntensity: 1.45, transparent: true, opacity: 0.72,
     depthWrite: false, side: THREE.DoubleSide,
   });
-  const sheetCap = MOBILE ? 64 : 128;
+  const sheetCap = MOBILE ? 24 : BALANCED ? 48 : 96;
   const sheetState = hyper
     ? { sheets: hyper.splashMesh(sheetCap, sheetMaterial, GLSL_NOISE) }
     : buildLegacySheets(sheetCap, sheetMaterial);
@@ -1459,6 +1342,10 @@ function updateFx(cars, dt) {
   const waves = WX.wet > 0.06 && v3.reflection?.waves;
   const focus = waves && cars.find(c => c.id === S.selected);
   const wakeTime = performance.now() / 1000;
+  // Only run the individual spray and splash simulation where droplets
+  // resolve. A telephoto lens can still see them from farther away. Keep
+  // recording tyre trails around the focus and leave plume history intact.
+  const dropRange = broadcast ? Math.max(64,Math.min(210,52*camera.projectionMatrix.elements[5])) : Infinity;
   const windX = 1.6 + 0.85 * Math.sin(0.81 * wakeTime);
   const windZ = 0.9 + 0.65 * Math.cos(0.54 * wakeTime);
   if (waves) {
@@ -1521,7 +1408,10 @@ function updateFx(cars, dt) {
     }
     // Wet tyres throw an outward splash fan and a trail of smaller airborne drops.
     const sprayPower = WX.wet * Math.min(1, v / 60);
-    if (sprayPower > 0.12 && v > 12) {
+    const nearbyDrops = !broadcast || c.id===S.selected ||
+      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
+    const nearTrail = focus && (c.x-focus.x)**2+(c.y-focus.y)**2 < 110*110;
+    if (sprayPower > 0.12 && v > 12 && (nearbyDrops || nearTrail)) {
       const emit = fx.sprayEmit.get(c.id) || [0, 0, 0, 0];
       const puddleEmit = fx.puddleEmit.get(c.id) || { phase: [0, 0, 0, 0], inside: [false, false, false, false] };
       fx.sprayEmit.set(c.id, emit);
@@ -1536,7 +1426,6 @@ function updateFx(cars, dt) {
         const localZ = Math.abs(axle[2]) * side;
         const wx = c.x + ch * axle[0] + sh * localZ;
         const wy = c.y + sh * axle[0] - ch * localZ;
-        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
         if (waves) {
           // Sweep the contact patch between snapshots. Never bridge a teleport.
           const tracks = puddleEmit.tracks ??= [];
@@ -1556,6 +1445,12 @@ function updateFx(cars, dt) {
           }
           last.x = wx; last.z = -wy;
         }
+        if (!nearbyDrops) {
+          emit[index] = puddleEmit.phase[index] = 0;
+          puddleEmit.inside[index] = false;
+          continue;
+        }
+        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
         if (puddleStrength > 0.22) {
           if (!puddleEmit.inside[index]) puddleEmit.phase[index] = 1;
           puddleEmit.inside[index] = true;
@@ -1881,7 +1776,7 @@ function syncCars(cars, dt) {
       const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
       const previousLod = m.lod;
-      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", v3.low || MOBILE || (broadcast && !isSel && k > 4) ? 1 : 0);   // no helmet in the onboard camera's face
+      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", MOBILE || (broadcast && !isSel && (BALANCED || k > 4)) ? 1 : 0);   // no helmet in the onboard camera's face
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
@@ -1947,7 +1842,7 @@ function drawTag(m, c, isSel) {
 // ---------------------------------------------------------- pit crews: mechanics with wheel guns change all four tyres in the box
 // Box position, service and release come from separate game messages. Estimate
 // the work only until the event arrives (or when joining halfway through).
-const CREW_MAX = MOBILE ? 2 : 4;                 // crews drawn at once (the ones nearest the camera): 17 skinned people each
+const CREW_MAX = MOBILE ? 1 : BALANCED ? 2 : 4;                 // crews drawn at once (the ones nearest the camera): 17 skinned people each
 const crews = new Map();                         // car id -> crew state
 const stopPlans = new Map();
 on("events", events => {
@@ -2436,7 +2331,7 @@ function renderCrews(now) {
       crewBounds.center.set(cr.frame.x, 1, -cr.frame.y);
       return dd < 420 && crewFrustum.intersectsSphere(crewBounds);
     }).sort((a,b) => (b[0].id===S.selected)-(a[0].id===S.selected) || a[1]-b[1])
-    .slice(0, v3.low ? 1 : CREW_MAX);
+    .slice(0, CREW_MAX);
   if (!list.length && !crewGfx?.active) return;
   if (service && list.length && posedCrews.length === list.length && list.every(([cr,dd],i) => {
     if (cr !== posedCrews[i]) return false;
@@ -2710,7 +2605,7 @@ function place(c, dt, cars) {
   }
   // depth precision: near plane scales with how far away we're looking (onboard shots keep it tight)
   if (broadcast) {
-    const far = Math.max(gfx.broadcastDay ? 1450 : 430, 2.5 * camera.position.distanceTo(smooth.t) + 120);
+    const far = Math.max(430+1020*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
     if (Math.abs(camera.far - far) > 40) { camera.far = far; camera.updateProjectionMatrix(); }
   }
   const near = ["cockpit", "tcam", "rear", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
@@ -2750,9 +2645,9 @@ function resizeView(adaptiveRatio) {
   const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
   if (broadcast && !gfx.uhd) {
     const scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
-    const budget = broadcast.limits(width, height, gov.hi.max, scale, MOBILE);
+    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1), scale, MOBILE || BALANCED);
     // Start at the ceiling on resize or an explicit preference change.
-    if (width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
+    if (adaptiveRatio == null || width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
     Object.assign(gov, budget);
   }
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
@@ -2774,65 +2669,23 @@ window.addEventListener("resize", onResize);
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 
 // quality governor: scale render resolution with measured frame time (ignores throttled/background frames)
-const gov = { ema: 16, at: 0, max: MOBILE ? 1.5 : Math.min(2, window.devicePixelRatio || 1), min: MOBILE ? 0.75 : 1, aoOff: false };
-gov.hi = { max: gov.max, min: gov.min };
-gov.lo = { max: MOBILE ? 0.75 : 1, min: MOBILE ? 0.6 : 0.75 };
+const gov = v3.gov = {ema:16,at:0};
 function govern(dt, now) {
   if (gfx.uhd || document.hidden) return;
-  if (broadcast) {
-    const pr = drawRatio;
-    const next = broadcast.adapt(gov, dt, now, pr);
-    if (next !== pr) resizeView(next);
-    return;
-  }
-  if (dt <= 0 || dt > 0.1) return;
-  gov.ema += (dt * 1000 - gov.ema) * 0.05;
-  if (now - gov.at < 1500) return;
-  const pr = renderer.getPixelRatio();
-  let next = pr;
-  if (gov.ema > 21 && pr > gov.min) next = Math.max(gov.min, pr - 0.25);
-  else if (gov.ema < 13 && pr < gov.max) next = Math.min(gov.max, pr + 0.25);
-  if (gov.ema > 19 && v3.ao && v3.ao.enabled) { v3.ao.enabled = false; gov.aoOff = true; gov.at = now; return; }   // AO goes before resolution does
-  if (next !== pr) { gov.at = now; resizeView(next); v3.bloom && (v3.bloom.enabled = next >= 1 && !v3.low && gfx.bloom); }
-  else if (now - gov.at > 1500) gov.at = now - 1000;
+  const next = broadcast.adapt(gov,dt,now,drawRatio);
+  if (next !== drawRatio) resizeView(next);
 }
-v3.gov = gov;
-// v3.low is the old lighter-picture tier: lower resolution, no shadow map, ambient occlusion, bloom or speed blur, the
-// low-poly car at every distance, one pit crew drawn. Stream quality (js/quality.js) is about the feed and no longer
-// sets it: a slow connection says nothing about the GPU, and the frame-time governor above already backs the
-// resolution and AO off on a slow machine. How the picture is drawn is the graphics settings panel's job
-// (js/graphics.js): a preset and its resolution scale rescale the governor's own min/max, and shadows/AO/bloom can
-// each be forced off. Nothing sets v3.low now.
 function applyQuality() {
-  v3.low = false;
-  if (gov.preset !== gfx.preset || gov.uhd !== gfx.uhd) { gov.preset = gfx.preset; gov.uhd = gfx.uhd; gov.aoOff = false; }   // a newly picked preset gets its AO back; the governor may drop it again
-  const base = v3.low ? gov.lo : gov.hi, scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
-  gov.max = base.max * scale; gov.min = Math.min(gov.max, base.min * scale);
   if (!renderer) return;
-  const pr = renderer.getPixelRatio(), next = Math.max(gov.min, Math.min(gov.max, v3.low ? pr : gov.max));
-  resizeView(next);
-  if (broadcast && v3.rig !== rigs.get(!gfx.broadcastDay)) setLighting();
-  if (v3.shadows) v3.shadows.setEnabled(!v3.low && gfx.shadows);
-  else if (sunLight) sunLight.castShadow = !v3.low && gfx.shadows;
-  if (v3.ao) v3.ao.enabled = !v3.low && !gov.aoOff && gfx.ao;
-  if (v3.bloom) v3.bloom.enabled = !v3.low && (broadcast || renderer.getPixelRatio() >= 1) && gfx.bloom;
-  if (v3.grass) v3.grass.group.visible = !v3.low;   // photo: blade grass and motion blur go with the shadows on Low
-  if (v3.mb) v3.mb.enabled = !v3.low;
-  if (sunLight) {   // the quality preset's shadow map size; a new size needs a new map, which three allocates on the next render
-    const sz = shadowSize();
-    if (sunLight.shadow.mapSize.x !== sz) { sunLight.shadow.mapSize.set(sz, sz); if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; } }
-  }
-  if (v3.smaa) v3.smaa.enabled = gfxPreset().smaa;
+  v3.shadows.setEnabled(gfx.shadows);
+  resizeView(gov.max);
 }
-// sun shadow map size from the quality preset (Potato/Low 1024, Medium 2048, High and Photo 4096, Ultra/Hyper 8192); phones get half, at most 2048
-function shadowSize() {
-  if (broadcast && gfx.broadcastDay) return MOBILE ? 1536 : 3072;
-  const r = gfxPreset().shadowRes;
-  return MOBILE ? Math.min(2048, r / 2) : r;
-}
-onGraphics(applyQuality);
-onGraphics(() => { if (sceneMode(PQ) !== MODE) location.reload(); });
-applyQuality();
+// Changing the effective level changes streamed geometry and GPU targets.
+// Only a switch that changes the rig needs to rebuild the scene.
+onGraphics(() => {
+  if (gfx.tier !== TIER) location.reload();
+  else applyQuality();
+});
 // Avoid running the full broadcast behind the film or a second WebGL renderer.
 const signingIn = document.getElementsByClassName("auth-form");
 const settingUp = document.getElementsByClassName("first-drive");
@@ -2892,21 +2745,19 @@ function loop(now) {
   syncCars(cars, dt);
   updateCrews(cars, dt, now, clock);
   if (!hyper) updateFx(cars, dt);
-  updateWeather(dt);
-  v3.festive?.update(camera, renderer, scene.fog, WX.rain);
+  updateWeather();
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
   place(sel, dt, cars);
   v3.paddock?.(cars,now/1000);
   v3.audience?.update(camera,canvas.height,sel);
-  const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, gfx.broadcastDay);
+  const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps);
   v3.jets?.(nearby, WX.wet, PH.puddleAt);
   v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", PH.puddleAt);
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;
-  if (clouds) clouds.position.copy(camera.position);
   if (v3.trees) v3.trees.update(camera.position);
   if (v3.grass) {
     const subject = sel && curShot() !== "orbit" && v3.cars.get(sel.id);
@@ -2918,10 +2769,10 @@ function loop(now) {
   }
   if (v3.grade) {
     const u = v3.grade.uniforms, shot = sel ? curShot() : "orbit";
-    u.blur.value = !v3.low && !hyper && ["chase", "cockpit", "tcam", "wheel"].includes(shot) && sel ? Math.max(0, Math.min(1, ((sel.v || 0) - 45) / 45)) * (shot === "chase" ? 0.006 : 0.01) : 0;
-    const sp = _v.copy(camera.position).addScaledVector(sunDirV, 3000).project(camera);
+    u.blur.value = !hyper && ["chase", "cockpit", "tcam", "wheel"].includes(shot) && sel ? Math.max(0, Math.min(1, ((sel.v || 0) - 45) / 45)) * (shot === "chase" ? 0.006 : 0.01) : 0;
+    const sp = _v.copy(camera.position).addScaledVector(sky.material.uniforms.solar.value, 3000).project(camera);
     const on = sp.z < 1 && Math.abs(sp.x) < 1.6 && Math.abs(sp.y) < 1.6;
-    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && WX.daylight.value ? Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
+    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && v3.sun.direct ? v3.sun.direct * Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
     if (broadcast) {
       u.sensorTime.value = TIME.value;
@@ -2931,7 +2782,7 @@ function loop(now) {
     }
   }
   updateGantry();
-  const onboard = broadcast && !MOBILE && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
     secondaryCars(true);

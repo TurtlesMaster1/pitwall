@@ -37,6 +37,13 @@ export class Waves {
   // Sample only newly exposed terrain as the grid moves. The waterline
   // changes smoothly with weather without flushing waves already in flight.
   setWater(sampleBasin, wet) {
+    // During a stop the grid can sit over the same asphalt for hundreds
+    // of frames. Only the impulses and the wave equation keep changing.
+    if (this.sampler === sampleBasin && this.waterX === this.x && this.waterZ === this.z && this.level === wet) return;
+    this.sampler=sampleBasin;
+    this.waterX=this.x;
+    this.waterZ=this.z;
+    this.level=wet;
     const { n, spacing, basin, depth, height, last } = this;
     const waterline = 0.615 - 0.19 * wet + 0.055 * 0.5;
     const fill = Math.min(1, Math.max(0, (wet - 0.06) / 0.21));
@@ -51,6 +58,7 @@ export class Waves {
     }
   }
   reset() {
+    this.sampler=null;
     this.height.fill(0);
     this.last.fill(0);
     this.basin.fill(-1);

@@ -344,6 +344,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
     light.shadow.bias = mobile ? -0.000025 : -0.000009;
     light.shadow.normalBias = mobile ? 0.022 : 0.006;
   }
+  const sun=light.userData.dir;
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
   const up = new THREE.Vector3().crossVectors(sun, right);
   function place(source, radius, focus) {
@@ -365,6 +366,8 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
   }
   return {
     update(focus) {
+      right.crossVectors(light.up,sun).normalize();
+      up.crossVectors(sun,right);
       place(light, broadcast && wide ? 19 : 44, focus);
       if (wide) place(far, broadcast ? 158 : 256, focus);
     },
@@ -529,6 +532,7 @@ export function preparePostEffects(bloom, smaa, webgl2) {
     target.depthBuffer = false;
   }
 
+  if (!smaa) return;
   // The weights shader samples only horizontal and vertical edge flags.
   // Retain half-float filtering precision, dropping the two unused channels.
   if (webgl2) smaa.edgesRT.texture.format = THREE.RGFormat;
@@ -720,8 +724,11 @@ export function splashMesh(cap, material, noise) {
     }
     mesh.visible = count > 0;
     if (!count) return;
-    // Three computes normals over the full index buffer, including unused slots.
-    triangles.array.fill(0, count);
+    // Three computes normals over index.count even with a draw range.
+    // Leave the allocation in place and expose only the live triangles.
+    triangles.count = count;
+    triangles.clearUpdateRanges();
+    triangles.addUpdateRange(0,count);
     geometry.setDrawRange(0, count);
     geometry.computeVertexNormals();
     triangles.needsUpdate = pos.needsUpdate = color.needsUpdate = true;

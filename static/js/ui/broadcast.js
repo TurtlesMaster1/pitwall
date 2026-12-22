@@ -133,7 +133,7 @@ export async function mount(el) {
   const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample || demo ? Promise.resolve({}) : getProfile(name));
   subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
-  // graphics settings (js/graphics.js): resolution, shadows, ambient occlusion, bloom - independent of stream quality
+  // Rendering quality is independent of the network stream.
   const gfxBtn = camBar.querySelector("[data-gfx]");
   subs.push(onGraphics(() => { paintGfxBtn(gfxBtn); paintMobileTop(); }));
   paintGfxBtn(gfxBtn);

@@ -1,6 +1,7 @@
 // Floodlit circuit. Keep the number of actual lights constant even on long tracks.
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
+import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
 
@@ -13,7 +14,9 @@ export function lighting(renderer, scene) {
   // the clearcoat even when their geometry is outside the planar reflection.
   const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { probe: { value: true }, horizon: { value: fogColor } },
+    uniforms: { probe: { value: true }, horizon: { value: fogColor },
+      solar:{value:new THREE.Vector3()},skyDay:{value:0},twilight:{value:0},
+      cloudCover:{value:0},skyTime:{value:0} },
     vertexShader: `
       varying vec3 dir;
       void main() {
@@ -21,6 +24,7 @@ export function lighting(renderer, scene) {
         gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww;
       }`,
     fragmentShader: `
+      ${skyGLSL}
       uniform bool probe;
       uniform vec3 horizon;
       varying vec3 dir;
@@ -35,7 +39,7 @@ export function lighting(renderer, scene) {
           light += vec3(0.32,0.37,0.45) * exp(-abs(d.y)*16.0);
           light += vec3(0.11,0.14,0.19) * smoothstep(0.0,0.6,d.y);
         }
-        gl_FragColor = vec4(light,1.0);
+        gl_FragColor = vec4(probe ? light : firmament(d),1.0);
       }`,
   }));
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -54,10 +58,41 @@ export function lighting(renderer, scene) {
   key.shadow.bias = -0.0001;
   key.shadow.camera.far = 900;
   scene.add(sky, hemi, key, key.target);
-  return { sky, hemi, key };
+  const u=sky.material.uniforms;
+  const moon=key.userData.dir.clone();
+  const warmth=new THREE.Color(1,0.36,0.12), daylight=new THREE.Color(1,0.923,0.796);
+  const blue=new THREE.Color(0.78,0.86,1);
+  const fogDay=new THREE.Color(), fogRose=new THREE.Color(0.68,0.27,0.18);
+  function update(seconds,cover,wet,world,baseFog) {
+    const state=sunAt(seconds);
+    const {x,y,z,day,dusk,direct}=state;
+    u.solar.value.set(x,y,z);
+    u.skyDay.value=day;
+    u.twilight.value=dusk;
+    u.skyTime.value=seconds%CYCLE_SECONDS*(Math.PI*2/CYCLE_SECONDS);
+    u.cloudCover.value=cover;
+    const sun=key.userData.dir;
+    sun.copy(moon).lerp(u.solar.value,smooth(y,-0.19,0.012)).normalize();
+    sun.y=Math.max(0.035,sun.y);
+    sun.normalize();
+    key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
+    key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover);
+    hemi.color.setRGB(0.62+0.13*day,0.74,1.0).lerp(warmth,dusk*(0.38-0.17*cover));
+    hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
+    hemi.intensity=0.44+day*(0.67+0.56*cover);
+    fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
+    world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
+    const haze=Math.hypot(baseFog*(1+1.65*cover),0.0037*cover);
+    world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
+    renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover);
+    world.environmentIntensity=1+day*0.38;
+    return state;
+  }
+  return { sky, hemi, key, update };
 }
 
 const floodShader = {
+  uniforms:{ power:{value:1} },
   vertexShader: `
     varying vec2 p;
     varying float gain;
@@ -74,11 +109,12 @@ const floodShader = {
   fragmentShader: `
     varying vec2 p;
     varying float gain;
+    uniform float power;
     void main() {
       float r = length(p);
       float air = 0.32 * exp(-5.0*r) + 0.62 * exp(-40.0*r*r);
       float streak = exp(-abs(p.y)*140.0 - abs(p.x)*3.5);
-      gl_FragColor = vec4(vec3(0.92,0.95,1.0) * gain * (air+0.18*streak) * (1.0-smoothstep(0.6,1.0,r)),1.0);
+      gl_FragColor = vec4(vec3(0.92,0.95,1.0) * gain * power * (air+0.18*streak) * (1.0-smoothstep(0.6,1.0,r)),1.0);
     }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
 };
@@ -172,29 +208,24 @@ export const panelLights = {
 
 export function circuit(scene, track, offset, clearOf, reflection, motion) {
   const {positions:banks, bulbs, glow} = buildMasts(scene, track, offset, clearOf);
-  let daylight;
   const lights = Array.from({length: 4}, () => new THREE.PointLight(0xfff7ed, 0, 66, 2));
   scene.add(...lights);
   const lamps = reflection ? wetLights(reflection) : [];
   const head = new THREE.Vector3();
   return {
     lights,
-    update(camera, target, cars, wet, fog, day = false) {
-      if (day !== daylight) {
-        daylight = day;
-        if (glow) {
-          glow.visible = !day;
-          bulbs.material.color.setRGB(...(day ? [0.36,0.38,0.4] : [28,27,25]));
-        }
-        for (const light of lights) {
-          light.visible = !day;
-          light.intensity = 0;
-        }
-        for (const center of panelLights.bankCenter.value) center.w = 0;
+    update(camera, target, cars, wet, fog, power) {
+      if (glow) {
+        glow.visible=power>0.001;
+        glow.material.uniforms.power.value=power;
+        bulbs.material.color.setRGB(0.36+27.64*power,0.38+26.62*power,0.40+24.6*power);
       }
-      if (!day) {
-        fog.color.copy(fogColor);
-        fog.density = Math.min(0.0038 + 0.003 * wet, 1.35 / Math.max(1, camera.position.distanceTo(target)));
+      // Keep the set of light uniforms stable through dawn and dusk.
+      fog.density=Math.min(fog.density,1.35/Math.max(1,camera.position.distanceTo(target)));
+      if (power<=0.001) {
+        for(const center of panelLights.bankCenter.value) center.w=0;
+        for(const light of lights) light.intensity=0;
+      } else {
         // The fifth-nearest distance is a moving cutoff. A lamp leaving the
         // budget fades to zero before the next one takes its slot.
         for (const b of banks) b.d = b.pos.distanceTo(target);
@@ -203,7 +234,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
         for (const [i,center] of panelLights.bankCenter.value.entries()) {
           const b = banks[i];
           if (!b) { center.w=0; continue; }
-          center.set(b.pos.x,b.pos.y,b.pos.z,1-smooth(b.d,reach-22,reach));
+          center.set(b.pos.x,b.pos.y,b.pos.z,power*(1-smooth(b.d,reach-22,reach)));
           panelLights.bankAxis.value[i].set(Math.cos(b.yaw),-Math.sin(b.yaw));
         }
         const limit = Math.min(65, banks[lights.length]?.d ?? 65);
@@ -213,7 +244,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
             light.position.copy(b.pos);
             light.updateMatrix();   // circuit transforms are frozen after construction
           }
-          light.intensity = b ? 1450 * (1 - smooth(b.d, limit - 12, limit)) : 0;
+          light.intensity = b ? 1450 * power * (1 - smooth(b.d, limit - 12, limit)) : 0;
         }
       }
       const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))

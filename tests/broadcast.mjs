@@ -14,6 +14,25 @@ import { decodeReplay } from "../pit-replay.js";
 import { stopPlan } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
+import { sunAt, CYCLE_SECONDS } from "./cycle.js";
+assert.equal(CYCLE_SECONDS,1200);
+assert.equal(sunAt(0).lamps,1);
+assert.equal(sunAt(300).dusk,1);
+assert.equal(sunAt(600).day,1);
+assert.equal(sunAt(600).lamps,0);
+assert.equal(sunAt(900).dusk,1);
+assert.ok(sunAt(300).x>0 && sunAt(900).x<0);
+for (let t=0;t<1200;t++) {
+  const sun=sunAt(t);
+  assert.deepEqual(sun,sunAt(1200+t));
+  assert.ok(Math.abs(Math.hypot(sun.x,sun.y,sun.z)-1)<1e-6);
+  const next=sunAt(t+1);
+  for(const key of ["day","dusk","lamps","direct"]) {
+    assert.ok(sun[key]>=0 && sun[key]<=1);
+    assert.ok(Math.abs(next[key]-sun[key])<0.04);
+  }
+}
+
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
 const replay=decodeReplay(archive);
 assert.equal(replay[0].cars.length,22);

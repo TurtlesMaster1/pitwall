@@ -110,6 +110,21 @@ function wheel(add) {
     }
   }
 }
+// Below ~16 pixels across (or in a mirror), keep the visor, jaw line
+// and compound bands. The fasteners alone cost more than this whole kit.
+function helmetWide(add) {
+  add(new THREE.CylinderGeometry(0.087,0.098,0.185,7,1,true),ink,-0.023,-0.122);
+  add(new THREE.SphereGeometry(1,12,7).scale(0.151,0.159,0.139),team,-0.006,0.006,0,0.57);
+  add(new THREE.SphereGeometry(1,9,4).scale(0.111,0.073,0.127),team,0.063,-0.047,0,0.47);
+  const visor=new THREE.SphereGeometry(1,10,3,Math.PI-1.36,2.72,1.03,0.79);
+  add(visor.scale(0.175,0.136,0.147),0x152c39,0,0,0,1);
+}
+function wheelWide(add) {
+  add(barrel(0.36,0.34,20),0x222325);
+  add(barrel(0.232,0.35,16),0x39393a,0,0,0,0.35);
+  for(const s of [-1,1])
+    add(new THREE.RingGeometry(0.281,0.299,20).rotateY(s<0?Math.PI:0),team,0,0,s*0.177,0.28);
+}
 function gun(add) {
   const shaft=(r,h)=>barrel(r,h,12).rotateY(Math.PI/2);
   add(shaft(0.061,0.19),ink,0.097,0,0,0.48);
@@ -131,6 +146,7 @@ export function equipment(mk,crews,men) {
   footprint.userData.noAO=true;
   return {
     helmet:mk(...kit(helmet),men), wheel:mk(...kit(wheel),crews*8), wrench:mk(...kit(gun),crews*4),
+    helmetWide:mk(...kit(helmetWide),men), wheelWide:mk(...kit(wheelWide),crews*8),
     light:mk(barrel(0.078,0.19,16).rotateY(Math.PI/2),new THREE.MeshBasicMaterial({color:new THREE.Color(4,4,4)}),crews*3,false),
     panel:mk(box(0.18,0.25,0.69),new THREE.MeshStandardMaterial({color:ink}),crews),
     footprint,

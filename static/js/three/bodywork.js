@@ -4,6 +4,10 @@
 // cockpit aperture, wheel housings and the floor stay on their hardpoints.
 import { BufferGeometry, Vector2 } from "three";
 
+// Keep the lower T-cam's view of both mirrors clear of the halo. Move
+// the housings, optical surface and pickup point by the same amount.
+export const mirrorLift=0.026, mirrorOut=0.071;
+
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, and mirror flick angle.
 const designs = [
@@ -27,6 +31,10 @@ function ramp(a,b,x) {
 
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
+  if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {
+    const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
+    return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
+  }
   if (x > 1.22) {
     const nose = ramp(1.22,1.67,x)*ramp(2.62,2.18,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
     // Raise the outboard mainplane and open the slots progressively
@@ -61,7 +69,7 @@ export function bodyGeometry(source,design) {
   let points, normals;
   for (let i=0;i<position.count;i++) {
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
-    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.49 && x<=1.22) || Math.abs(z)>=0.81)) continue;
+    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.56 && x<=1.22) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

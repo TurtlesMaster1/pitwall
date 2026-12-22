@@ -439,9 +439,10 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
       hi.userData.noAO = lo.userData.noAO = true;   // the AO pre-pass draws cards as solid quads; leave foliage out of it
       // Shorter, broader trees occupy the light gaps at the edge of
       // each grove. Batch them with sparse crowns to keep the cost low.
+      let shrubs;
       if (models && !kind && arr.length>=3) {
         const count=Math.ceil(arr.length*(mobile?0.39:0.77));
-        const shrubs=new THREE.InstancedMesh(loG,mat,count);
+        shrubs=new THREE.InstancedMesh(loG,mat,count);
         for(let i=0;i<count;i++) {
           const [x,y]=arr[Math.floor(i*arr.length/count)];
           const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
@@ -452,6 +453,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }
         shrubs.receiveShadow=true;
+        shrubs.computeBoundingSphere();
         shrubs.userData.noAO=true;
         scene.add(shrubs);
       }
@@ -462,24 +464,36 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         stem.castShadow=stem.receiveShadow=true;
         scene.add(stem);
       }
-      near.push({ hi, lo, tr, stem, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+      near.push({ hi, lo, tr, stem, shrubs, model, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });
   }
   const secondary = active=>{
+    const horizon=active && scene.fog?.isFogExp2 ? 2.2/scene.fog.density : Infinity;
     for(const t of near) {
       const high=t.close && !active;
+      const visible=!active || t.distance<horizon;
       t.hi.visible=high;
-      t.lo.visible=!high;
-      if(t.stem) {
-        t.tr.visible=high;
-        t.stem.visible=!high;
+      t.lo.visible=!high && visible;
+      t.tr.visible=t.stem?high:visible;
+      if(t.stem) t.stem.visible=t.lo.visible;
+      const proxy=t.model?.reflected;
+      if(proxy) {
+        t.lo.geometry=active ? proxy.crown : t.model.far;
+        (t.stem || t.tr).geometry=active ? proxy.trunk : t.model.stem || t.model.wood;
+        if(t.shrubs) {
+          t.shrubs.geometry=t.lo.geometry;
+          t.shrubs.visible=visible;
+        }
       }
     }
   };
   const update = (camPos, focal=1200) => {
     // A telephoto lens resolves more detail at the same distance.
     const reach=THREE.MathUtils.clamp(focal/7.8,104,270);
-    for(const t of near) t.close=t.c.distanceTo(camPos)-t.r < reach*(t.close?1.1:1);
+    for(const t of near) {
+      t.distance=t.c.distanceTo(camPos)-t.r;
+      t.close=t.distance < reach*(t.close?1.1:1);
+    }
     secondary(false);
   };
   return { update, secondary, count: pts.length };

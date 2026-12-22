@@ -9,7 +9,7 @@ const LEGS=0, CHEST=1, HEAD=2, UPPER=3, LOWER=4;
 
 // Sweep elliptical cross sections around each limb. The per-vertex tags
 // identify material, joint and baked shelter from adjacent body parts.
-export function spectatorMesh(standing, detailed, distant=false) {
+export function spectatorMesh(standing, detailed, distant=false, compact=false) {
   const position=[], tags=[], index=[];
   const sides = detailed ? 10 : 5;
   function ring(role,joint,sections,n=sides) {
@@ -43,6 +43,17 @@ export function spectatorMesh(standing, detailed, distant=false) {
   }
 
   const lift = standing ? 0.39 : 0;
+  if (compact) {
+    // Four pixels per metre. Fill out the shoulders to include both
+    // sleeves and share the head's top ring with its cap. Closed sides
+    // still work from the rear, including overhead and reflected views.
+    ring(TROUSERS,LEGS,[[0,0,standing?0:0.26,0.19,0.14,0.46],
+      [0,0.55+lift,standing?0:0.15,0.21,standing?0.14:0.29,0.69]],3);
+    ring(SHIRT,CHEST,[[0,0.49+lift,0.03,0.24,0.15,0.67],[0,1.036+lift,0.03,0.315,0.18]],3);
+    ring(SKIN,HEAD,[[0,1.016+lift,0.074,0.101,0.115,0.67],[0,1.27+lift,0.077,0.114,0.13]],3);
+    for(let i=tags.length-9;i<tags.length;i+=3) tags[i]=CAP;
+    return geometry();
+  }
   if (distant) {
     // Below ten pixels keep the same seat assignment, colours, turning
     // heads and waving arms. Fingers and accessories no longer resolve.
@@ -502,9 +513,10 @@ export function audience(scene, random, time, rain, mobile) {
         if (!instances.length) return;
         const info=new THREE.InstancedBufferAttribute(new Float32Array(data),4);
         const colors=new THREE.InstancedBufferAttribute(new Float32Array(colours),3);
-        function make(detailed,distant=false) {
-          const key = (standing ? 3 : 0)+(detailed ? 1 : distant ? 2 : 0);
-          if (!templates.has(key)) templates.set(key,spectatorMesh(standing,detailed,distant));
+        let placement;
+        function make(detailed,distant=false,compact=false) {
+          const key = (standing ? 4 : 0)+(detailed ? 1 : compact ? 3 : distant ? 2 : 0);
+          if (!templates.has(key)) templates.set(key,spectatorMesh(standing,detailed,distant,compact));
           const template=templates.get(key);
           // The vertex/index storage is shared across stands. Only the
           // per-seat data and placement matrices change between sections.
@@ -514,9 +526,13 @@ export function audience(scene, random, time, rain, mobile) {
           geo.setAttribute("fan",info);
           geo.boundingSphere = template.boundingSphere;
           const mesh = new THREE.InstancedMesh(geo,fabric,instances.length);
-          mesh.name = detailed ? "Spectators" : distant ? "Spectators (distant)" : "Spectators (wide)";
+          mesh.name = detailed ? "Spectators" : compact ? "Spectators (panorama)" : distant ? "Spectators (distant)" : "Spectators (wide)";
           mesh.instanceColor=colors;
-          instances.forEach((m,i)=>mesh.setMatrixAt(i,m));
+          if (placement) mesh.instanceMatrix=placement;
+          else {
+            instances.forEach((m,i)=>mesh.setMatrixAt(i,m));
+            placement=mesh.instanceMatrix;
+          }
           mesh.computeBoundingSphere();
           mesh.receiveShadow=true;
           scene.add(mesh);
@@ -524,9 +540,9 @@ export function audience(scene, random, time, rain, mobile) {
         }
         const far=make(false), near=mobile ? null : make(true);
         if (near) near.visible=false;
-        const distant=make(false,true);
-        distant.visible=false;
-        blocks.push({near,far,distant});
+        const distant=make(false,true), compact=make(false,true,true);
+        distant.visible=compact.visible=false;
+        blocks.push({near,far,distant,compact});
       },
     };
   }
@@ -555,26 +571,28 @@ export function audience(scene, random, time, rain, mobile) {
       else focus.value.w=0;
       const focal=height*camera.projectionMatrix.elements[5]/2;
       for (const block of blocks) {
-        const {near,far,distant}=block;
+        const {near,far,distant,compact}=block;
         const sphere=far.boundingSphere;
         const distance=Math.max(1,sphere.center.distanceTo(camera.position)-sphere.radius*0.58);
         const px=focal/distance;
         // Hysteresis avoids changing the crowd every other frame on a zoom.
         block.px=px;
         block.primary=px<0.75 ? null : near && px>(near.visible ? 33 : 42) ? near :
-          px>(far.visible ? 9 : 11) ? far : distant;
+          px>(far.visible ? 9 : 11) ? far : px>(distant.visible ? 3.9 : 4.8) ? distant : compact;
         if (near) near.visible=block.primary===near;
         far.visible=block.primary===far;
         distant.visible=block.primary===distant;
+        compact.visible=block.primary===compact;
       }
     },
     secondary(active) {
-      for (const {near,far,distant,primary,px} of blocks) {
+      for (const {near,far,distant,compact,primary,px} of blocks) {
         if(!primary) continue;
-        const use=active ? (px>45 ? far : distant) : primary;
+        const use=active ? (px>45 ? far : px>17 ? distant : compact) : primary;
         if(near) near.visible=near===use;
         far.visible=far===use;
         distant.visible=distant===use;
+        compact.visible=compact===use;
       }
     },
   };

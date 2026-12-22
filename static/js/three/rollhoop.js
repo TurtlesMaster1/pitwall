@@ -3,7 +3,7 @@
 // positions, including heave, pitch and roll of the sprung chassis.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyDesign } from "./bodywork.js";
+import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
 
 // Seat the pod just above the airbox. Both barrels and the optics
 // use the same datum, including over suspension travel.
@@ -104,13 +104,14 @@ function components(yellow,design) {
     }
     // Mirror fairing, two bridges over the air gap and the trailing
     // adjusters on the glass. Vary the incidence with the sidepod.
-    part(roundedBox(0.091,0.009,0.192,0.004).rotateZ(-design.rake),black,0.468,0.794,0.55*s);
+    const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);
+    mirror(roundedBox(0.091,0.009,0.192,0.004).rotateZ(-design.rake),black,0.468,0.794,0.55*s);
     for (const z of [0.483,0.617]) {
-      part(new THREE.BoxGeometry(0.031,0.026,0.005),grey,0.466,0.783,z*s);
-      part(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
+      mirror(new THREE.BoxGeometry(0.031,0.026,0.005),grey,0.466,0.783,z*s);
+      mirror(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
     }
-    part(roundedBox(0.072,0.041,0.005,0.002).rotateZ(-design.rake),black,0.471,0.778,0.64*s);
-    part(roundedBox(0.08,0.01,0.193,0.004).rotateZ(0.14),black,0.469,0.707,0.55*s);
+    mirror(roundedBox(0.072,0.041,0.005,0.002).rotateZ(-design.rake),black,0.471,0.778,0.64*s);
+    mirror(roundedBox(0.08,0.01,0.193,0.004).rotateZ(0.14),black,0.469,0.707,0.55*s);
   }
   // Thin whips sit on the sloping nose. Place the short probe off-axis
   // so the air path through it clears the radio antenna's base.

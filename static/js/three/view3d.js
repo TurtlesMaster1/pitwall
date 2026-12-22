@@ -1706,8 +1706,9 @@ function discardCarParts(m) {
 // Distant cars subtend only a few pixels in the mirror atlas and the
 // rough road reflection. Reuse the streamed far model and the exact same
 // livery materials. No rig reparenting, GPU uploads or new paint textures.
-function secondaryCars(active) {
-  for (const [id,m] of v3.cars) {
+function secondaryCars(active,onboard) {
+  const near=5.4/Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
+  for (const m of v3.cars.values()) {
     if (!active) {
       if (m.reflected?.visible) {
         m.reflected.visible = false;
@@ -1715,8 +1716,8 @@ function secondaryCars(active) {
       }
       continue;
     }
-    if (!m.hi?.visible || m.lod===2 || !m.lodMeshes[2].length || id===S.selected ||
-        camera.position.distanceToSquared(m.g.position)<16*16) continue;
+    if (!m.hi?.visible || m.lod===2 || !m.lodMeshes[2].length ||
+        (m!==onboard && (m===v3.cars.get(S.selected) || camera.position.distanceToSquared(m.g.position)<near*near))) continue;
     if (!m.reflected) {
       m.reflected = new THREE.Group();
       for (const part of m.lodMeshes[2]) {
@@ -1800,7 +1801,7 @@ function syncCars(cars, dt) {
           hyper.receiveShadows(mesh);
         }
       }
-      if(broadcast && gfx.shadows) carShadows(m,k,isSel || crews.has(c.id),m.lod!==previousLod);
+      if(broadcast && gfx.shadows) carShadows(m,k,isSel,m.lod!==previousLod);
       poseNova(m, c, dt);
       m.xrayK = Math.max(0, Math.min(1, (m.xrayK || 0) + (isSel && v3.xray ? dt : -dt) * 2.5));
       if (m.xrayK > 0 || m.inside) setXray(m, m.xrayK);
@@ -1879,6 +1880,7 @@ on("session", () => {
   stopPlans.clear();
 });
 let crewGfx = null;
+let fullKit = true;
 const HUB_Y = PIV.F[1]+carDatum, LIFT = 0.085;
 // FL FR RL RR, same order as m.wheels: [x, side (+1 = garage side), +1 front / -1 rear, hub z]
 const WHEELS = [[PIV.F[0], -1, 1, PIV.F[2]], [PIV.F[0], 1, 1, PIV.F[2]], [PIV.R[0], -1, -1, PIV.R[2]], [PIV.R[0], 1, -1, PIV.R[2]]];
@@ -1916,6 +1918,16 @@ function buildCrewGfx() {
   };
   if (service) Object.assign(crewGfx,service.equipment(mk,CREW_MAX,N));
   crewGfx.list = Object.values(crewGfx);
+  if (service) {
+    crewGfx.heroHelmet=crewGfx.helmet.geometry;
+    crewGfx.heroWheel=crewGfx.wheel.geometry;
+  }
+}
+
+function secondaryCrew(active) {
+  if (!service || !crewGfx?.active) return;
+  crewGfx.helmet.geometry=active ? crewGfx.helmetWide.geometry : crewGfx.heroHelmet;
+  crewGfx.wheel.geometry=active ? crewGfx.wheelWide.geometry : crewGfx.heroWheel;
 }
 
 // ---- tiny rig: everything is computed in the box's frame (x = car forward, z = garage side), then mapped to the world
@@ -2051,7 +2063,7 @@ function poseMan(man, f, suit) {
   aim(man, "hips", tdir, root.clone().setY(hipH).addScaledVector(fwd, -crouch * 0.06));
   if (service) {
     const center=boneB(man,"head").addScaledVector(tdir,M.skull).addScaledVector(fwd,0.022);
-    at(center,f.yaw,crewGfx.helmet,suit,-0.08-0.62*lean-0.29*crouch);
+    at(center,f.yaw,fullKit?crewGfx.helmet:crewGfx.helmetWide,suit,-0.08-0.62*lean-0.29*crouch);
     at(V(f.x,0.037,f.z),f.yaw,crewGfx.footprint);
   }
   for (const sd of [-1, 1]) {
@@ -2238,7 +2250,7 @@ function drawCrew(cr, now, slot) {
       const comp = t.old ? cr.oldTyre : cr.newTyre;
       if (service) {
         const transform=new THREE.Matrix4().makeScale(1,1,k<2 ? 0.86 : 1.13).setPosition(p);
-        put(crewGfx.wheel,transform,_tc.setHex(TYRE_HEX[comp] || 0xffd21f));
+        put(fullKit?crewGfx.wheel:crewGfx.wheelWide,transform,_tc.setHex(TYRE_HEX[comp] || 0xffd21f));
         at(V(p.x,0.038,p.z),0,crewGfx.footprint);
         continue;
       }
@@ -2376,7 +2388,11 @@ function renderCrews(now) {
   for (const im of crewGfx.list) im.count = 0;
   ensureMen(list.length);
   for (const m of men) m.o.visible = false;
-  list.forEach(([cr], j) => drawCrew(cr, now, j));
+  const halfAngle=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
+  list.forEach(([cr,dd], j) => {
+    fullKit=cr.fullKit=dd*halfAngle<(cr.fullKit?12:10);
+    drawCrew(cr, now, j);
+  });
   // Detached skeletons stay reusable without updating thousands of idle bones.
   for (const { o } of men) {
     if (o.visible && !o.parent) scene.add(o);
@@ -2839,7 +2855,8 @@ function loop(now) {
   const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
-    secondaryCars(true);
+    secondaryCars(true,onboard);
+    secondaryCrew(true);
     v3.trees?.secondary(true);
     v3.audience?.secondary(true);
   }
@@ -2847,6 +2864,12 @@ function loop(now) {
   try {
     if (onboard?.lod===0) v3.mirrors ??= finish.mirrors();
     v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
+    // Only the inside edge of each mirror sees our own rear wheel. Put
+    // the articulated rig back before rendering the wet surface below it.
+    if(onboard?.reflected?.visible) {
+      onboard.reflected.visible=false;
+      onboard.hi.visible=true;
+    }
     if (v3.reflection) {
       camera.updateMatrixWorld();
       v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
@@ -2854,6 +2877,7 @@ function loop(now) {
   } finally {
     if (secondary) {
       secondaryCars(false);
+      secondaryCrew(false);
       v3.trees?.secondary(false);
       v3.audience?.secondary(false);
     }

@@ -72,8 +72,29 @@ function collect(gltf, prefix, lod = 0, visibility = null) {   // lod 2: one sta
     geo.computeBoundingSphere();
     (out[part] = out[part] || []).push({ geo, name: o.material?.name || "", src: o.material, hub });
   });
-  for (const k in out) out[k] = mergePlain(out[k], [KEEP, KEEP_MID, KEEP_FAR][lod], k === "body", lod > 0);
+  for (const k in out) {
+    const parts=mergePlain(out[k], [KEEP, KEEP_MID, KEEP_FAR][lod], k === "body", lod > 0);
+    out[k]=flat ? mergeFixed(parts) : parts;
+  }
   return out;
+}
+// Four wheel stripes share one live compound colour once the far rig is
+// flattened. Keep the hub fasteners separate from the powered rear light
+// even though they have the same name and source material in the file.
+function mergeFixed(parts) {
+  const fixed=new Map();
+  for(const part of parts) {
+    const g=part.geo;
+    const key=[part.name,!!part.hub,!!g.index,...Object.keys(g.attributes).sort()].join("|");
+    if(!fixed.has(key)) fixed.set(key,[]);
+    fixed.get(key).push(part);
+  }
+  return Array.from(fixed.values(),group=>{
+    if(group.length===1) return group[0];
+    const geo=mergeGeometries(group.map(item=>item.geo),false);
+    geo.computeBoundingSphere();
+    return {...group[0],geo};
+  });
 }
 // Draw calls are what costs with 22 cars: every plain-coloured material of a part (carbon, titanium, rubber, steel...)
 // is baked into vertex colours and merged into one of four shared buckets (metal / not, glossy / not).
@@ -358,7 +379,7 @@ function silhouette(parts) {
 
 export function carShadows(m, k, selected, changed) {
   const far=m.lodMeshes[2];
-  const compact=!!far.length && (m.lod===2 || (!selected && m.lod===1 && k>(m.caster?.visible ? 8 : 11)));
+  const compact=!!far.length && (m.lod===2 || (!selected && m.lod===1 && k>(m.caster?.visible ? 5.4 : 7.2)));
   if(!changed && compact===!!m.caster?.visible) return;
   if(compact && !m.caster) {
     m.caster=new THREE.Mesh(silhouette(far.map(part=>part.geometry)),shadowOnly);

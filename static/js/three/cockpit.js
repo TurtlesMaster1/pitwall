@@ -1,6 +1,7 @@
 // Live instruments and driver movement on the rigged NOVA. Gear changes
 // share the sound model's ratios and hysteresis. No new snapshot fields.
 import * as THREE from "three";
+import { mirrorLift, mirrorOut } from "./bodywork.js";
 import { gearbox, RPM_MAX } from "../sound/model.js";
 
 function display(gauges,pedals) {
@@ -122,7 +123,7 @@ function glass(feed) {
     shader.vertexShader="varying vec3 glassUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         float side=sign(position.z);
-        glassUV=vec3(0.5-(position.z-0.5505*side)/0.149,(position.y-0.723)/0.0628,side);`);
+        glassUV=vec3(0.5-(position.z-${(0.5505+mirrorOut).toFixed(4)}*side)/0.149,(position.y-${(0.714+mirrorLift).toFixed(4)})/0.0628,side);`);
     shader.fragmentShader="varying vec3 glassUV; uniform bool hasRear; uniform sampler2D rearImage;\n"+shader.fragmentShader
       .replace("#include <opaque_fragment>",`
         if(hasRear) {
@@ -174,7 +175,7 @@ export function mirrors() {
       const body=model.body.matrixWorld;
       for(const side of [-1,1]) {
         if(!both && side!==older) continue;
-        camera.position.set(0.429,0.753,0.55*side).applyMatrix4(body);
+        camera.position.set(0.429,0.746+mirrorLift,(0.5505+mirrorOut)*side).applyMatrix4(body);
         camera.up.set(0,1,0).transformDirection(body);
         aim.set(-1,-0.012,side*0.34).transformDirection(body).add(camera.position);
         camera.lookAt(aim);

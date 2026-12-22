@@ -6,7 +6,7 @@ import { bakeHorizon, lightProbe, locateProbe } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { catchFence } from "./catch-fence.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
@@ -21,7 +21,7 @@ import { updateDashboard } from "./cockpit.js";
 
 import { readFileSync } from "node:fs";
 import { decodeReplay } from "../pit-replay.js";
-import { stopPlan } from "./pit-crew.js";
+import { equipment, stopPlan } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
@@ -469,8 +469,15 @@ function aeroRig(design) {
   }
   return parts;
 }
+const glass=new BufferGeometry();
+glass.setAttribute("position",new Float32BufferAttribute([0.438,0.746,-0.5505,0.438,0.746,0.5505],3));
+glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
 const noses = new Set();
 for (const design of designs) {
+  const mirrors=bodyGeometry(glass,design).attributes.position;
+  assert.ok(Math.abs(mirrors.getZ(1)-0.5505-mirrorOut)<1e-6);
+  assert.ok(Math.abs(mirrors.getY(0)-0.746-mirrorLift)<1e-6);
+  assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
   assert.equal(body.geometry,aeroRig(design)[0].geometry);
   assert.ok(Math.abs(left.geometry.boundingBox.max.z+right.geometry.boundingBox.min.z)<0.0001);
@@ -532,10 +539,21 @@ for (const samples of rideSamples.slice(1))
   samples.forEach((value, i) => assert.ok(Math.abs(value - rideSamples[0][i]) < 1e-9));
 
 // Small and large meshes must agree on the local pose and stay finite.
+const kit=equipment((geometry,material,count)=>({geometry,material,count,userData:{}}),4,68);
+for (const part of ["wheel","helmet"]) {
+  const full=kit[part], proxy=kit[part+"Wide"];
+  assert.equal(full.count,proxy.count);
+  assert.ok(proxy.geometry.index.count < full.geometry.index.count*0.15);
+  for(const g of [full.geometry,proxy.geometry]) g.computeBoundingBox();
+  for(const bound of ["min","max"])
+    assert.ok(proxy.geometry.boundingBox[bound].distanceTo(full.geometry.boundingBox[bound]) < 0.035);
+}
 for (const stand of [true,false]) {
   const dense=spectatorMesh(stand,true), wide=spectatorMesh(stand,false);
+  const distant=spectatorMesh(stand,false,true), compact=spectatorMesh(stand,false,true,true);
+  assert.ok(compact.index.count <= distant.index.count*0.4);
   assert.ok(dense.index.count>wide.index.count);
-  for(const g of [dense,wide]) {
+  for(const g of [dense,wide,distant,compact]) {
     assert.equal(g.attributes.fanPart.count,g.attributes.position.count);
     assert.ok(g.attributes.normal.array.every(Number.isFinite));
     assert.ok(g.index.array.every(i=>i<g.attributes.position.count));
@@ -548,13 +566,22 @@ function section(mobile) {
   fans.stand(new Matrix4(),{rows:6,columns:52,run:1.16,rise:0.66,base:1.3,front:5.38,covered:true});
   const lens=new PerspectiveCamera(50,16/9,0.1,500);
   const seats=arena.children.filter(c=>c.name.startsWith("Spectators"));
-  assert.equal(seats.length,mobile?2:3);
+  assert.equal(seats.length,mobile?3:4);
+  assert.ok(seats.every(s=>s.instanceMatrix===seats[0].instanceMatrix));
   assert.equal(seats[0].count,6*(52-6),"three two-seat aisles");
   lens.position.set(0,2,12);
   fans.update(lens,720,racer);
   assert.equal(seats.filter(m=>m.visible).length,1);
   assert.equal(seats[0].visible,mobile);
   lens.position.set(0,2,150);
+  fans.update(lens,720,racer);
+  assert.ok(seats.at(-2).visible);
+  fans.secondary(true);
+  assert.ok(seats.at(-1).visible);
+  assert.equal(seats.filter(m=>m.visible).length,1);
+  fans.secondary(false);
+  assert.ok(seats.at(-2).visible);
+  lens.position.set(0,2,260);
   fans.update(lens,720,racer);
   assert.ok(seats.at(-1).visible);
   assert.ok(seats.at(-1).geometry.index.count < seats[0].geometry.index.count);

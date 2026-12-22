@@ -392,7 +392,9 @@ function buildCircuit() {
     g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
   if (hyper) grassMat.userData.tint = broadcast ? 0.59 : 0.68;
-  if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
+  const field = grassMat.userData.tfU;
+  const racingLine = nightCircuit?.racingLine(T);
+  if (PHOTO) v3.water = PH.setTrackField(grassMat, cl, T.heading, hw, { line: racingLine });
   v3.groundMat = broadcast.markTrack(grassMat);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
@@ -436,9 +438,9 @@ function buildCircuit() {
     x.putImageData(img, 0, 0);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
   })();
-  const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE) : new THREE.TextureLoader().load("/assets/rubber.png");
+  const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE,racingLine) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
-  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
@@ -556,7 +558,7 @@ function buildCircuit() {
     for (let i = 0; i < m; i++) pos.push(pl[i][0], 0.015, -pl[i][1], pr[i][0], 0.015, -pr[i][1]);
     for (let i = 0; i < m - 1; i++) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    const pitMat = PHOTO ? PH.asphaltMaterial(null, { tint: 0.95, reflection: v3.reflection }) : std({ color: 0x55585e, roughness: 0.9 });
+    const pitMat = PHOTO ? PH.asphaltMaterial(null, { tint: 0.95, reflection: v3.reflection, field }) : std({ color: 0x55585e, roughness: 0.9 });
     if (PHOTO) WX.mats.push([pitMat, 0.9, 0.5, 0.55, 0.45]);
     const pitRoad = new THREE.Mesh(g, layer(pitMat, 1));
     pitRoad.receiveShadow = true;
@@ -1397,7 +1399,7 @@ function updateFx(cars, dt) {
   if (waves) {
     if (focus && curShot() !== "orbit") waves.center(focus.x, -focus.y);
     else waves.center(camera.position.x, camera.position.z);
-    waves.setWater(PH.basinAt, WX.wet);
+    waves.setWater(v3.water.basinAt, WX.wet);
   } else if (fx.wavesActive) {
     v3.reflection.waves.reset();
     v3.reflection.trail.paths.length = 0;
@@ -1508,7 +1510,7 @@ function updateFx(cars, dt) {
           puddleEmit.inside[index] = false;
           continue;
         }
-        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
+        const puddleStrength = v3.water?.puddleAt(wx, -wy, WX.wet) ?? 0;
         if (puddleStrength > 0.22) {
           v3.puddles.set(c.id, Math.max(v3.puddles.get(c.id) || 0, puddleStrength));
           if (!puddleEmit.inside[index]) puddleEmit.phase[index] = 1;
@@ -2994,8 +2996,8 @@ function loop(now) {
   v3.paddock?.(cars,now/1000,camera,canvas.height);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
-  v3.jets?.(nearby, WX.wet, PH.puddleAt);
-  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", PH.puddleAt);
+  v3.jets?.(nearby, WX.wet, v3.water.puddleAt);
+  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", v3.water.puddleAt);
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;

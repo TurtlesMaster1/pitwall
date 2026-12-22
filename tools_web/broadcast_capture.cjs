@@ -7,6 +7,7 @@ const assert=require("node:assert/strict");
 const arg=(name,def)=>process.argv.slice(2).find(a=>a.startsWith("--"+name+"="))?.slice(name.length+3)??def;
 const port=Number(arg("port",8195)), width=Number(arg("width",1536)), height=Math.round(width*9/16);
 const level=arg("level","high"), count=Number(arg("frames",1)), fps=Number(arg("fps",30));
+const depth=process.argv.includes("--depth");
 const directory=path.resolve(arg("out","captures"));
 const replay=path.resolve(arg("replay",path.join(__dirname,"../static/fixtures/pit-replay.json")));
 const data=JSON.parse(fs.readFileSync(replay,"utf8"));
@@ -78,7 +79,7 @@ async function capture(browser) {
     Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length||m.lodMeshes?.[1].length));
   await page.evaluate(()=>{window.pauseScene=true;});
   await page.waitForFunction(()=>!!window.captureStep);
-  await page.evaluate(async fps=>{
+  await page.evaluate(async ({fps,depth})=>{
     const {S,select,ingest}=await import("/js/store.js");
     const sunlight=v3.rig.update, liveTV=v3.trackside;
     let now=performance.now(), index, driver;
@@ -100,6 +101,38 @@ async function capture(browser) {
       S.clock.init=false;
       S.opts.labels=false;
     };
+    // Offline only. Read signed, linear view depth from the temporal resolve.
+    // RG stores sqrt(metres) * 1024, B marks motion geometry. Remap it through
+    // the same lens as the final image (before the wet visor refracts light).
+    function readDepth(renderer,camera) {
+      const gl=renderer.getContext(), prev=renderer.getRenderTarget();
+      const rt=v3.temporal.history, {width:w,height:h}=rt;
+      const rgba=new Float32Array(w*h*4);
+      renderer.setRenderTarget(rt);
+      try {gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,rgba);}
+      finally {renderer.setRenderTarget(prev);}
+      const map=document.createElement("canvas");
+      map.width=w;map.height=h;
+      const ctx=map.getContext("2d"), packed=ctx.createImageData(w,h);
+      const barrel=v3.grade.uniforms.barrel.value;
+      let valid=0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
+        const dx=x+0.5-w*0.5, dy=y+0.5-h*0.5;
+        const k=1-barrel*(1-4*(dx*dx+dy*dy)/(w*w+h*h));
+        const sx=Math.floor(w*0.5+dx*k),sy=h-1-Math.floor(h*0.5+dy*k);
+        const z=rgba[4*(sy*w+sx)+3];
+        const p=(y*w+x)*4;
+        const value=Math.abs(z)>=camera.far*0.99?65535:Math.min(65534,Math.round(Math.sqrt(Math.abs(z))*1024));
+        packed.data[p]=value>>8;
+        packed.data[p+1]=value&255;
+        packed.data[p+2]=z<0?255:0;
+        packed.data[p+3]=255;
+        if(value>0 && value<65535)valid++;
+      }
+      if(!valid)throw Error("Missing signed depth in temporal history");
+      ctx.putImageData(packed,0,0);
+      return map.toDataURL().split(",")[1];
+    }
     window.draw=(at,save)=>{
       now+=1000/fps;
       const t=archive[0].t+at;
@@ -115,9 +148,10 @@ async function capture(browser) {
       return {time:t,id:c.id,shot:v3.audioShot,speed:c.v,fov:camera.fov,eye:camera.position.toArray(),
         target:[c.x,0,-c.y],internal:[composer.readBuffer.width,composer.readBuffer.height],
         output:[canvas.width,canvas.height],cars:v3.cars.size,
-        pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1]};
+        pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1],
+        range:depth ? readDepth(renderer,camera) : null};
     };
-  },fps);
+  },{fps,depth});
   for(const name of shots){
     const options=angles[name];
     await page.evaluate(opt=>{
@@ -126,13 +160,15 @@ async function capture(browser) {
     },{cue:options,fps});
     const folder=count>1?path.join(directory,name):directory;
     fs.mkdirSync(folder,{recursive:true});
+    if(depth)fs.mkdirSync(path.join(folder,"depth"),{recursive:true});
     const frames=[];
     for(let n=0;n<count;n++) {
-      const {pixels,...meta}=await page.evaluate(t=>draw(t,true),options[3]+n/fps);
+      const {pixels,range,...meta}=await page.evaluate(t=>draw(t,true),options[3]+n/fps);
       assert.equal(meta.cars,22);
       assert.equal(meta.id,options[1]);
       const filename=(count===1?name:String(n).padStart(4,"0"))+".jpg";
       fs.writeFileSync(path.join(folder,filename),Buffer.from(pixels,"base64"));
+      if(depth)fs.writeFileSync(path.join(folder,"depth",path.parse(filename).name+".png"),Buffer.from(range,"base64"));
       frames.push(meta);
     }
     console.log(name,frames[0].shot,frames[0].id,frames[0].speed,frames[0].internal,frames[0].output);

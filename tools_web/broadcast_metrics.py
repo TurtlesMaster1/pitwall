@@ -18,7 +18,7 @@ LEVELS = (1, 10, 25, 50, 75, 90, 99)
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 
 
-def frames(source, width, crop):
+def frames(source, width, crop, depth=False):
     paths = [source] if source.is_file() else sorted(
         p for p in source.iterdir() if p.suffix.lower() in {".jpg", ".png", ".webp"})
     if not paths:
@@ -27,17 +27,48 @@ def frames(source, width, crop):
         raw = cv2.imread(str(p))
         if raw is None:
             raise ValueError(f"Could not decode {p}")
+        packed = None
+        if depth:
+            file = p.parent / "depth" / (p.stem+".png")
+            packed = cv2.imread(str(file))
+            if packed is None:
+                raise ValueError(f"Capture {p} with --depth before measuring")
         h, w = raw.shape[:2]
         if crop:
             x0, y0, x1, y1 = crop
             raw = raw[round(y0*h):round(y1*h), round(x0*w):round(x1*w)]
+            if depth:
+                dh, dw = packed.shape[:2]
+                packed = packed[round(y0*dh):round(y1*dh), round(x0*dw):round(x1*dw)]
             h, w = raw.shape[:2]
         image = cv2.resize(raw, (width, round(width*h/w)), interpolation=cv2.INTER_AREA)
-        yield image[:, :, ::-1].astype(np.float32) / 255.0
+        if depth:
+            packed = cv2.resize(packed, image.shape[1::-1], interpolation=cv2.INTER_NEAREST_EXACT)
+        yield image[:, :, ::-1].astype(np.float32) / 255.0, packed
 
 
 def quantiles(values):
     return np.percentile(values, LEVELS)
+
+
+def range_features(rgb, packed):
+    """Local RMS by optical depth. Ignore sky and exclude masks' silhouettes."""
+    blue, green, red = cv2.split(packed)
+    depth = ((red.astype(np.float32)*256 + green) / 1024)**2
+    luma = rgb @ LUMA
+    residual = luma - cv2.GaussianBlur(luma, (9, 9), 1.8)
+    vehicle = blue > 127
+    steps = (0, 5, 35, 120, 500, 4095)
+    masks = {"vehicle": vehicle}
+    for near, far in zip(steps, steps[1:]):
+        masks[f"{near}-{far}m"] = (~vehicle) & (depth > near) & (depth <= far)
+    result = {}
+    for key, mask in masks.items():
+        inside = cv2.erode(mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        if inside.sum() >= 96:
+            result["depth_"+key] = [float(mask.mean()), float(luma[inside].mean()),
+                                    float(np.sqrt(np.mean(residual[inside]**2)))]
+    return result
 
 
 def features(rgb):
@@ -65,11 +96,13 @@ def features(rgb):
     }
 
 
-def measure(source, width, crop, fps):
+def measure(source, width, crop, fps, depth=False):
     metrics, motion, samples = [], [], []
     previous = None
-    for rgb in frames(source, width, crop):
+    for rgb, packed in frames(source, width, crop, depth):
         metrics.append(features(rgb))
+        if depth:
+            metrics[-1].update(range_features(rgb, packed))
         samples.append(rgb[::9, ::9].reshape(-1, 3))
         gray = np.uint8((rgb @ LUMA)*255)
         if previous is not None:
@@ -80,31 +113,45 @@ def measure(source, width, crop, fps):
             motion.append([np.median(speeds), np.percentile(speeds, 90),
                            np.median(speeds[:, width//3:2*width//3])])
         previous = gray
-    result = {k: np.median([f[k] for f in metrics], axis=0) for k in metrics[0]}
+    keys = set.union(*(set(f) for f in metrics))
+    result = {k: np.median([f[k] for f in metrics if k in f], axis=0) for k in keys}
     if motion:
         result["widths_per_second"] = np.median(motion, axis=0)
     return result, np.concatenate(samples)
 
 
 def trim_search(sample, reference):
-    """A bounded search for a display trim. Avoid fitting one livery or sky."""
+    """A bounded toe, midtone contrast and saturation search in display space.
+
+    Match a group of shots. Limit the extremes to avoid spending highlight
+    headroom or obscuring the texture in dark carbon on a different circuit.
+    """
     rgb = sample[::max(1, len(sample)//10000)]
     y = (rgb @ LUMA)[:, None]
     target = np.concatenate([quantiles(reference @ LUMA), quantiles(np.ptp(reference, axis=1))])
+
+    def smooth(a, b):
+        t = np.clip((y-a)/(b-a), 0, 1)
+        return t*t*(3-2*t)
+
+    toe = 1-smooth(0.02, 0.20)
+    mid = smooth(0.076, 0.305)*(1-smooth(0.54, 0.88))
+
     def loss(trim):
-        lift, gamma, sat = trim
-        graded = np.clip(y + sat*(rgb-y), 0, 1)**gamma
-        graded += lift*(1.0-graded)**2
+        lift, bend, pivot, sat = trim
+        delta = lift*toe + bend*mid*(2*smooth(pivot-0.18, pivot+0.18)-1)
+        graded = np.clip(y + delta + sat*(rgb-y), 0, 1)
         values = np.concatenate([quantiles(graded @ LUMA), quantiles(np.ptp(graded, axis=1))])
-        return float(np.mean(np.abs(target-values)) + 0.10*lift + 0.03*abs(sat-1) + 0.03*abs(gamma-1))
-    cases = itertools.product([0, 0.008, 0.016, 0.024, 0.032], np.linspace(0.88, 1.12, 13),
-                              np.linspace(0.88, 1.12, 7))
+        return float(np.mean(np.abs(target-values)) + 0.04*lift + 0.03*abs(sat-1) + 0.032*bend)
+
+    cases = itertools.product([0, 0.01, 0.02, 0.03], np.linspace(0, 0.096, 9),
+                              np.linspace(0.32, 0.48, 9), np.linspace(0.78, 1.02, 7))
     best = min(cases, key=loss)
-    return {"lift_gamma_saturation": best, "before_loss": loss((0, 1, 1)), "after_loss": loss(best)}
+    return {"lift_bend_pivot_saturation": best, "before_loss": loss((0, 0, 0.4, 1)), "after_loss": loss(best)}
 
 
-def analyse(paths, args):
-    results = [measure(p, args.width, args.crop, args.fps) for p in paths]
+def analyse(paths, args, depth=False):
+    results = [measure(p, args.width, args.crop, args.fps, depth) for p in paths]
     common = set.intersection(*(set(row) for row, _ in results))
     # Weight each shot equally regardless of its duration.
     profile = {k: np.median([row[k] for row, _ in results], axis=0) for k in sorted(common)}
@@ -119,6 +166,7 @@ def main():
     p.add_argument("--fps", type=float, default=30)
     p.add_argument("--crop", type=float, nargs=4, metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"))
     p.add_argument("--fit", action="store_true")
+    p.add_argument("--depth", action="store_true", help="Read depth/*.png for rendered shots only")
     args = p.parse_args()
     if args.crop:
         a, b, c, d = args.crop
@@ -126,8 +174,10 @@ def main():
             p.error("crop coordinates must be ordered fractions")
     if args.width < 32 or args.fps <= 0 or (args.fit and not args.reference):
         p.error("use width >= 32, positive fps and --reference with --fit")
-    candidate, rgb = analyse(args.shots, args)
+    candidate, rgb = analyse(args.shots, args, args.depth)
     result = {"percentiles": LEVELS, "measured": candidate}
+    if args.depth:
+        result["depth_values"] = ["frame_fraction", "mean_luma", "local_rms"]
     if args.reference:
         ref, reference = analyse(args.reference, args)
         result["reference"] = ref

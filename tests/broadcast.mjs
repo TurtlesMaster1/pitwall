@@ -18,6 +18,14 @@ assert.equal(ratio,budget.min);
 assert.equal(adapt(gov,1,3000,ratio,false),ratio);
 for (let i=1; i<=540; i++) ratio = adapt(gov,1/60,3000+i*1000/60,ratio,false);
 assert.ok(ratio > budget.min && ratio <= budget.max);
+const capped = {...budget,ema:1000/30,at:0,aoOff:false};
+for (let i=0;i<151;i++) {
+  const interval = i%40===32 ? 2/30 : 1/30;
+  assert.equal(adapt(capped,interval,i*1000/30,1,true),1);
+}
+assert.equal(capped.aoOff,false,"isolated hitches at 30 Hz preserve AO and resolution");
+for(let i=0;i<6;i++) adapt(capped,0.048,6000+i*48,1,true);
+assert.equal(capped.aoOff,true,"sustained overload reduces AO first");
 
 const camera = { position: new Vector3() };
 function wake(y, water) {
@@ -140,7 +148,7 @@ jets([],0,()=>0);
 assert.ok(!lines.visible);
 
 // A new set of tyres clears tread wear, but does not erase body pickup.
-const rig={stint:{value:new Vector4(0,0,0,0.715)},tyreMotion:{value:0},
+const rig={stint:{value:new Vector4(0,0,0,0.715)},tyreMotion:{value:0},tread:{value:0},
   gauges:{value:new Vector4()}, pedals:{value:new Vector2()}};
 updateWear(rig,{});
 assert.deepEqual(rig.stint.value.toArray(),[0,0,0,0.715]);
@@ -151,6 +159,12 @@ assert.equal(rig.tyreMotion.value,1);
 updateWear(rig,{age:0,laps:20,wear:0,v:0,dmg:0.4});
 assert.ok(rig.stint.value.x>0.5 && rig.stint.value.x<used);
 assert.deepEqual(rig.stint.value.toArray().slice(1),[0.4,0,0.715]);
+updateWear(rig,{tyre:"wet"});
+assert.equal(rig.tread.value,1);
+updateWear(rig,{tyre:"inter"});
+assert.ok(rig.tread.value>0 && rig.tread.value<1);
+updateWear(rig,{tyre:"soft"});
+assert.equal(rig.tread.value,0);
 updateDashboard(rig,{v:88,thr:1,drsOpen:true});
 assert.equal(rig.gauges.value.x,317);
 assert.equal(rig.gauges.value.y,8);

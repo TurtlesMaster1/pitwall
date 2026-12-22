@@ -1008,9 +1008,10 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
 // Hyper combines lens focus with the shutter samples and reads the scene depth directly.
 export function makeMotionBlur(lens = false, motion) {
   return new ShaderPass({
-    defines: lens ? { LENS: 1 } : {},
+    defines: motion ? { LENS: 1, MAX_EXPOSURE_TAPS: motion.maxTaps } : lens ? { LENS: 1 } : {},
     uniforms: {
       aperture: { value: new THREE.Vector2() },
+      tripod: { value: false },
       tDiffuse: { value: null }, tDepth: { value: null },
       invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() },
       cameraNear: { value: 0.1 }, cameraFar: { value: 9000 }, strength: { value: 0.7 }, maxLen: { value: 0.045 }, jitter: { value: 0 },
@@ -1021,6 +1022,8 @@ export function makeMotionBlur(lens = false, motion) {
       ${motion?.glsl || ""}
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
       uniform vec2 carUv, carR, aperture; varying vec2 vUv;
+      uniform bool tripod;
+      ${motion?.shutter || ""}
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
       float linearDepth(float z){ float ndc = z * 2.0 - 1.0; return (2.0 * cameraNear * cameraFar) / (cameraFar + cameraNear - ndc * (cameraFar - cameraNear)); }
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + jitter) * 43758.5453); }
@@ -1051,6 +1054,9 @@ export function makeMotionBlur(lens = false, motion) {
           if (len < 0.0003) { gl_FragColor = c; return; }
         #endif
         if (len > maxLen) v *= maxLen / len;
+        #ifdef MAX_EXPOSURE_TAPS
+        gl_FragColor = vec4(expose(c.rgb, car, depth, v, disk), 1.0);
+        #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;
         for (int i = 1; i <= 10; i++) {
@@ -1064,16 +1070,13 @@ export function makeMotionBlur(lens = false, motion) {
           #endif
           vec4 tap = texture2D(tDiffuse,uv);
           #ifdef LENS
-            ${motion ? `
-            // A dark tyre or a bright endplate can be centimetres from
-            // the asphalt. Depth alone cannot isolate it during a pan.
-            if ((tap.a < 0.0) != car) continue;
-            float sampleZ = abs(tap.a);` : "float sampleZ = linearDepth(texture2D(tDepth, uv).r);"}
+            float sampleZ = linearDepth(texture2D(tDepth, uv).r);
             if (sampleZ < depth * 0.92 - 0.5) continue;
           #endif
           acc += tap.rgb; wsum += 1.0;
         }
         gl_FragColor = vec4(acc / wsum, c.a);
+        #endif
       }`,
   });
 }

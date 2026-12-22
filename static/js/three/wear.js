@@ -35,6 +35,9 @@ function transferMap() {
   }
   for (let i=0;i<215;i++) dab(random()*n,random()*n,0.7+random()*0.9,1+18*random(),(random()-0.5)*0.21,1,0.3+random()*0.7);
   for (let i=0;i<8000;i++) dab(random()*n,random()*n,0.7+random(),1+random(),0,2,random());
+  // The fourth channel holds the small-scale, isotropic part of the
+  // surface relief. Mip filtering removes it as the car recedes.
+  for (let i=3;i<pixels.length;i+=4) pixels[i]=255*random();
   rubber = new THREE.DataTexture(pixels,n,n,THREE.RGBAFormat);
   rubber.wrapS = rubber.wrapT = THREE.RepeatWrapping;
   rubber.generateMipmaps = true;
@@ -97,8 +100,8 @@ export function bodySurface(shader, wear, stock) {
     vec2 skin = vec2(panel.x+panel.z*0.28, panel.y+abs(panel.z)*0.8);
     float footprint = max(0.00001,length(fwidth(panel)));
     vec2 loc = skin+vec2(stint.w*1.61,stint.w);
-    vec3 flecks = texture2D(transfer,loc*vec2(0.83,1.03)).rgb;
-    vec3 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41).rgb;
+    vec4 flecks = texture2D(transfer,loc*vec2(0.83,1.03));
+    vec4 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41);
     // Airflow carries rubber from the front tyres towards the floor
     // fences, with less contamination high on the airbox.
     float floorDust = 1.0-smoothstep(0.07,0.54,panel.y);
@@ -110,7 +113,7 @@ export function bodySurface(shader, wear, stock) {
     float patina = 0.27+0.73*stint.x;
     float grime = (0.06+0.27*floorDust+0.15*thrown)*(0.24+1.32*streaks)*patina;
     float splats = max(flecks.r,fineMarks.r*0.73)*mix(0.35,1.52,thrown)*patina;
-    float scrape = flecks.g*(0.18+floorDust*0.43+stint.y*0.92)+fineMarks.b*thrown*0.48;
+    float scrape = flecks.g*(0.14+floorDust*0.26+stint.y*0.92)+fineMarks.b*thrown*0.34;
     float dirt = clamp(grime+splats+0.11*thrown*wash*paintWet,0.0,0.94);
     vec3 deposit = mix(vec3(0.028,0.023,0.021),vec3(0.011,0.012,0.014),splats);
     diffuseColor.rgb = mix(diffuseColor.rgb,deposit,dirt);
@@ -125,8 +128,12 @@ export function bodySurface(shader, wear, stock) {
     float weave = sin(1370.0*(skin.x+skin.y))*sin(1370.0*(skin.x-skin.y));
     float thread = weave*carbon*(1.0-smoothstep(0.0006,0.003,footprint));
     diffuseColor.rgb *= 1.0+0.36*thread;
+    // A dry wrap has fine peel and follows the tool marks on the panel.
+    // Under a water film these small normal variations are less apparent.
+    float peel = (flecks.a-0.5)*0.000108+(fineMarks.a-0.5)*0.000067;
+    float tool = (wash-0.5)*0.00031+(streaks-0.5)*0.00016;
     float relief = (bead*bead*0.00098+(streaks-0.5)*0.00026)*film
-      + ((wash-0.5)*0.00039*paintWet+0.0004*splats-0.00027*scrape+0.00007*thread)
+      + ((peel+tool)*(1.0-0.4*paintWet)+0.0004*splats-0.00027*scrape+0.00007*thread)
         *(1.0-smoothstep(0.005,0.022,footprint));
   `);
 }
@@ -183,6 +190,9 @@ export function updateWear(m,c) {
   m.stint.value.y = clamp(c.dmg || 0,0,1);
   m.stint.value.z = wear;
   m.tyreMotion.value = clamp((c.v || 0)/60,0,1);
+  // A local preview of rain may leave the field on slicks. Tyre changes
+  // belong to the race, while the water film follows the displayed road.
+  m.tread.value = c.tyre === "wet" ? 1 : c.tyre === "inter" ? 0.58 : 0;
 }
 
 // One unwrapped print for all four sidewalls. Its angular footprint widens
@@ -219,7 +229,7 @@ export function tyreMaterial(m, wet) {
   });
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{
-      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion,
+      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion, treadDepth:m.tread,
       ink:{value:tyrePrint()}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color},
     });
@@ -235,7 +245,7 @@ export function tyreMaterial(m, wet) {
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;
-      uniform float wetRoad, rotationBlur;
+      uniform float wetRoad, rotationBlur, treadDepth;
       uniform vec3 compound;
       uniform vec4 stint;
       uniform sampler2D transfer, ink;
@@ -251,33 +261,51 @@ export function tyreMaterial(m, wet) {
       float a = atan(tyrePos.y,tyrePos.x);
       float angle = a*0.15915494;
       vec2 belt = vec2(angle*3.0,z*1.67+stint.w);
-      vec3 grit = texture2D(transfer,belt).rgb;
+      vec4 grit = texture2D(transfer,belt);
       float grain = 1.0-smoothstep(0.002,0.018,fwidth(z));
-      float polish = 0.55*rubberNoise(z*43.0)+0.45*mix(0.5,rubberNoise(z*285.0),grain);
-      float edge = 0.5+0.5*abs(sin(161.0*z));
-      float pickup = smoothstep(0.26,0.88,grit.r+grit.b*0.4+0.12*edge)*(0.29+0.71*stint.z);
+      float spin = smoothstep(0.005,0.5,rotationBlur);
+      float edge = smoothstep(0.088,0.157,abs(z));
+      // Pick-up gathers at the shoulder. The loaded band polishes into
+      // long tracks which remain visible when individual specks blur out.
+      float line = z+stint.w*0.11;
+      float polish = 0.53*rubberNoise(line*53.0)+0.47*mix(0.5,rubberNoise(line*346.0),grain);
+      float scuff = mix(grit.a-0.5,0.0,spin);
+      float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
+      pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z);
       float letteringU = -sign(z)*angle+0.25;
       vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
-      float blur = 0.14*rotationBlur;
+      float blur = 0.108*rotationBlur;
       vec2 dx = dFdx(wrap), dy = dFdy(wrap);
       dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
       if (r>0.291 && r<0.339) {
         float paint = 0.0;
-        for (int j=-2; j<=2; j++) {
-          paint += textureGrad(ink,wrap+vec2(float(j)*0.2*blur,0),dx,dy).r;
+        for (int j=-4; j<=4; j++) {
+          paint += textureGrad(ink,wrap+vec2(float(j)*blur/9.0,0),dx,dy).r;
         }
-        float rub = 1.0-0.72*grit.r-0.24*stint.z;
-        diffuseColor.rgb += (compound*0.19+0.027)*rub*paint*0.2;
+        float rub = 1.0-0.72*grit.r*(1.0-spin)-0.24*stint.z;
+        diffuseColor.rgb += (compound*0.31+0.024)*rub*paint/9.0;
       }
       float seam = abs(r-0.331);
       float lip = 1.0-smoothstep(0.001,0.002+fwidth(r),seam);
-      diffuseColor.rgb *= mix(0.83+0.18*lip,0.80+0.72*polish,tread)*(1.0-wetRoad*0.26);
-      diffuseColor.rgb += vec3(0.024,0.022,0.019)*pickup*tread;
+      float mould = 1.0-smoothstep(0.0004,0.0014+fwidth(r),min(abs(r-0.258),abs(r-0.341)));
+      float breakup = 0.25*scuff+0.22*pickup+stint.z*(0.38*edge-0.23*polish);
+      diffuseColor.rgb *= mix(0.84+0.18*lip+0.26*mould,0.77+0.84*polish,tread)*(1.0-wetRoad*0.26+breakup);
+      diffuseColor.rgb += vec3(0.046,0.039,0.032)*pickup*tread;
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
-      float grooves = (1.0-smoothstep(0.07,0.14,channel))+0.6*(1.0-smoothstep(0.035,0.1,cut));
-      grooves = min(1.0,grooves)*tread*wetRoad*(1.0-smoothstep(0.004,0.024,fwidth(z)));
-      diffuseColor.rgb *= 1.0-0.82*grooves;
+      float slash = mix(1.0-smoothstep(0.035,0.11,cut),0.145,spin);
+      float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
+      grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
+      diffuseColor.rgb *= 1.0-0.84*grooves;
+      float relief = tread*(0.00024*scuff+0.00057*pickup+0.00021*polish*grain-0.0027*grooves)
+        + 0.00024*mould;
+    `)
+    .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      vec3 du = dFdx(-vViewPosition), dv = dFdy(-vViewPosition);
+      vec3 u = cross(dv,normal), v = cross(normal,du);
+      float jac = dot(du,u);
+      vec3 slope = sign(jac)*(dFdx(relief)*u+dFdy(relief)*v)/max(abs(jac),1e-9);
+      normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       roughnessFactor -= tread*(0.24*polish+wetRoad*0.195+stint.z*0.057);

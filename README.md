@@ -69,7 +69,9 @@ Open **Graphics** beside the camera controls and move **Quality** to **Broadcast
 
 Broadcast starts with **Night** and **Rain**. In **Graphics**, choose **Day** or **Night** independently of the weather. **Race** follows the server, **Clear** shows a dry track and **Rain** adds rain, standing water and tyre spray. Switch conditions during a race without reloading. The choices stay in your browser. Grip, tyre strategy, telemetry and results always use the server's weather.
 
-On desktop, try **Onboard** to check the mirrors, gear display and shift lights. The cockpit uses the same gearbox model as the audio. The detailed presets add a satin finish, race wear and moving spectators. Cars without an uploaded livery get a default race design on desktop.
+On desktop, try **Onboard** to check the mirrors, gear display and shift lights. The cockpit uses the same gearbox model as the audio. The detailed presets add a satin finish, race wear and moving spectators. Cars without an uploaded livery get a default race design on desktop. Tyre tread follows the compound fitted in the race, even during a local rain preview.
+
+The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
 
 Leave **4K rendering** off to let resolution adapt toward 30 fps. At 100%, the pixel budget is up to 1920 × 1080 on desktop and 1280 × 720 on mobile. Performance depends on the GPU, browser and scene.
 

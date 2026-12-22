@@ -327,16 +327,23 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
-export function shadowRanges(scene, light, mobile) {
+export function shadowRanges(scene, light, mobile, broadcast = false) {
+  // Broadcast crops the high-resolution range to the car and its immediate
+  // surroundings. Keep phone rendering to one map on this preset.
+  const wide = !broadcast || !mobile;
   const far = new THREE.DirectionalLight(0xffffff, 0);
-  far.castShadow = true;
+  far.castShadow = wide;
   // Render both maps once per frame and reuse them during the AO pass.
   light.shadow.autoUpdate = far.shadow.autoUpdate = false;
   const size = mobile ? 1024 : 2048;
   far.shadow.mapSize.set(size, size);
-  far.shadow.bias = -0.00012;
-  far.shadow.normalBias = 0.075;
-  scene.add(far, far.target);
+  far.shadow.bias = broadcast ? -0.000063 : -0.00012;
+  far.shadow.normalBias = broadcast ? 0.06 : 0.075;
+  if (wide) scene.add(far, far.target);
+  if (broadcast) {
+    light.shadow.bias = mobile ? -0.000025 : -0.000009;
+    light.shadow.normalBias = mobile ? 0.022 : 0.006;
+  }
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
   const up = new THREE.Vector3().crossVectors(sun, right);
   function place(source, radius, focus) {
@@ -358,10 +365,10 @@ export function shadowRanges(scene, light, mobile) {
   }
   return {
     update(focus) {
-      place(light, 44, focus);
-      place(far, 256, focus);
+      place(light, broadcast && wide ? 19 : 44, focus);
+      if (wide) place(far, broadcast ? 158 : 256, focus);
     },
-    setEnabled(enabled) { light.castShadow = far.castShadow = enabled; },
+    setEnabled(enabled) { light.castShadow = enabled; far.castShadow = wide && enabled; },
   };
 }
 

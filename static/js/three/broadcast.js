@@ -235,20 +235,20 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
 // Recover rigid-body motion at the visible surface from depth and the two
 // poses. The tight NOVA envelopes save a second geometry/velocity pass.
 // Wheels share the chassis velocity. The road and kerbs keep camera motion.
-export function motion() {
+export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous } };
   let last = new Map();
   return {
-    uniforms,
+    uniforms, shutter, maxTaps: mobile ? 14 : 32,
     glsl: `
       uniform vec4 carNow[4], carThen[4];
       // Leave the road in the camera frame, even under the front wing.
       // The lens can then reject foreground hits during a panning shot.
       bool vehiclePixel = false;
       vec4 priorSurface(vec4 world) {
-        if (world.y < 0.026 || world.y > 1.18) return world;
+        if (world.y < 0.026 || world.y > 1.25) return world;
         for (int i = 0; i < 4; i++) {
           vec4 a = carNow[i], b = carThen[i];
           vec2 p = world.xz - a.xy;
@@ -275,6 +275,39 @@ export function motion() {
     },
   };
 }
+
+// Integrate each stratum of the exposure once, with interleaved noise to
+// break up regularly spaced copies of the catch fence. On a fixed tripod
+// every background depth sweeps through the same angle. Rejecting the
+// foreground there would keep each tree, spectator and railing razor sharp.
+const shutter = `
+  vec3 expose(vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
+    vec2 pixels = vec2(textureSize(tDiffuse, 0));
+    float span = length(velocity * pixels);
+    float radius = disk.y * pixels.y;
+    float taps = clamp(ceil(span * 0.76 + radius * 3.0), 6.0, float(MAX_EXPOSURE_TAPS));
+    vec2 seed = gl_FragCoord.xy + fract(jitter * 7.0) * 17.0;
+    float xi = fract(52.982 * fract(dot(seed, vec2(0.06711, 0.00584))));
+    float phase = xi * 6.283185;
+    vec2 blade = vec2(cos(phase), sin(phase));
+    vec3 sum = center * 0.3;
+    float weight = 0.3;
+    for (int i = 0; i < MAX_EXPOSURE_TAPS; i++) {
+      if (float(i) >= taps) break;
+      float at = (float(i) + xi) / taps;
+      vec2 q = vUv + velocity * (at - 0.5);
+      // Decouple aperture position from shutter time. Rotate by the
+      // golden angle, without calling sin/cos on every texture sample.
+      q += disk * blade * sqrt(fract(at + 0.5 * float(i)));
+      blade = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * blade;
+      vec4 tap = texture2D(tDiffuse, q);
+      if ((tap.a < 0.0) != car) continue;
+      if (!tripod && abs(tap.a) < depth * 0.92 - 0.5) continue;
+      sum += tap.rgb;
+      weight += 1.0;
+    }
+    return sum / weight;
+  }`;
 
 // Map the existing event weights to rigs a TV crew can actually operate.
 // Keep game cameras available to a viewer who explicitly selects them.

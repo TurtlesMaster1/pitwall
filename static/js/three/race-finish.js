@@ -320,24 +320,57 @@ export function shade(material) {
 
 // A recessed, turned carbon disc follows the existing spin and steering
 // pivots. The outer lip sits just inside the tyre bead on each axle.
-let cover;
-function wheelDisc() {
-  const profile = [[0.015,-0.008],[0.037,-0.008],[0.04,0.007],[0.062,0.007],
-    [0.067,-0.002],[0.17,0.004],[0.202,0.006],[0.212,-0.002],[0.224,0.001],[0.23,-0.004]];
-  const g = new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),64).rotateX(Math.PI/2);
-  const material = new THREE.MeshStandardMaterial({ color:0x29292b, metalness:0.36, roughness:0.43, side:THREE.DoubleSide });
+let discProfile;
+function wheelDisc(m,wet) {
+  // Inside out: centre lock, machined collar, recessed fasteners, carbon
+  // fairing, outlet annulus and exposed rim. Keep all in one draw per wheel.
+  const profile = [[0.015,-0.008],[0.019,0.011],[0.022,0.013],[0.031,0.013],[0.033,0.011],
+    [0.034,-0.003],[0.039,-0.003],[0.042,0.006],[0.047,0.008],[0.052,0.007],
+    [0.055,0.003],[0.065,0.003],[0.068,0.001],[0.134,0.004],[0.187,0.004],
+    [0.19,0.003],[0.193,-0.001],[0.203,-0.001],[0.206,0.004],
+    [0.211,0.004],[0.214,-0.003],[0.220,-0.003],[0.223,0.002],[0.227,0.002],[0.231,-0.004]];
+  discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
+  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x343437, metalness:0.28, roughness:0.54 });
   material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\n hub=position.xy;");
-    shader.fragmentShader = "varying vec2 hub;\n"+shader.fragmentShader
+    shader.fragmentShader = `
+      uniform float rotationBlur,discWet;
+      uniform vec4 stint;
+      varying vec2 hub;
+    `+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         float r = length(hub);
-        float lip = smoothstep(0.21,0.222,r)+1.0-smoothstep(0.037,0.043,r);
-        float lathe = sin(r*770.0)*(1.0-smoothstep(0.001,0.006,fwidth(r)));
-        diffuseColor.rgb *= 0.72+0.1*lathe+3.1*lip;
+        float a = atan(hub.y,hub.x);
+        float px = max(0.0001,fwidth(r));
+        float spinning = smoothstep(0.02,0.45,rotationBlur);
+        float lip = smoothstep(0.219,0.223,r);
+        float lock = 1.0-smoothstep(0.031,0.034,r);
+        float machined = lip+lock+0.55*(1.0-smoothstep(0.002,0.004,abs(r-0.047)));
+        float lathe = sin(r*1470.0)*(1.0-smoothstep(0.0008,0.004,px));
+        float weave = sin((hub.x-hub.y)*980.0)*sin((hub.x+hub.y)*980.0);
+        float dust = 0.5+0.5*sin(r*238.0+1.5*sin(41.0*r+stint.w));
+        float rotor = mix(sin(6.0*a+stint.w),0.0,spinning);
+        float slots = smoothstep(0.18,0.52,cos(44.0*a+19.0*r));
+        float outlet = (1.0-smoothstep(0.004,0.006+px,abs(r-0.198)))*mix(0.38+0.62*slots,0.61,spinning);
+        vec2 bolt = vec2(fract(1.27324*a+0.5)-0.5,r-0.060)*vec2(0.047,1.0);
+        float recess = 1.0-smoothstep(0.002,0.004+px,length(bolt));
+        float spline = mix(smoothstep(0.0,0.7,cos(a*18.0)),0.38,spinning);
+        float detail = (1.0-spinning)*(1.0-smoothstep(0.001,0.006,px));
+        float finish = 0.68+0.08*lathe+0.19*weave*detail+0.07*rotor+0.22*stint.x*dust;
+        diffuseColor.rgb *= finish*(1.0-0.91*outlet)*(1.0-0.8*recess*detail);
+        diffuseColor.rgb += vec3(0.16,0.15,0.14)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
+        diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
+      `)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(0.51+0.09*dust+0.19*outlet-0.18*machined-0.12*discWet,0.23,0.87);
+      `)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        metalnessFactor = mix(0.19,0.79,machined);
       `);
   };
-  return new THREE.Mesh(g,material);
+  return new THREE.Mesh(discProfile,material);
 }
 // Direct lighting in Photo and Hyper does not use the night stadium.
 const unlitPanels = {
@@ -353,6 +386,7 @@ export function detailRig(m, car, wet, noise, lights, hyper) {
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
   m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
   m.tyreMotion = {value:0};
+  m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
   const stock=!!m.trim;
@@ -375,7 +409,9 @@ export function detailRig(m, car, wet, noise, lights, hyper) {
     mats.accent.color.copy(mats.pal.secondary);
   }
   helmet(m.mats);
-  cover ??= wheelDisc();
+  const cover = wheelDisc(m,wet);
+  cover.receiveShadow=true;
+  hyper?.receiveShadows(cover);
   m.covers = m.wheels.map(w=>{
     const disc = cover.clone(), side = w.k.endsWith("R") ? 1 : -1;
     disc.position.z = side*(w.front ? 0.159 : 0.205);

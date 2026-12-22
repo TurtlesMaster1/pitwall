@@ -78,8 +78,6 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   const steel = new THREE.MeshStandardMaterial({ roughness:0.62, metalness:0.26 });
   const emissive = new THREE.MeshBasicMaterial();
   const box = new THREE.BoxGeometry();
-  const barrel = new THREE.CylinderGeometry(0.5,0.49,1,7);
-  const sphere = new THREE.IcosahedronGeometry(0.5,0);
   const frame = new THREE.Matrix4(), tint = new THREE.Color();
   const batches = new Map();
   function part(geometry,material,color,x,y,z,w,h,d,angle=0) {
@@ -96,14 +94,8 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   const white = new THREE.Color(4.8,5.2,6.1), warm = new THREE.Color(4.2,3.15,1.98);
   const red = new THREE.Color(6.2,0.055,0.015), amber = new THREE.Color(4.2,1.14,0.03);
   const metal = 0x73808a, dark = 0x233039;
-  function marshal(x,z) {
-    part(barrel,steel,0x28303c,x-0.1,0.43,z,0.14,0.86,0.17);
-    part(barrel,steel,0x28303c,x+0.1,0.43,z,0.14,0.86,0.17);
-    part(barrel,steel,0xe45219,x,1.09,z,0.5,0.76,0.34);
-    block(0xeaeadd,x,1.08,z+0.016,0.51,0.088,0.35);
-    part(sphere,steel,0xd59b75,x,1.58,z,0.31,0.36,0.31);
-    part(sphere,steel,0xe6e1cf,x,1.72,z,0.38,0.23,0.38);
-  }
+  const marshals=audience.batch(frame,true,true);
+  const marshal=(x,z)=>marshals.add(x,0.01,z,0.89,true,0,frame,0xe45219);
   const hill = new THREE.PlaneGeometry(2,2,28,16).rotateX(-Math.PI/2);
   const p = hill.attributes.position;
   for (let i=0; i<p.count; i++) {
@@ -260,8 +252,11 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
       if (rnd()>0.4) marshal(0.43,0.27);
     }
   }
+  marshals.build();
   for (const {geometry,material,instances} of batches.values()) {
     const mesh = new THREE.InstancedMesh(geometry,material,instances.length);
+    mesh.castShadow=material===steel;
+    mesh.receiveShadow=material!==emissive;
     instances.forEach(([m,c],i) => {
       mesh.setMatrixAt(i,m);
       mesh.setColorAt(i,tint.set(c));

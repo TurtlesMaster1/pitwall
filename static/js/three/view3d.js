@@ -321,6 +321,7 @@ function setLighting() {
   }
   for (const other of rigs.values()) other.root.visible = other === rig;
   v3.rig = rig;
+  v3.shadows = rig.shadows;
   sky = rig.sky; clouds = rig.clouds; sunLight = rig.key; WX.hemi = rig.hemi;
   sunDirV = rig.key.userData.dir;
   scene.environment = rig.root.environment;
@@ -394,8 +395,8 @@ function daylight(scene) {
   sunLight.shadow.normalBias = hyper ? 0.012 : 0.03;
   sunLight.userData.dir = sun.clone();
   scene.add(sunLight, sunLight.target);
-  if (hyper && !broadcast) v3.shadows = hyper.shadowRanges(scene, sunLight, MOBILE);
-  return { sky, clouds, key:sunLight, hemi };
+  const shadows = hyper && hyper.shadowRanges(scene, sunLight, MOBILE, !!broadcast);
+  return { sky, clouds, key:sunLight, hemi, shadows };
 }
 
 // Keep the renderer, lights, camera, car models and post-processing across reveals.
@@ -994,7 +995,7 @@ function buildCircuit() {
     root.updateMatrixWorld(true);
     root.traverse(o => {
       o.matrixAutoUpdate = false;
-      if (hyper && !broadcast) hyper.receiveShadows(o);
+      if (hyper) hyper.receiveShadows(o);
     });
   }
 }
@@ -1061,7 +1062,7 @@ function build() {
       hyper.lacquer(shader, WX.roadWet, broadcast ? WX.paintCover : WX.cover);
     };
   }
-  if (broadcast) v3.motion = broadcast.motion();
+  if (broadcast) v3.motion = broadcast.motion(MOBILE);
   if (finish) {
     PAINT.raceDetail = true;
     PAINT.hub = std({ color:0x424246, metalness:0.8, roughness:0.36 });
@@ -1152,6 +1153,7 @@ function renderMotionBlur(sel, dt) {
   camera.updateMatrixWorld();
   _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
+  u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
@@ -1851,7 +1853,7 @@ function syncCars(cars, dt) {
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
-          if (!broadcast) hyper.receiveShadows(mesh);
+          hyper.receiveShadows(mesh);
         }
       }
       poseNova(m, c, dt);
@@ -2566,7 +2568,7 @@ function place(c, dt, cars) {
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
   if (v3.shadows) {
-    v3.shadows.update(smooth.t);
+    v3.shadows.update(broadcast && pos ? pos : smooth.t);
     return;
   }
   // shadow box follows what we're looking at
@@ -2672,7 +2674,11 @@ function applyQuality() {
   if (v3.smaa) v3.smaa.enabled = gfxPreset().smaa;
 }
 // sun shadow map size from the quality preset (Potato/Low 1024, Medium 2048, High and Photo 4096, Ultra/Hyper 8192); phones get half, at most 2048
-function shadowSize() { const r = gfxPreset().shadowRes; return MOBILE ? Math.min(2048, r / 2) : r; }
+function shadowSize() {
+  if (broadcast && gfx.broadcastDay) return MOBILE ? 1536 : 3072;
+  const r = gfxPreset().shadowRes;
+  return MOBILE ? Math.min(2048, r / 2) : r;
+}
 onGraphics(applyQuality);
 onGraphics(() => { if (sceneMode(PQ) !== MODE) location.reload(); });
 applyQuality();

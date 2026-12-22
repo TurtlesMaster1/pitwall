@@ -13,6 +13,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { liveryGLSL } from "./livery.js";
+import { rigidParts, fittingMaterial } from "./rig-batches.js";
 
 const X0 = -0.25;   // model x offset (Blender car-local -> game car frame)
 // Blender car-local (x fwd, y left, z up) -> game car frame (x fwd, y up, z right)
@@ -311,21 +312,30 @@ export function buildNova(m, color, liv, detailRig) {
 }
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
-  for (const part of PARTS) for (const { geo, name, src, hub } of P[part] || []) {
-    // On the detailed rigs the compound ink travels with the rubber.
-    if (m.casing && name === "F1_TyreStripe" && part.startsWith("spin_")) continue;
-    const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
-    const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
-    const shape = slick && m.casing ? m.casing(part.slice(5),i) :
-      m.shape && (part === "body" || part === "tub") ? m.shape(geo,name,i) : geo;
-    const mesh = new THREE.Mesh(shape, shape.attributes.skyAccess ? PAINT.shade(material) : material);
-    mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
-    // Keep the hands on the wheel in the driver's view.
-    if (name.startsWith("HLM_")) mesh.userData.helmet = true;
-    if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
-    mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
-    mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
-    m.lodMeshes[i].push(mesh);
+  const batch=i>0 && !!m.fittings;
+  const fittings=()=>{
+    if(i===2)return m.mats.fixedFinish??=fittingMaterial(m.mats,liveryGLSL,FIT_GLSL("position"));
+    return m.mats.rigFinish??=fittingMaterial(m.mats);
+  };
+  for (const part of PARTS) {
+    if(!P[part])continue;
+    const pieces=batch ? rigidParts(P[part],i===2,PAINT.hub) : P[part];
+    for (const { geo, name, src, hub, packed } of pieces) {
+      // On the detailed rigs the compound ink travels with the rubber.
+      if (m.casing && name === "F1_TyreStripe" && part.startsWith("spin_")) continue;
+      const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
+      const material = packed ? fittings() : hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
+      const shape = slick && m.casing ? m.casing(part.slice(5),i) :
+        m.shape && (part === "body" || part === "tub") ? m.shape(geo,name,i) : geo;
+      const mesh = new THREE.Mesh(shape, shape.attributes.skyAccess ? PAINT.shade(material) : material);
+      mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
+      // Keep the hands on the wheel in the driver's view.
+      if (name.startsWith("HLM_")) mesh.userData.helmet = true;
+      if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
+      mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
+      mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
+      m.lodMeshes[i].push(mesh);
+    }
   }
   // novaLod checks streamed levels every frame, including a newly available better match.
 }

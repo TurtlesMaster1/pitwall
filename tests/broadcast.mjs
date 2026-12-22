@@ -6,6 +6,7 @@ import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { crownGeometry } from "./canopy.js";
+import { rigidParts } from "./rig-batches.js";
 import { catchFence } from "./catch-fence.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
@@ -820,6 +821,35 @@ function section(mobile) {
 assert.deepEqual(section(true),section(false),"changing detail keeps the same seats");
 
 // The preview and a live grid use different bay spacings.
+{
+  // A rigid assembly can contain indexed and non-indexed material islands.
+  // The moving tread and user-painted skin stay independent.
+  const triangle=(name,offset)=>{
+    const geo=new BufferGeometry();
+    geo.setAttribute("position",new Float32BufferAttribute([offset,0,0,offset,1,0,offset,0,1],3));
+    geo.setAttribute("normal",new Float32BufferAttribute([1,0,0,1,0,0,1,0,0],3));
+    return {geo,name};
+  };
+  const rim=triangle("F1_Accent",1),link=triangle("F1_Paint",2);
+  const panel=triangle("F1_Livery",3),tyre=triangle("F1_Rubber",4);
+  const ring=triangle("F1_TyreStripe",5),wing=triangle("LIVW_F1_Accent",6);
+  rim.geo.setIndex([0,2,1]);
+  rim.geo.setAttribute("skyAccess",new Float32BufferAttribute([1,.5,0],1));
+  const parts=[rim,link,panel,tyre,ring,wing];
+  const batched=rigidParts(parts,false);
+  assert.equal(batched,rigidParts(parts,false));
+  assert.deepEqual(batched.slice(0,-1),[panel,tyre,ring,wing]);
+  const mesh=batched.at(-1).geo;
+  assert.deepEqual([...mesh.index.array],[0,2,1,3,4,5]);
+  assert.deepEqual([...mesh.attributes.skyAccess.array],[255,128,0,255,255,255]);
+  assert.equal(mesh.attributes.finish.getX(3),2);
+  const far=rigidParts(parts,true);
+  assert.deepEqual(far.slice(0,-1),[panel,tyre]);
+  assert.equal(far.at(-1).geo.attributes.finish.getX(6),3);
+  assert.equal(far.at(-1).geo.attributes.finish.getX(9),5);
+  assert.equal(link.geo.index,null);
+  assert.equal(link.geo.attributes.finish,undefined);
+}
 assert.equal(bayWidth([{x:0,y:0},{x:12.5,y:0}],0),12.5);
 assert.equal(bayWidth([{x:0,y:0},{x:6,y:8}],1),10);
 {

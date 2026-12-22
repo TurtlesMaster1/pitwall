@@ -847,8 +847,8 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // the ground colour to merge into the mown surface at speed.
         vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
         vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
-        bw*=2.8+0.95*cell.y;
-        bh*=1.03+0.18*cell.y;
+        bw*=3.72+0.75*cell.y;
+        bh*=0.78+0.19*cell.y;
       #endif
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
@@ -1039,19 +1039,23 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
             #ifdef GRASS_CLUMPS
-              vec3 c=vGcol*mix(vec3(0.778,0.801,0.745),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+              vec3 c=vGcol*mix(vec3(0.833,0.849,0.793),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
             #endif
             #ifdef GRASS_TUFTS
               vec4 leaf=texture2D(verge,vTuft);
               if(leaf.a<0.19)discard;
-              c*=mix(vec3(1.0),clamp(leaf.rgb*vec3(2.6,2.3,3.1),0.46,1.55),0.41);
+              // Coverage mips carry dark, transparent neighbours. Let them
+              // affect the silhouette without turning the whole clump black.
+              float relief=smoothstep(0.24,0.73,leaf.a);
+              vec3 tip=clamp(leaf.rgb*vec3(3.16,2.89,4.21),0.62,1.53);
+              c*=mix(vec3(1.055,1.054,0.925),tip,0.24*relief);
             #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
-          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + 0.35 * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
+          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + ${clumps?"0.26":"0.35"} * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
           reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));

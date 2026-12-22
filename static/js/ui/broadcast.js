@@ -267,6 +267,7 @@ export async function mount(el) {
   // and race_b_quali (F2). Until it loads, the live quali times stand in.
   let qg = { rid: null, data: null, at: 0 };
   function loadGrid(s) {
+    if (s?.pitReplay) return;
     const rid = s && s.race && s.race.race_id, ph = phase(s);
     if (!rid || PR || !["grid", "race", "results"].includes(ph)) return;
     if (qg.rid === rid && (qg.data || Date.now() - qg.at < 15000)) return;
@@ -509,7 +510,7 @@ export async function mount(el) {
     cardEl.style.setProperty("--team", c.color || "");
     cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
-    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
+    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
         <div class="cc__spd"><div><div class="cc__v">${speed(c.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
           <div class="cc__gear">${kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44))}</div>

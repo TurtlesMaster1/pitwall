@@ -66,6 +66,7 @@ const save = () => {
   // that choice take precedence over the initial demo on the next load.
   if (demo && globalThis.history) {
     const url = new URL(location.href);
+    if (lighting === "pit") url.searchParams.set("pitReplay","1");
     url.searchParams.delete("broadcast");
     history.replaceState(history.state, "", url);
     demo = false;
@@ -73,15 +74,15 @@ const save = () => {
   local.set(KEY, JSON.stringify(prefs));
 };
 
-// Open a specific fixture shot without writing a visitor's graphics
-// settings or forcing a costly scene on the live race page.
+// These links never overwrite a visitor's saved graphics settings.
 const query = new URLSearchParams(globalThis.location?.search);
 const lighting = query.get("broadcast");
-let demo = query.has("fixtures") && !query.has("photo") && ["day","night"].includes(lighting);
+const game = lighting === "live" || lighting === "pit";
+let demo = !query.has("photo") && (game || (query.has("fixtures") && ["day","night"].includes(lighting)));
 if (demo) {
-  const day = lighting === "day";
+  const day = game ? query.get("lighting") === "day" : lighting === "day";
   Object.assign(prefs, DEFAULTS, { preset:"broadcast", broadcastDay:day,
-    broadcastWeather: day ? "clear" : "rain", shadows:day });
+    broadcastWeather: game ? "race" : day ? "clear" : "rain", shadows:day });
 }
 
 // Upgrade the untouched Hyper defaults saved by earlier versions without

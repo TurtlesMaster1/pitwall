@@ -9,11 +9,46 @@ import { gridSlot } from "./starting-grid.js";
 import { instrumentPod, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 
+import { readFileSync } from "node:fs";
+import { decodeReplay } from "../pit-replay.js";
+import { stopPlan } from "./pit-crew.js";
+import { wakeFlux, visorFilm } from "./visor.js";
+
+const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
+const replay=decodeReplay(archive);
+assert.equal(replay[0].cars.length,22);
+assert.equal(replay[0].track_id,archive.track.id);
+assert.deepEqual(replay.flatMap(s=>s.events),archive.stops);
+assert.ok(replay.every((s,i)=>!i || s.t>replay[i-1].t));
+const service=stopPlan(archive.stops.find(e=>e.car===15));
+assert.deepEqual(service,{seconds:2.7,t:13307.66,tyres:4,compound:"inter"});
+assert.equal(stopPlan({text:"pit entry",t:90}),null);
+assert.equal(stopPlan({text:"a pit stop: no tyres, parked -0.04 m, repair  (2.9s)",t:1}).tyres,0);
+assert.equal(stopPlan({text:"b pit stop: 2 tyres hard, parked -0.06 m,  (2.0s)",t:1}).tyres,2);
+assert.equal(stopPlan({text:"b pit stop: medium → hard (9.5s)",t:1}).tyres,4);
+const carAt=t=>replay.find(f=>f.t>=t).cars.find(c=>c.id===15);
+assert.equal(carAt(service.t-0.5).st,"pit_in");
+assert.equal(carAt(service.t+0.15).tyre,"medium");
+assert.equal(carAt(service.t+2.95).tyre,"inter");
+assert.equal(carAt(service.t+2.95).st,"boxed","the release follows the tyre change");
+assert.equal(carAt(service.t+4).st,"pit_out");
+const driver={id:1,x:0,y:0,h:0,v:59}, ahead={...driver,id:2,x:9};
+assert.equal(wakeFlux(driver,[driver,ahead],0),0);
+assert.ok(wakeFlux(driver,[ahead],0.8)>0.75);
+assert.equal(wakeFlux(driver,[{...ahead,x:-5}],1),0);
+assert.equal(wakeFlux(driver,[{...ahead,h:Math.PI}],1),0);
+const visor=visorFilm();
+assert.ok(visor.update(driver,[ahead],"cockpit",1/60,0,0.8,16/9)>0);
+assert.ok(visor.texture.image.data.some(x=>x>0));
+assert.equal(visor.update(driver,[ahead],"tv",1/60,0.6,1,16/9),0);
+assert.equal(visor.update(driver,[],"tcam",1/60,0,0,16/9),0);
+
 const budget = limits(1920,1080,2,1,false);
-assert.equal(budget.max,1);
+assert.equal(budget.max,4/3);
+assert.equal(limits(1920,1080,1,1,false).max,1);
 const gov = { ...budget, ema: 16.67, at: 0 };
-let ratio = 1;
-for (let i=1; i<=40; i++) ratio = adapt(gov,0.05,i*50,ratio,false);
+let ratio = budget.max;
+for (let i=1; i<=95; i++) ratio = adapt(gov,0.05,i*50,ratio,false);
 assert.equal(ratio,budget.min);
 assert.equal(adapt(gov,1,3000,ratio,false),ratio);
 for (let i=1; i<=540; i++) ratio = adapt(gov,1/60,3000+i*1000/60,ratio,false);
@@ -24,8 +59,13 @@ for (let i=0;i<151;i++) {
   assert.equal(adapt(capped,interval,i*1000/30,1,true),1);
 }
 assert.equal(capped.aoOff,false,"isolated hitches at 30 Hz preserve AO and resolution");
-for(let i=0;i<6;i++) adapt(capped,0.048,6000+i*48,1,true);
-assert.equal(capped.aoOff,true,"sustained overload reduces AO first");
+let reduced=1;
+for(let i=0;i<10;i++) reduced=adapt(capped,0.048,6000+i*48,reduced);
+assert.ok(reduced<1 && !capped.aoOff,"retain contact shading under load");
+const target={...budget,ema:16,at:0};
+let adaptive=budget.max;
+for(let i=1;i<=100;i++) adaptive=adapt(target,i%3===0 ? 2/60 : 1/60,i*22,adaptive);
+assert.ok(adaptive<budget.max,"sustained missed 60 Hz frames reduce scene resolution");
 
 const camera = { position: new Vector3() };
 function wake(y, water) {
@@ -209,7 +249,7 @@ function section(mobile) {
   fans.stand(new Matrix4(),{rows:6,columns:52,run:1.16,rise:0.66,base:1.3,front:5.38,covered:true});
   const lens=new PerspectiveCamera(50,16/9,0.1,500);
   const seats=arena.children.filter(c=>c.name.startsWith("Spectators"));
-  assert.equal(seats.length,mobile?1:2);
+  assert.equal(seats.length,mobile?2:3);
   assert.equal(seats[0].count,6*(52-6),"three two-seat aisles");
   lens.position.set(0,2,12);
   fans.update(lens,720,racer);
@@ -217,7 +257,8 @@ function section(mobile) {
   assert.equal(seats[0].visible,mobile);
   lens.position.set(0,2,150);
   fans.update(lens,720,racer);
-  assert.ok(seats[0].visible);
+  assert.ok(seats.at(-1).visible);
+  assert.ok(seats.at(-1).geometry.index.count < seats[0].geometry.index.count);
   assert.equal(seats.filter(m=>m.visible).length,1);
   return seats[0].instanceMatrix.array;
 }

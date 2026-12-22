@@ -146,6 +146,7 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
   geometry.setAttribute("plume", plume);
   const wake = new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("wake",wake);
+  const frustum = new THREE.Frustum(), clip = new THREE.Matrix4(), bounds = new THREE.Sphere();
   const flowData = new Float32Array(cap*4);
   const flood = Array.from({length:4}, () => new THREE.Vector4());
   const planes = new THREE.Vector2(), pixel = new THREE.Vector2();
@@ -170,6 +171,10 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
     mesh, texture: buffer.texture,
     reset() { paths.clear(); },
     update(cars, camera, wet, lights, selected, chase, water) {
+      if (camera.isCamera) {
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+      }
       lights.forEach((l,i) => flood[i].set(l.position.x,l.position.y,l.position.z,l.intensity*0.089));
       let count = 0;
       const seen = new Set(), now = time.value;
@@ -230,6 +235,11 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
             a[j+12] = (at.x+to.x)*0.5 - tz*width + 1.6*age;
             a[j+13] = floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix;
             a[j+14] = (at.z+to.z)*0.5 + tx*width + 0.9*age;
+            if (camera.isCamera) {
+              bounds.center.set(a[j+12],a[j+13],a[j+14]);
+              bounds.radius = 1.075*Math.max(length,height,lateral);
+              if (!frustum.intersectsSphere(bounds)) continue;
+            }
             distances[count] = (a[j+12]-camera.position.x)**2 + (a[j+13]-camera.position.y)**2 +
               (a[j+14]-camera.position.z)**2;
             flowData[count*4] = age;
@@ -259,7 +269,10 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
     render(renderer, camera, width, height) {
       const saved = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
       renderer.getClearColor(oldColor);
-      buffer.setSize(Math.ceil(width/2), Math.ceil(height/2));
+      // Keep the sampled texture transparent when dry without paying for
+      // a full-resolution clear on every frame of a dry race.
+      if (mesh.count) buffer.setSize(Math.ceil(width/2), Math.ceil(height/2));
+      else buffer.setSize(1,1);
       pixel.set(1/buffer.width, 1/buffer.height);
       planes.set(camera.near, camera.far);
       try {

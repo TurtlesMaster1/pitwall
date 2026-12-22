@@ -199,12 +199,19 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
       metal(dark,side*4.27,0.85,3.25,0.09,0.15,0.13);
     }
     // An overhead boom, hose reel and work light extend into the box.
-    const arm=i%2 ? 2.51 : -2.51;
-    metal(iron,arm,4.18,2.2,0.16,0.17,4.15);
-    metal(0xb0b3b2,arm,3.87,2.15,0.07,0.075,4.17);
-    for(let j=0;j<4;j++) metal(iron,arm,4.012,0.3+1.12*j,0.09,0.41,0.08);
-    block(dark,arm,3.81,0.26,0.35,0.42,0.37);
-    light(white,arm,3.56,0.26,0.27,0.065,0.32);
+    // Drop one air line per corner, keeping the apron clear of hoses.
+    for(const arm of [-2.30,1.30]) {
+      metal(iron,arm,4.18,0.93,0.103,0.125,6.48);
+      metal(pale,arm,3.87,0.93,0.051,0.054,6.48);
+      for(let j=0;j<8;j++) metal(iron,arm,4.012,-2.26+0.897*j,0.065,0.4,0.046);
+      for(const z of [-1.94,1.94]) {
+        block(dark,arm,3.71,z,0.24,0.42,0.33);
+        block(hue,arm,3.72,z,0.25,0.23,0.34);
+        light(white,arm,3.49,z,0.2,0.046,0.24);
+      }
+      light(white,arm,3.84,0,0.075,0.034,2.67);
+    }
+    metal(iron,2.51,3.87,1.92,0.075,0.09,3.58);
     if(i%4===1) {
       const h=0.72+random()*1.35;
       block(iron,0,4.4-h/2,3.57,8.13,h,0.13);

@@ -9,7 +9,7 @@ const LEGS=0, CHEST=1, HEAD=2, UPPER=3, LOWER=4;
 
 // Sweep elliptical cross sections around each limb. The per-vertex tags
 // identify material, joint and baked shelter from adjacent body parts.
-export function spectatorMesh(standing, detailed) {
+export function spectatorMesh(standing, detailed, distant=false) {
   const position=[], tags=[], index=[];
   const sides = detailed ? 10 : 5;
   function ring(role,joint,sections,n=sides) {
@@ -35,6 +35,21 @@ export function spectatorMesh(standing, detailed) {
     ring(role,joint,[[x,y-h/2,z,a,b,ao*0.78],[x,y+h/2,z,a,b,ao]],4);
   }
 
+  const lift = standing ? 0.39 : 0;
+  if (distant) {
+    // Below ten pixels keep the same seat assignment, colours, turning
+    // heads and waving arms. Fingers and accessories no longer resolve.
+    if (!standing) block(CHAIR,LEGS,0,0.64,-0.14,0.48,0.54,0.09);
+    block(TROUSERS,LEGS,0,0.26+lift*0.5,standing?0:0.21,0.35,0.53+lift,standing?0.22:0.43,0.68);
+    block(SHIRT,CHEST,0,0.774+lift,0.03,0.42,0.52,0.25);
+    block(SKIN,HEAD,0,1.125+lift,0.074,0.181,0.211,0.19);
+    block(CAP,HEAD,0,1.225+lift,0.077,0.204,0.084,0.215);
+    for(const side of [-1,1]) {
+      block(SLEEVE,UPPER,side*0.24,0.84+lift,0.048,0.104,0.32,0.102);
+      block(SKIN,LOWER,side*0.24,0.52+lift,0.058,0.087,0.36,0.087);
+    }
+    return geometry();
+  }
   if (!standing) {
     if (detailed) {
       ring(CHAIR,LEGS,[[0,0.43,-0.1,0.207,0.046,0.33],[0,0.81,-0.179,0.246,0.047,0.83],
@@ -61,7 +76,6 @@ export function spectatorMesh(standing, detailed) {
       if (!standing) block(TROUSERS,LEGS,x,0.51,0.17,0.19,0.15,0.44,0.6);
     }
   }
-  const lift = standing ? 0.39 : 0;
   function torso(role,joint,sections,n=sides) {
     ring(role,joint,sections.map(([x,y,...rest])=>[x,y+lift,...rest]),n);
   }
@@ -131,14 +145,17 @@ export function spectatorMesh(standing, detailed) {
     } else block(SKIN,LOWER,x,0.38+lift,0.064,0.087,0.118,0.089);
     if (s>0) block(PHONE,LOWER,x,0.314+lift,0.105,0.101,0.154,0.018);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position",new THREE.Float32BufferAttribute(position,3));
-  g.setAttribute("fanPart",new THREE.Float32BufferAttribute(tags,3));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  // Account for a raised hand above the neutral pose during culling.
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,0.88+lift,0.15),1.42);
-  return g;
+  return geometry();
+  function geometry() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position",new THREE.Float32BufferAttribute(position,3));
+    g.setAttribute("fanPart",new THREE.Float32BufferAttribute(tags,3));
+    g.setIndex(index);
+    g.computeVertexNormals();
+    // Account for a raised hand above the neutral pose during culling.
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,0.88+lift,0.15),1.42);
+    return g;
+  }
 }
 
 // Keep gesture timing and posture independent even for neighbours wearing
@@ -478,9 +495,9 @@ export function audience(scene, random, time, rain, mobile) {
         if (!instances.length) return;
         const info=new THREE.InstancedBufferAttribute(new Float32Array(data),4);
         const colors=new THREE.InstancedBufferAttribute(new Float32Array(colours),3);
-        function make(detailed) {
-          const key = (standing ? 2 : 0)+(detailed ? 1 : 0);
-          if (!templates.has(key)) templates.set(key,spectatorMesh(standing,detailed));
+        function make(detailed,distant=false) {
+          const key = (standing ? 3 : 0)+(detailed ? 1 : distant ? 2 : 0);
+          if (!templates.has(key)) templates.set(key,spectatorMesh(standing,detailed,distant));
           const template=templates.get(key);
           // The vertex/index storage is shared across stands. Only the
           // per-seat data and placement matrices change between sections.
@@ -490,7 +507,7 @@ export function audience(scene, random, time, rain, mobile) {
           geo.setAttribute("fan",info);
           geo.boundingSphere = template.boundingSphere;
           const mesh = new THREE.InstancedMesh(geo,fabric,instances.length);
-          mesh.name = detailed ? "Spectators" : "Spectators (wide)";
+          mesh.name = detailed ? "Spectators" : distant ? "Spectators (distant)" : "Spectators (wide)";
           mesh.instanceColor=colors;
           instances.forEach((m,i)=>mesh.setMatrixAt(i,m));
           mesh.computeBoundingSphere();
@@ -500,7 +517,9 @@ export function audience(scene, random, time, rain, mobile) {
         }
         const far=make(false), near=mobile ? null : make(true);
         if (near) near.visible=false;
-        blocks.push({near,far});
+        const distant=make(false,true);
+        distant.visible=false;
+        blocks.push({near,far,distant});
       },
     };
   }
@@ -528,13 +547,27 @@ export function audience(scene, random, time, rain, mobile) {
       if (car) focus.value.set(car.x,0,-car.y,Math.min(1,(car.v||0)/32));
       else focus.value.w=0;
       const focal=height*camera.projectionMatrix.elements[5]/2;
-      for (const {near,far} of blocks) {
+      for (const block of blocks) {
+        const {near,far,distant}=block;
         const sphere=far.boundingSphere;
         const distance=Math.max(1,sphere.center.distanceTo(camera.position)-sphere.radius*0.58);
         const px=focal/distance;
         // Hysteresis avoids changing the crowd every other frame on a zoom.
-        if (near) near.visible=px>(near.visible ? 33 : 42);
-        far.visible=!near?.visible && px>0.75;
+        block.px=px;
+        block.primary=px<0.75 ? null : near && px>(near.visible ? 33 : 42) ? near :
+          px>(far.visible ? 9 : 11) ? far : distant;
+        if (near) near.visible=block.primary===near;
+        far.visible=block.primary===far;
+        distant.visible=block.primary===distant;
+      }
+    },
+    secondary(active) {
+      for (const {near,far,distant,primary,px} of blocks) {
+        if(!primary) continue;
+        const use=active ? (px>45 ? far : distant) : primary;
+        if(near) near.visible=near===use;
+        far.visible=far===use;
+        distant.visible=distant===use;
       }
     },
   };

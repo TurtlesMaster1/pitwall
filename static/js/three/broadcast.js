@@ -448,35 +448,39 @@ export function rainStreaks(scene, intensity, time, mobile) {
   } };
 }
 
-// A protective glass element on the pod cameras. Droplets catch light
-// from the rendered frame and refract the image beneath them. They belong
-// to the camera, so keep them out of the road reflection and TAA history.
+// Resolve on the presentation grid after tone mapping, outside temporal history.
 export const lens = `
-  uniform float sensorTime, glassWet, pod;
+  uniform float sensorTime, glassWet;
+  uniform sampler2D visor;
+  uniform vec2 sourcePixel;
   float grain(vec2 p) {
     return fract(52.982 * fract(dot(p,vec2(0.06711,0.00584))));
   }
+  vec3 sharpen(vec3 rgb) {
+    vec2 p=vec2(sourcePixel.x,0.0), q=vec2(0.0,sourcePixel.y);
+    vec3 a=texture2D(tDiffuse,vUv-p).rgb, b=texture2D(tDiffuse,vUv+p).rgb;
+    vec3 c=texture2D(tDiffuse,vUv-q).rgb, d=texture2D(tDiffuse,vUv+q).rgb;
+    vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
+    float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
+    vec3 detail=rgb-0.25*(a+b+c+d);
+    return clamp(rgb+detail*(0.54-0.4*smoothstep(0.09,0.62,contrast)),0.0,1.0);
+  }
   vec3 throughGlass(vec3 scene) {
-    if (glassWet>0.02) {
-      vec2 p = (vUv-0.5)*vec2(aspect,1.0)*11.0+pod;
-      vec2 id = floor(p);
-      float seed = grain(id);
-      float age = fract(sensorTime*(0.26+0.42*seed)+grain(id+7.2));
-      float radius = mix(0.065,0.21,grain(id+13.1));
-      vec2 offset = fract(p)-0.5+(vec2(grain(id+2.1),grain(id+3.4))-0.5)*0.39;
-      offset.y += age*age*0.12;
-      vec2 n = offset/radius;
-      float r = dot(n,n);
-      float strength = glassWet*step(0.68,seed)*smoothstep(0.0,0.08,age)*(1.0-smoothstep(0.64,1.0,age));
-      if (strength>0.0 && r<1.5) {
-        vec2 bent = vUv-n*vec2(0.023/aspect,0.023);
-        vec3 light = texture2D(tDiffuse,bent).rgb*0.5;
-        light += 0.25*(texture2D(tDiffuse,bent+0.003).rgb+texture2D(tDiffuse,bent-0.003).rgb);
-        float rim = exp(-abs(r-0.64)*6.0);
-        light += (0.04+0.28*max(0.0,n.y))*rim;
-        scene = mix(scene,light,0.72*strength*(1.0-smoothstep(0.18,1.5,r)));
+    if (glassWet>0.001) {
+      float h=texture2D(visor,vUv).r;
+      if(h>0.001) {
+        vec2 px=vec2(1.0/640.0,0.0), py=vec2(0.0,1.0/360.0);
+        vec2 n=vec2(texture2D(visor,vUv-px).r-texture2D(visor,vUv+px).r,
+                    texture2D(visor,vUv-py).r-texture2D(visor,vUv+py).r);
+        vec2 bend=n*vec2(0.068/aspect,0.068);
+        vec3 light=texture2D(tDiffuse,vUv-bend).rgb*0.44;
+        light+=0.28*(texture2D(tDiffuse,vUv-0.78*bend).rgb+texture2D(tDiffuse,vUv-1.21*bend).rgb);
+        float rim=smoothstep(0.06,0.46,length(n));
+        float glint=pow(max(0.0,dot(normalize(vec3(n,0.15)),vec3(-0.42,0.82,0.38))),8.0);
+        light=light*(1.0-0.27*rim)+vec3(0.78,0.88,1.0)*(glint*0.47+0.046*rim);
+        scene=mix(scene,light,(0.58+0.34*glassWet)*smoothstep(0.0,0.15,h));
       }
+      scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
-    float noise = grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
-    return scene + noise*0.014;
+    return scene+(grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5)*0.011;
   }`;

@@ -225,7 +225,7 @@ export function suspension(m, car, dt) {
   m.body.rotation.x += amplitude*0.68*Math.sin(t*1.24);
 }
 
-function helmet({ helmet, pal }) {
+function helmet({ helmet, pal }, wet, speed, time) {
   helmet.color.copy(pal.primary).multiplyScalar(0.65);
   helmet.metalness = 0.08;
   helmet.roughness = 0.44;
@@ -246,6 +246,27 @@ function helmet({ helmet, pal }) {
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.75),max(chevron,bar));
         float piping = 1.0-smoothstep(0.002,0.003,abs(abs(line-0.056)-0.023));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.012,0.014,0.018),piping);`);
+    if (!time) return;
+    Object.assign(shader.uniforms,{shellWater:wet,shellSpeed:speed,shellTime:time});
+    // Map beads in the helmet frame so the edge of the crown stays wet
+    // through a camera cut. Airflow pulls the larger beads towards the rear.
+    shader.fragmentShader = "uniform float shellWater, shellSpeed, shellTime;\n"+shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
+        vec2 film=vec2(shell.x,shell.z+0.52*shell.y)*94.0;
+        float resolved=1.0-smoothstep(0.35,1.4,length(fwidth(film)));
+        vec2 cell=floor(film);
+        float seed=fract(52.982*fract(dot(cell,vec2(0.06711,0.00584))));
+        float travel=fract(shellTime*(0.28+0.9*seed)+seed*13.1);
+        vec2 local=fract(film)-0.5;
+        local.x+=(travel*travel-0.42)*shellSpeed*0.45;
+        local.y+=0.29*sin(76.0*seed);
+        local.x*=1.0-0.52*shellSpeed;
+        float water=resolved*shellWater*smoothstep(0.22,0.48,seed)*
+          (1.0-smoothstep(0.062,0.13+0.096*seed,length(local)))*
+          smoothstep(0.0,0.1,travel)*(1.0-smoothstep(0.7,1.0,travel));
+        roughnessFactor=mix(roughnessFactor,0.09,water);
+        diffuseColor.rgb*=1.0-0.38*water;
+        totalEmissiveRadiance+=water*vec3(0.53,0.64,0.74)*smoothstep(0.01,0.13,local.y-local.x);`);
   };
 }
 
@@ -378,7 +399,7 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
-export function detailRig(m, car, wet, noise, lights, hyper) {
+export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const mats = m.mats;
   m.pod=instrumentPod(car);
   m.body.add(m.pod);
@@ -408,7 +429,7 @@ export function detailRig(m, car, wet, noise, lights, hyper) {
     mats.pal.secondary.setHex(0x191c20);
     mats.accent.color.copy(mats.pal.secondary);
   }
-  helmet(m.mats);
+  helmet(m.mats,wet,m.tyreMotion,time);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

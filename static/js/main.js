@@ -123,7 +123,7 @@ function paintRaceBar() {
     parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
   if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
-  if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);
+  if (S.sample) parts.push(`<div><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");
   raceBar.hidden = false;
   if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }

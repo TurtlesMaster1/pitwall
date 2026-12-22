@@ -857,8 +857,7 @@ function bladeShape(seg) {
 }
 // The vertex shader has to run for every vertex of every submitted instance just to find out it is off-screen, so the
 // lattice is cut into TILES x TILES draws and update() submits only the tiles that can be seen.
-const TILES = 4;
-function bladeTiles(shape, S, rho, density, seed) {
+function bladeTiles(shape, S, rho, density, seed, TILES) {
   const R = rng(seed), n = Math.ceil(Math.sqrt(rho * density) * S / TILES) * TILES, cell = S / n, per = n / TILES, out = [];
   for (let ty = 0; ty < TILES; ty++) for (let tx = 0; tx < TILES; tx++) {
     // a jittered grid: even coverage with no bald spots or clumps, which uniform random points would give
@@ -878,7 +877,49 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   { S: 96, rho: 28, seg: 2, w: 2.1, h: 1.35, fadeIn: [8.5, 17.5], fadeOut: [30, 44], seed: 202 },
 ];
 const MASK_N = 1024, MASK_SIZE = 112;
-export function buildGrass({ scene, renderer, cover, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
+// A cheap conservative test before submitting tens of thousands of blades.
+// Rasterise just the asphalt strips once. A summed area table answers
+// "is this ENTIRE tile paved?" with four reads. Edge pixels and mixed tiles
+// still use the exact per-blade GPU cover mask.
+function pavedArea(roads) {
+  if (!roads?.length) return null;
+  const bounds=new THREE.Box3();
+  for (const road of roads) bounds.expandByObject(road);
+  const {min,max}=bounds;
+  const scale=Math.min(1,2048/Math.max(1,max.x-min.x,max.z-min.z));
+  const w=Math.ceil((max.x-min.x)*scale), h=Math.ceil((max.z-min.z)*scale);
+  if(!w || !h) return null;
+  const canvas=document.createElement("canvas");
+  canvas.width=w; canvas.height=h;
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(scale,0,0,scale,-min.x*scale,-min.z*scale);
+  for(const road of roads) {
+    // strip() and the pit road both store consecutive left/right pairs.
+    const p=road.geometry.attributes.position;
+    ctx.beginPath();
+    for(let i=0;i<p.count;i+=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=p.count-1;i>=0;i-=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    ctx.closePath();
+    ctx.fill("evenodd");
+  }
+  const data=ctx.getImageData(0,0,w,h).data, stride=w+1;
+  const sum=new Uint32Array(stride*(h+1));
+  for(let y=1;y<=h;y++) {
+    let row=0;
+    for(let x=1;x<=w;x++) {
+      if(data[((y-1)*w+x)*4-1]!==255) row++;
+      sum[y*stride+x]=sum[(y-1)*stride+x]+row;
+    }
+  }
+  return (lo,hi)=>{
+    const x0=Math.floor((lo.x-min.x)*scale), z0=Math.floor((lo.z-min.z)*scale);
+    const x1=Math.ceil((hi.x-min.x)*scale), z1=Math.ceil((hi.z-min.z)*scale);
+    return x0>=0 && z0>=0 && x1<=w && z1<=h &&
+      sum[z1*stride+x1]-sum[z0*stride+x1]===sum[z1*stride+x0]-sum[z0*stride+x0];
+  };
+}
+
+export function buildGrass({ scene, renderer, cover, roads, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
   const U = {
     uCenter: ground.userData.centerU, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
     uMask: ground.userData.maskU, uMaskC: ground.userData.maskCU, ...ground.userData.tfU,
@@ -922,6 +963,8 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
   }
   // --- the blades
   const group = new THREE.Group(); group.name = "grass"; group.userData.noAO = true;
+  const paved=pavedArea(roads);
+  const TILES=roads ? 8 : 4;
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
@@ -957,7 +1000,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed)) {
+    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -988,7 +1031,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
         if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
         _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 0.8, cp.z + z + half + 0.5);
-        if (_fr.intersectsBox(_box.set(_lo, _hi))) { vis = true; break; }
+        if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;
     }

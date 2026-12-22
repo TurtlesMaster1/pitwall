@@ -101,6 +101,13 @@ for (const mode of ["day","night"]) {
   assert.equal(preview.prefs.broadcastWeather,mode==="day"?"clear":"rain");
   assert.equal(data.get("pw_gfx"),saved);
 }
+for (const mode of ["live","pit"]) {
+  globalThis.location = new URL("https://example.test/?broadcast="+mode);
+  const preview = await import("./graphics.js?game="+mode);
+  assert.equal(preview.preset().key,"broadcast");
+  assert.equal(preview.prefs.broadcastWeather,"race");
+  assert.equal(data.get("pw_gfx"),saved);
+}
 globalThis.location = new URL("https://example.test/?broadcast=day");
 assert.equal((await import("./graphics.js?live")).preset().key,"medium");
 """], cwd=tmp_path, check=True)
@@ -113,7 +120,10 @@ def test_broadcast(tmp_path):
     rendering.mkdir()
     (tmp_path / "sound").mkdir()
     shutil.copy(static / "js/sound/model.js", tmp_path / "sound")
-    for module in ("broadcast", "frame-budget", "volume", "audience", "grandstand",
+    for module in ("pit-replay", "store", "pace", "fmt"):
+        shutil.copy(static / "js" / (module + ".js"), tmp_path)
+    shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
+    for module in ("broadcast", "frame-budget", "pit-crew", "visor", "volume", "audience", "grandstand",
                    "wear", "paddock", "starting-grid", "rollhoop", "cockpit"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
     # Use the same module as the browser's import map, without npm.

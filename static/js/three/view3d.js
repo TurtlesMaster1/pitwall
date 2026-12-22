@@ -40,13 +40,15 @@ const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 // ?trees= (tree density, 1), ?mb=1 (camera motion blur, off by default), ?mblur= (its shutter in ms, 3).
 const PQ = new URLSearchParams(location.search);
 const MODE = sceneMode(PQ), PHOTO = MODE !== "standard";
-const [PH, hyper, broadcast, finish, nightCircuit, fans] = await Promise.all([
+const [PH, hyper, broadcast, finish, nightCircuit, fans, service, visor] = await Promise.all([
   PHOTO ? import("./photoreal.js") : null,
   MODE === "hyper" || MODE === "broadcast" ? import("./hyper.js") : null,
   MODE === "broadcast" ? import("./broadcast.js") : null,
   PHOTO ? import("./race-finish.js") : null,
   MODE === "broadcast" ? import("./night-circuit.js") : null,
   PHOTO ? import("./audience.js") : null,
+  MODE === "broadcast" ? import("./pit-crew.js") : null,
+  MODE === "broadcast" ? import("./visor.js") : null,
 ]);
 const pnum = (k, d) => { const v = parseFloat(PQ.get(k)); return Number.isFinite(v) ? v : d; };
 const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(), orbit: { yaw: 0.8, pitch: 0.55, dist: 40 } };
@@ -791,7 +793,7 @@ function buildCircuit() {
     for (const root of scene.children.slice(first)) root.traverse(o => {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
-    v3.grass = PH.buildGrass({ scene, renderer, cover, time: TIME, density: pnum("grassd", 1), ground: grassMat,
+    v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", 1), ground: grassMat,
       clumps: !!broadcast, width: broadcast ? 0.73 : hyper ? 0.58 : 1, height: broadcast ? 0.58 : hyper ? 0.48 : 1 });
     if (hyper) {
       v3.grass.U.uGain.value.set(0.92, 1.05);
@@ -1006,7 +1008,7 @@ class RacePass extends RenderPass {
   constructor() {
     super(scene, camera);
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: Math.min(broadcast && MOBILE ? 2 : 4, renderer.capabilities.maxSamples || 4),
+      type: THREE.HalfFloatType, samples: broadcast ? 0 : Math.min(4, renderer.capabilities.maxSamples || 4),
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -1084,6 +1086,7 @@ function build() {
     v3.mb.shutter = PQ.get("mb") === "0" ? 0 : pnum("mblur", 4) / 1000;
     if (broadcast) {
       v3.mist = broadcast.sprayVolume(race.target.depthTexture, TIME, WX.daylight);
+      v3.visor = visor.visorFilm();
       v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
     }
     if (MOBILE && !broadcast) composer.addPass(v3.mb);
@@ -1092,7 +1095,7 @@ function build() {
   v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), broadcast ? 0.18 : PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, broadcast ? 1.25 : PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
-    uniforms: { ...(broadcast ? { glassWet: {value:0}, sensorTime: {value:0}, pod: {value:0} } : {}),
+    uniforms: { ...(broadcast ? { glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
       sat: { value: hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
@@ -1101,6 +1104,7 @@ function build() {
       ${broadcast?.lens || ""}
       void main(){
         vec4 c = texture2D(tDiffuse, vUv);
+        ${broadcast ? "c.rgb=sharpen(c.rgb);" : ""}
         if (blur > 0.0) {   // radial motion blur toward the edges at speed (onboard/chase)
           vec2 dir = vUv - 0.5; float m = smoothstep(0.12, 0.62, length(dir));
           vec3 acc = c.rgb; for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * blur * float(i)).rgb;
@@ -1778,6 +1782,7 @@ function loadCar() {
 // Each model owns its paint, trim and instrument materials. The streamed
 // LOD geometry, wheel covers, pit lights and uploaded textures are shared.
 function discardCarParts(m) {
+  m.reflected = null;
   if (m.mats) {
     for (const mat of Object.values(m.mats)) if (mat?.isMaterial) mat.dispose();
     for (const wing of m.mats.wings.values()) wing.dispose();
@@ -1787,13 +1792,40 @@ function discardCarParts(m) {
   }
   m.trim?.dispose();
 }
+// Distant cars subtend only a few pixels in the mirror atlas and the
+// rough road reflection. Reuse the streamed far model and the exact same
+// livery materials. No rig reparenting, GPU uploads or new paint textures.
+function secondaryCars(active) {
+  for (const [id,m] of v3.cars) {
+    if (!active) {
+      if (m.reflected?.visible) {
+        m.reflected.visible = false;
+        m.hi.visible = true;
+      }
+      continue;
+    }
+    if (!m.hi?.visible || m.lod===2 || !m.lodMeshes[2].length || id===S.selected ||
+        camera.position.distanceToSquared(m.g.position)<16*16) continue;
+    if (!m.reflected) {
+      m.reflected = new THREE.Group();
+      for (const part of m.lodMeshes[2]) {
+        const mesh = new THREE.Mesh(part.geometry,part.material);
+        mesh.matrixAutoUpdate = false;
+        m.reflected.add(mesh);
+      }
+      m.g.add(m.reflected);
+    }
+    m.reflected.visible = true;
+    m.hi.visible = false;
+  }
+}
 function buildCarMeshes(m, c) {
   discardCarParts(m);
   if (finish) {
     m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
-    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper)));
+    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
@@ -1913,10 +1945,25 @@ function drawTag(m, c, isSel) {
 }
 
 // ---------------------------------------------------------- pit crews: mechanics with wheel guns change all four tyres in the box
-// Pure client-side theatre. The server only says "this car is in its box"; the crew, guns, jacks and tyres are drawn here,
-// timed to the 2.4 s stop. People are a CC0 rigged human posed by a small IK rig; tools and tyres are instanced.
+// Box position, service and release come from separate game messages. Estimate
+// the work only until the event arrives (or when joining halfway through).
 const CREW_MAX = MOBILE ? 2 : 4;                 // crews drawn at once (the ones nearest the camera): 17 skinned people each
 const crews = new Map();                         // car id -> crew state
+const stopPlans = new Map();
+on("events", events => {
+  for (const e of events) {
+    if (e.kind !== "pit" || e.car == null) continue;
+    const plan = service?.stopPlan(e);
+    if (plan) stopPlans.set(e.car, plan);
+  }
+});
+on("session", () => {
+  for (const id of crews.keys()) {
+    for (const w of v3.cars.get(id)?.wheels || []) w.spin.visible = true;
+  }
+  crews.clear();
+  stopPlans.clear();
+});
 let crewGfx = null;
 const HUB_Y = PIV.F[1], LIFT = 0.085;
 // FL FR RL RR, same order as m.wheels: [x, side (+1 = garage side), +1 front / -1 rear, hub z]
@@ -1952,6 +1999,7 @@ function buildCrewGfx() {
     tyre: mk(tyreG, std({ color: 0x151515, roughness: 0.88 }), CREW_MAX * 8),
     ring: mk(ringG, std({ color: 0xffffff, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.15 }), CREW_MAX * 8, false),
   };
+  if (service) Object.assign(crewGfx,service.equipment(mk,CREW_MAX,N));
   crewGfx.list = Object.values(crewGfx);
 }
 
@@ -2026,19 +2074,24 @@ function prepMan(root) {
   const tex = (u, srgb) => { const t = tl.load(u); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   manTex = { shade: tex("/assets/mech_shade.jpg", true), normal: tex("/assets/mech_normal.jpg", false) };
   return { root, rest, leftSign: Math.sign(W("thighL").sub(W("hips")).applyQuaternion(corr).z) || -1,
+    skull: box.max.y - W("head").y - 0.139,
     hipH: W("hips").y - floor, ankle: W("footL").y - floor,
     thigh: len("thighL", "shinL"), shin: len("shinL", "footL"), upper: len("upperL", "foreL"), fore: len("foreL", "handL") + 0.07 };
 }
 function ensureMen(count) {
-  for (let j = manMats.length; j < count; j++) manMats.push({
-    body: new THREE.MeshStandardMaterial({ color: 0xffffff, map: manTex.shade, normalMap: manTex.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.78 }),
-    head: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
-    set(c) { this.body.color.set(c); this.head.color.set(c); },
-  });
+  for (let j = manMats.length; j < count; j++) {
+    manMats.push({
+      body: new THREE.MeshStandardMaterial({ color: 0xffffff, map: manTex.shade, normalMap: manTex.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.78 }),
+      head: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
+      set(c) { this.body.color.set(c); this.head.color.set(c); },
+    });
+    service?.raceSuit(manMats[j].body);
+  }
   for (let i = men.length; i < count * ROLES.length; i++) {
     const o = skClone(manProto.root), b = findBones(o), mm = manMats[Math.floor(i / ROLES.length)];
     for (const m of b.__meshes) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
+      if (service && m.material === mm.head) m.visible = false;
       m.castShadow = true; m.frustumCulled = false;
     }
     o.visible = false; o.updateMatrixWorld(true);
@@ -2050,7 +2103,8 @@ function setBone(bone, qB, posB) {   // orientation (and optionally position) gi
   if (posB) bone.position.copy(par.worldToLocal(posB.clone().applyMatrix4(_F)));
   par.getWorldQuaternion(_pq);
   bone.quaternion.copy(_pq.invert().multiply(_qBox.clone().multiply(qB)));
-  bone.updateMatrixWorld(true);
+  // getWorldPosition/Quaternion refresh just the ancestor chain during
+  // IK. The main scene traversal updates the full rig once before drawing.
 }
 function aim(man, n, dirB, posB) {   // point bone n along dirB, twisting as little as possible from its rest pose
   const r = manProto.rest[n];
@@ -2068,8 +2122,12 @@ function poseMan(man, f, suit) {
   const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob;
   const lean = f.lean || 0, tdir = _UP.clone().multiplyScalar(Math.cos(lean)).addScaledVector(fwd, Math.sin(lean));
   man.o.visible = true;
-  man.o.updateMatrixWorld(true);
   aim(man, "hips", tdir, root.clone().setY(hipH).addScaledVector(fwd, -crouch * 0.06));
+  if (service) {
+    const center=boneB(man,"head").addScaledVector(tdir,M.skull).addScaledVector(fwd,0.022);
+    at(center,f.yaw,crewGfx.helmet,suit,-0.08-0.62*lean-0.29*crouch);
+    at(V(f.x,0.037,f.z),f.yaw,crewGfx.footprint);
+  }
   for (const sd of [-1, 1]) {
     const n = sd === M.leftSign ? "L" : "R";
     const hip = boneB(man, "thigh" + n);
@@ -2112,7 +2170,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const [wx, sd, e, hz] = WHEELS[k];
     const u = seg(s, TL.offA, TL.offB);
     const hub = V(wx, HUB_Y + lift, sd * hz);
-    const tp = hub.clone().add(V(e * 0.75 * u, 0.12 * u, sd * 1.15 * u));
+    const tp = hub.clone().add(V(e * 0.78 * seg(u,0.28,1), 0.12 * u, sd * 1.15 * u));
     const x = wx + e * (0.72 + 0.55 * u + relK * 0.3), z = sd * (1.5 + 0.85 * u + relK * 0.3);
     R.fig = { x, z, yaw: yawTo(tp.x - x, tp.z - z), crouch: 0.45 - 0.2 * u, lean: 0.3 };
     if (s >= TL.offA) {
@@ -2124,6 +2182,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const u = seg(s, TL.onA, TL.onB), back = Math.max(seg(s, TL.onB + 0.1, TL.onB + 0.45), relK);
     const hub = V(wx, HUB_Y + lift, sd * hz), ready = V(wx - e * 0.65, HUB_Y + 0.14, sd * 1.8);
     const tp = ready.clone().lerp(hub, u);
+    tp.x = ready.x + (hub.x-ready.x)*seg(u,0,0.69);
     const x = wx - e * (1.0 - 0.4 * u + 0.35 * back), z = sd * (2.05 - 0.45 * u + 0.5 * back);
     R.fig = { x, z, yaw: yawTo(tp.x - x, tp.z - z), crouch: (0.35 + 0.15 * u) * (1 - back), lean: 0.3 * (1 - back) };
     if (s < TL.onB) {
@@ -2134,7 +2193,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const inK = seg(s, 0, 0.12), up = lift / LIFT;
     const cradle = V(3.25 - 0.6 * inK, 0.1 + lift * 1.1, 0);
     const a = 0.55 - 0.3 * up, dir = V(Math.cos(a), Math.sin(a), 0);
-    const aside = relK;
+    const aside = Math.max(relK, seg(s,D-0.28,D+0.18));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const off = V(0.3 * aside, 0, 2.6 * aside);
     R.jack = { p: cradle.clone().add(off), dir };
@@ -2150,13 +2209,14 @@ function crewPose(role, k, s, D, rel, lift) {
     R.fig = { x: p.x, z: p.z, yaw: 0, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
     if (inK >= 1) { R.jack = { p: cradle, dir }; R.fig.hands = [handle.clone().add(V(0, 0, -0.2)), handle.clone().add(V(0, 0, 0.2))]; }
   } else if (role === "lolli") {
-    const go = rel >= 0 || s >= D - 0.12;
+    const go = rel >= 0;
     const tilt = go ? 0 : 1.05, aside = relK;
     const x = 6.3 + aside * 0.4, z = -0.3 + aside * 2.6;
     const hand = V(x - 0.38, 1.12, z);
     const pdir = V(-Math.sin(tilt), Math.cos(tilt), 0);
     R.pole = { a: hand.clone().addScaledVector(pdir, -0.25), b: hand.clone().addScaledVector(pdir, 1.55), green: go };
     R.fig = { x, z, yaw: Math.PI, crouch: 0, lean: 0.08, hands: [hand.clone().add(V(0, -0.05, -0.06)), hand.clone().addScaledVector(pdir, 0.3).add(V(0, 0, 0.06))] };
+    if (service) R.fig = { x:3.35, z:2.26, yaw:yawTo(-3.35,-2.26), lean:0.09 };
   } else if (role === "hold") {
     const sd = k, back = relK;
     R.fig = { x: -0.35, z: sd * (1.45 + 0.45 * back), yaw: yawTo(0, -sd), crouch: 0.3 * (1 - back), lean: 0.42 * (1 - back) };
@@ -2166,6 +2226,28 @@ function crewPose(role, k, s, D, rel, lift) {
 }
 
 const _tc = new THREE.Color();
+// The game reports a count, not individual wheel IDs. A two-wheel
+// service is staged at the rear. Never remove a wheel during a penalty.
+function changeWheel(cr,k) {
+  return cr.changes == null || cr.changes === 4 || (cr.changes === 2 && k >= 2);
+}
+function workTime(cr,k) {
+  if (cr.relT >= 0) return Math.max(cr.stopT,cr.dur);
+  if (!service || k == null || k < 0) return cr.stopT;
+  return Math.max(0,cr.stopT-[0.05,0.11,0.08,0.025][k])*(cr.changes===2 ? 1.25 : 1);
+}
+function airLine(grip,k,now) {
+  const [x,sd] = WHEELS[k];
+  const end=V(x-modelOffset,3.49,sd*1.94);
+  const control=V(x+0.46*Math.sign(x),0.89,sd*(3.38+0.08*Math.sin(now*0.003+k)));
+  let last=grip;
+  for(let j=1;j<=9;j++) {
+    const u=j/9;
+    const p=grip.clone().multiplyScalar((1-u)**2).addScaledVector(control,2*u*(1-u)).addScaledVector(end,u*u);
+    limb(last,p,0.016,_tc.set(j===2 || j===8 ? 0xf0c246 : 0x191c20));
+    last=p;
+  }
+}
 function drawCrew(cr, now, slot) {
   const b = cr.frame;
   _F.makeRotationY(b.h).setPosition(b.x, 0, -b.y); _Finv.copy(_F).invert(); _qBox.setFromAxisAngle(_UP, b.h);
@@ -2174,7 +2256,9 @@ function drawCrew(cr, now, slot) {
   const s = cr.stopT, D = cr.dur, rel = cr.relT;
   const lift = cr.lift;
   ROLES.forEach(([role, k], i) => {
-    const P0 = crewPose(role, k, s, D, rel, lift);
+    const corner = role==="gun" || role==="off" || role==="on";
+    if (corner && !changeWheel(cr,k)) return;
+    const P0 = crewPose(role, k, corner ? workTime(cr,k) : s, D, rel, lift);
     let f = P0.fig, dx = 0, dz = 0;
     // walking out of the garage before the car arrives, and back in afterwards
     const spawn = V(f.x * 0.55 + (i % 3 - 1) * 0.6, 0, 4.6 + (i % 2) * 0.8);
@@ -2191,43 +2275,75 @@ function drawCrew(cr, now, slot) {
     }
     const sh = V(dx, 0, dz);
     if (f.hands) f.hands = f.hands.map((h) => h && h.clone().add(sh));
+    if (cr.serving) {
+      f.z+=Math.sign(f.z)*0.38;
+      f.lean=0.08;
+      f.hands=null;
+    }
     const man = men[slot * ROLES.length + i];
     const hands = poseMan(man, f, suit);
     const mid = hands[0].clone().add(hands[1]).multiplyScalar(0.5);
     if (P0.gun) {
-      const g = P0.gun, p = w < 1 ? hands[0].clone() : g.p.clone();
+      const g = P0.gun, p = w < 1 || cr.serving ? hands[0].clone() : g.p.clone();
       const jit = g.spin ? Math.sin(now * 0.09 + i) * 0.006 : 0;
-      at(p.add(V(jit, jit, 0)), w < 1 ? f.yaw : (g.dir > 0 ? -Math.PI / 2 : Math.PI / 2), crewGfx.gun, suit, 0, g.spin ? now * 0.05 : 0);
+      at(p.add(V(jit, jit, 0)), w < 1 ? f.yaw : (g.dir > 0 ? -Math.PI / 2 : Math.PI / 2), crewGfx.wrench || crewGfx.gun, suit, 0, jit*4);
+      if (service) { airLine(p,k,now); return; }
       // air line down to the floor and away to the garage
       const back = p.clone().add(V(0, -0.02, g.dir < 0 ? 0.05 : -0.05)), fl = V(p.x, 0.03, p.z + 0.35);
       limb(back, fl, 0.022, _tc.set(0x111111)); limb(fl, V(p.x + 0.4, 0.03, 4.2), 0.022, _tc.set(0x111111));
     }
-    if (P0.jack && w >= 1) {
+    if (P0.jack && w >= 1 && !cr.serving) {
       const j = P0.jack, q = _Q.setFromUnitVectors(V(1, 0, 0), j.dir.clone().normalize());
       put(crewGfx.jack, new THREE.Matrix4().compose(j.p, q, new THREE.Vector3(1, 1, 1)), suit);
     }
-    if (P0.pole) {
+    if (P0.pole && service) {
+      const panel=V(2.51-modelOffset,2.63,0);
+      limb(V(panel.x,3.87,0.26),panel,0.031,_tc.set(0x343438));
+      at(panel,0,crewGfx.panel);
+      for (const z of [-0.212,0,0.212]) at(V(panel.x,2.63,z),0,crewGfx.light,_tc.set(P0.pole.green ? 0x00ff62 : 0xff2415));
+    } else if (P0.pole) {
       const pl = P0.pole;
       if (w < 1) { pl.a = pl.a.clone().add(sh); pl.b = pl.b.clone().add(sh); }
       limb(pl.a, pl.b, 0.022, _tc.set(0x1a1a1a));
       at(pl.b, Math.PI, crewGfx.disc, _tc.set(pl.green ? 0x22dd55 : 0xff2a2a));
     }
     for (const t of P0.tyres) {
-      const p = w < 1 ? mid.clone().add(V(0, -0.12, 0)) : t.p;
+      const p = w < 1 || cr.serving ? mid.clone().add(V(0, -0.12, 0)) : t.p;
       const comp = t.old ? cr.oldTyre : cr.newTyre;
+      if (service) {
+        const transform=new THREE.Matrix4().makeScale(1,1,k<2 ? 0.86 : 1.13).setPosition(p);
+        put(crewGfx.wheel,transform,_tc.setHex(TYRE_HEX[comp] || 0xffd21f));
+        at(V(p.x,0.038,p.z),0,crewGfx.footprint);
+        continue;
+      }
       at(p, 0, crewGfx.tyre);
       at(p, 0, crewGfx.ring, _tc.setHex(TYRE_HEX[comp] || 0xffd21f));
     }
   });
 }
 
-function updateCrews(cars, dt, now) {
+function updateCrews(cars, dt, now, clock) {
   if (!T || !T.pit || !T.pit.boxes) return;
   const srvNow = Date.now() / 1000 + (S.race.skew || 0);
   // only the grid waits for lights out. In quali S.race.at is when the session ENDS, so it's always ahead: holding on it
   // froze every crew for the whole session (cars parked, nobody moved)
   const gridHold = S.race.phase !== "quali" && S.race.at && S.race.at > srvNow;
   const seen = new Set();
+  // Team-mates share one crew. Give the box to the stopped car, then
+  // to the nearest arrival. A queued car must not spawn another 17 people.
+  const serving = new Map();
+  for (const c of cars) {
+    const box = T.pit.boxes[c.slot];
+    if (!box || !["pit_in","boxed"].includes(c.st)) continue;
+    const d = c.st === "boxed" ? 0 : Math.hypot(c.x-box.x,c.y-box.y);
+    if (d < (serving.get(c.slot)?.d ?? 160)) serving.set(c.slot,{id:c.id,d});
+  }
+  for (const c of cars) {
+    const cr = crews.get(c.id);
+    if (cr?.stopT && cr.relT < 0.55 && c.st === "pit_out" && serving.get(c.slot)?.d > 0) {
+      serving.set(c.slot,{id:c.id,d:0});
+    }
+  }
   for (const c of cars) {
     const b = c.slot != null && T.pit.boxes[c.slot];
     if (!b) continue;
@@ -2235,9 +2351,10 @@ function updateCrews(cars, dt, now) {
     let cr = crews.get(c.id);
     const inPit = c.st === "pit_in" || c.st === "boxed";
     if (inPit || c.pitreq) loadCrew();
+    if (serving.has(c.slot) && serving.get(c.slot).id !== c.id) continue;
     if (!cr) {
       if (!(c.st === "boxed" || (c.st === "pit_in" && d < 160))) continue;
-      cr = { id: c.id, frame: { x: b.x, y: b.y, h: b.heading }, outT: c.st === "boxed" && d < 2 ? 99 : 0, stopT: 0, relT: -1, backT: -1,
+      cr = { id: c.id, frame: { x: b.x, y: b.y, h: b.heading }, outT: d < 45 ? 99 : 0, stopT: 0, relT: -1, backT: -1,
         dur: 2.4, color: c.color || "#888", oldTyre: c.tyre, newTyre: c.next, cued: false, lift: 0 };
       crews.set(c.id, cr);
     }
@@ -2247,17 +2364,29 @@ function updateCrews(cars, dt, now) {
     const held = gridHold;
     const stopped = inPit && v < 0.4 && d < 2.5;
     if (cr.relT < 0 && cr.backT < 0) {
-      if (!cr.cued && c.st === "pit_in" && d < 45 && v > 0.4 && !held) {   // the car's arriving: tell the director
+      if (!S.latest?.pitReplay && !cr.cued && c.st === "pit_in" && d < 45 && v > 0.4 && !held) {   // the car's arriving: tell the director
         cr.cued = true;
         director.events.push({ kind: "stop", id: c.id, at: now, prio: 4, text: `${dname(c)} · PIT STOP${c.pen > 0.05 && S.race.phase === "race" ? ` · ${Math.round(c.pen)}s PENALTY TO SERVE` : ""}` });
       }
       if (stopped) {
         cr.frame.x = c.x; cr.frame.y = c.y; cr.frame.h = c.h;   // lock exactly onto where the car stopped
         if (cr.stopT === 0) { cr.oldTyre = c.tyre; cr.newTyre = TYRE_HEX[c.next] ? c.next : "medium"; cr.dur = 2.4 + 6 * (c.dmg || 0); }
+        const plan = stopPlans.get(c.id);
+        if (plan && Math.abs(clock-plan.t) < 30) {
+          cr.dur = plan.seconds;
+          cr.changes = plan.tyres;
+          cr.newTyre = plan.tyres===4 ? plan.compound : cr.oldTyre;
+          cr.parkedAt = plan.t;
+        }
         // serving a time penalty: the crew stands back until it's done (the stop clock on screen says why)
         if (c.psv > 0) { cr.penT = (cr.penT || 0) + dt; cr.stopT = Math.max(cr.stopT, 1e-6); cr.serving = true;
           if (S.selected === c.id && director.shot.startsWith("pit") && c.psv < 20) director.until = Math.max(director.until, now + 1500); }
-        else if (!held) { cr.serving = false; cr.stopT += dt; }
+        else if (!held) {
+          cr.serving = false;
+          cr.started ??= clock;
+          const from = cr.parkedAt != null && !cr.penT ? cr.parkedAt : cr.started;
+          cr.stopT = Math.max(1e-6, clock - from);
+        }
       } else if (cr.stopT > 0 && (v > 0.4 || c.st === "pit_out" || c.st === "track")) {
         cr.relT = 0;
         if (S.selected === c.id && director.shot.startsWith("pit")) director.until = Math.min(director.until, now + 1600);
@@ -2272,13 +2401,17 @@ function updateCrews(cars, dt, now) {
     if (!manProto) continue;
     // the car itself: up on the jacks, wheels off while the tyres are swapped
     const { stopT: s, dur: D, relT: rel } = cr;
-    cr.lift = LIFT * (s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
+    cr.lift = LIFT * (cr.changes !== 0 && s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
     const m = v3.cars.get(c.id);
     if (m && cr.stopT > 0 && cr.relT < 0) {
       m.g.position.y += cr.lift;
       m.wheels.forEach((w, i) => {
-        w.spin.visible = !(cr.stopT >= TL.offA && cr.stopT < TL.onB);
-        if (cr.stopT >= TL.onB) w.ring.material.color.setHex(TYRE_HEX[cr.newTyre] || 0xffffff);
+        const work = workTime(cr,i);
+        w.spin.visible = !changeWheel(cr,i) || work < TL.offA || work >= TL.onB;
+        if (changeWheel(cr,i) && work >= TL.onB) {
+          w.ring.material.color.setHex(TYRE_HEX[cr.newTyre] || 0xffffff);
+          if(m.tread) m.tread.value = cr.newTyre==="wet" ? 1 : cr.newTyre==="inter" ? 0.58 : 0;
+        }
       });
     } else if (m && cr.relT >= 0) {
       m.g.position.y += cr.lift;
@@ -2288,7 +2421,10 @@ function updateCrews(cars, dt, now) {
   for (const [id, cr] of crews) if (!seen.has(id)) { const m = v3.cars.get(id); if (m) for (const w of m.wheels) w.spin.visible = true; crews.delete(id); }
 }
 
-const crewFrustum = new THREE.Frustum(), crewBounds = new THREE.Sphere(new THREE.Vector3(), 16);
+// The same ordered list can reuse its skeletons, hose and tool buffers
+// between updates. Always solve the close-up action at the full frame rate.
+let posedAt = -Infinity, posedCrews = [];
+const crewFrustum = new THREE.Frustum(), crewBounds = new THREE.Sphere(new THREE.Vector3(), 7.5);
 function renderCrews(now) {
   if (!manProto || (!crews.size && !crewGfx?.active)) return;
   // Keep stop timing running off camera, but pose only crews the current shot
@@ -2299,8 +2435,16 @@ function renderCrews(now) {
     .filter(([cr, dd]) => {
       crewBounds.center.set(cr.frame.x, 1, -cr.frame.y);
       return dd < 420 && crewFrustum.intersectsSphere(crewBounds);
-    }).sort((a, b) => a[1] - b[1]).slice(0, v3.low ? 1 : CREW_MAX);
+    }).sort((a,b) => (b[0].id===S.selected)-(a[0].id===S.selected) || a[1]-b[1])
+    .slice(0, v3.low ? 1 : CREW_MAX);
   if (!list.length && !crewGfx?.active) return;
+  if (service && list.length && posedCrews.length === list.length && list.every(([cr,dd],i) => {
+    if (cr !== posedCrews[i]) return false;
+    const waiting = cr.outT>WALK_T+0.8 && cr.stopT===0 && cr.backT<0;
+    return now-posedAt < (waiting ? 100 : dd>42 ? 65 : dd>22 ? 32 : 0);
+  })) return;
+  posedAt=now;
+  posedCrews=list.map(([cr])=>cr);
   if (!crewGfx) buildCrewGfx();
   crewGfx.active = list.length > 0;
   for (const im of crewGfx.list) im.count = 0;
@@ -2336,6 +2480,7 @@ on("session", resetDirector);
 on("lock", () => { director.until = 0; });   // locked: cut to the car now; unlocked: the director picks the action now
 function curShot() {
   if (v3.cam !== "auto") return v3.cam;
+  if (S.latest?.pitReplay && director.shot === "tcam" && PQ.get("camera")==="cockpit") return "cockpit";
   return broadcast ? broadcast.directorShot(director.shot) : director.shot;
 }
 const dname = (c) => (multi() ? c.name : c.owner || c.name || "").toUpperCase();
@@ -2398,6 +2543,12 @@ function runDirector(cars, now) {
   if (!cars.length) return;
   // Pit-box teleports and the parade are not overtakes. Keep the user's lock for the next grid.
   if (v3.cam === "orbit" && now > director.manual) setCam("auto");
+  const cue = S.latest?.pitReplay;
+  if (cue && v3.cam === "auto" && S.locked == null) {
+    if (cue.id !== S.selected) select(cue.id, "director");
+    director.shot = cue.shot;
+    return;
+  }
   if (["results", "break", "overnight"].includes(S.race.phase)) return;
   // Stay with the first car home during runoff. Penalties can still change the official winner.
   const first = S.latest?.race?.flag_car;
@@ -2500,8 +2651,8 @@ function place(c, dt, cars) {
       const cr = crews.get(c.id), bx = T.pit && T.pit.boxes && T.pit.boxes[c.slot];
       const b = cr ? cr.frame : bx ? { x: bx.x, y: bx.y, h: bx.heading } : { x: c.x, y: c.y, h: c.h };
       const o = P(b.x, b.y), bf = new THREE.Vector3(Math.cos(b.h), 0, -Math.sin(b.h)), bs = new THREE.Vector3(Math.sin(b.h), 0, Math.cos(b.h));
-      if (shot === "pitcam") { want = o.clone().addScaledVector(bf, 7.2).addScaledVector(bs, -6.2).add(tmp.set(0, 1.8, 0)); target = o.clone().addScaledVector(bf, -0.4).addScaledVector(bs, 0.6).add(tmp.set(0, 0.5, 0)); fov = 44; }
-      else if (shot === "pitwide") { want = o.clone().addScaledVector(bf, -7.5).addScaledVector(bs, -8.5).add(tmp.set(0, 5.2, 0)); target = o.clone().addScaledVector(bf, 0.6).addScaledVector(bs, 0.6).add(tmp.set(0, 0.3, 0)); fov = 46; }
+      if (shot === "pitcam") { want = o.clone().addScaledVector(bf, 7.2).addScaledVector(bs, broadcast ? -8.3 : -6.2).add(tmp.set(0, broadcast ? 2.85 : 1.8, 0)); target = o.clone().addScaledVector(bf, -0.4).addScaledVector(bs, 0.6).add(tmp.set(0, 0.5, 0)); fov = broadcast ? 34 : 44; }
+      else if (shot === "pitwide") { want = o.clone().addScaledVector(bf, -6.2).addScaledVector(bs, -9.5).add(tmp.set(0, 4.7, 0)); target = o.clone().addScaledVector(bf, 0.6).addScaledVector(bs, 0.6).add(tmp.set(0, 0.3, 0)); fov = broadcast ? 32 : 46; }
       else { want = o.clone().addScaledVector(bf, 13).addScaledVector(bs, -4.4).add(tmp.set(0, 1.05, 0)); target = o.clone().addScaledVector(bs, 0.3).add(tmp.set(0, 0.55, 0)); fov = 27; }
       break;
     }
@@ -2589,7 +2740,7 @@ function updateGantry() {
 
 // ---------------------------------------------------------- loop
 let drawWidth, drawHeight, drawRatio, uhdLimit;
-function onResize() { resizeView(renderer?.getPixelRatio()); }
+function onResize() { resizeView(drawRatio ?? renderer?.getPixelRatio()); }
 function resizeView(adaptiveRatio) {
   if (!renderer || !v3.on) return;
   const r = stage.getBoundingClientRect();
@@ -2610,7 +2761,8 @@ function resizeView(adaptiveRatio) {
   if (drawWidth === width && drawHeight === height && drawRatio === ratio) return;
   const ratioChanged = drawRatio !== ratio;
   drawWidth = width; drawHeight = height; drawRatio = ratio;
-  renderer.setDrawingBufferSize(width, height, ratio);
+  const output = broadcast && !gfx.uhd ? gov.max : ratio;
+  renderer.setDrawingBufferSize(width, height, output);
   // Set the smaller multiplier first to avoid allocating an intermediate
   // 4K target at the previous high-DPI scale.
   if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
@@ -2628,9 +2780,8 @@ gov.lo = { max: MOBILE ? 0.75 : 1, min: MOBILE ? 0.6 : 0.75 };
 function govern(dt, now) {
   if (gfx.uhd || document.hidden) return;
   if (broadcast) {
-    const pr = renderer.getPixelRatio();
-    const next = broadcast.adapt(gov, dt, now, pr, v3.ao?.enabled);
-    if (gov.aoOff && v3.ao) v3.ao.enabled = false;
+    const pr = drawRatio;
+    const next = broadcast.adapt(gov, dt, now, pr);
     if (next !== pr) resizeView(next);
     return;
   }
@@ -2731,14 +2882,15 @@ function loop(now) {
   if (!v3.built) { if (T) build(); else return; }
 
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
-  const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001)).map(modelPose);
+  const clock = simNow - S.netDelay * Math.max(S.clock.rate, 0.0001);
+  const cars = interpCars(clock).map(modelPose);
   if (v3.parade !== !!cars[0]?.victory) {
     v3.parade = !!cars[0]?.victory;
     resetDirector();
   }
   runDirector(cars, now);
   syncCars(cars, dt);
-  updateCrews(cars, dt, now);
+  updateCrews(cars, dt, now, clock);
   if (!hyper) updateFx(cars, dt);
   updateWeather(dt);
   v3.festive?.update(camera, renderer, scene.fog, WX.rain);
@@ -2773,20 +2925,31 @@ function loop(now) {
     u.aspect.value = camera.aspect;
     if (broadcast) {
       u.sensorTime.value = TIME.value;
-      u.glassWet.value = shot === "rear" || shot === "tcam" ? WX.rain : 0;
-      u.pod.value = (sel?.slot ?? 0) + (shot === "rear" ? 53 : 0);
+      u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
+      u.visor.value = v3.visor.texture;
+      u.glassWet.value = v3.visor.update(sel,cars,shot,dt,WX.rain,WX.wet,camera.aspect);
     }
   }
   updateGantry();
+  const onboard = broadcast && !MOBILE && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
+  if (secondary) {
+    secondaryCars(true);
+    v3.audience?.secondary(true);
+  }
   if (hyper) scene.updateMatrixWorld();
-  if (broadcast && !MOBILE) {
-    const onboard = sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  try {
     if (onboard?.lod===0) v3.mirrors ??= finish.mirrors();
     v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
-  }
-  if (v3.reflection) {
-    camera.updateMatrixWorld();
-    v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
+    if (v3.reflection) {
+      camera.updateMatrixWorld();
+      v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
+    }
+  } finally {
+    if (secondary) {
+      secondaryCars(false);
+      v3.audience?.secondary(false);
+    }
   }
   v3.temporal?.jitter(camera);
   renderMotionBlur(sel, dt);

@@ -1905,12 +1905,15 @@ const TL = { gunA: 0.12, offA: 0.42, offB: 0.82, onA: 0.8, onB: 1.28, gunB: 1.3,
 
 function buildCrewGfx() {
   const N = CREW_MAX * ROLES.length;
+  const equipment=new THREE.Group();
+  equipment.name="Pit service";
+  scene.add(equipment);
   const mk = (geo, mat, n, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, n);
-    im.castShadow = cast; im.count = 0;
+    im.castShadow = cast; im.count = 0; im.visible=false;
     if (service) { im.receiveShadow=true; hyper.receiveShadows(im); }
     im.setColorAt(0, new THREE.Color(1, 1, 1));   // create the colour buffer before the first compile
-    scene.add(im); return im;
+    equipment.add(im); return im;
   };
   const cyl = (r1, r2, h, s) => new THREE.CylinderGeometry(r1, r2, h, s);
   const suit = std({ color: 0xffffff, roughness: 0.72 });
@@ -1935,6 +1938,7 @@ function buildCrewGfx() {
     crewGfx.heroHelmet=crewGfx.helmet.geometry;
     crewGfx.heroWheel=crewGfx.wheel.geometry;
   }
+  return equipment;
 }
 
 function secondaryCrew(active) {
@@ -1992,12 +1996,51 @@ const BN = { hips: "Bip01 Pelvis", neck: "Bip01 Neck", head: "Bip01 Head" };
 for (const x of ["L", "R"]) Object.assign(BN, { ["thigh" + x]: `Bip01 ${x} Thigh`, ["shin" + x]: `Bip01 ${x} Calf`, ["foot" + x]: `Bip01 ${x} Foot`,
   ["toe" + x]: `Bip01 ${x} Toe0`, ["upper" + x]: `Bip01 ${x} UpperArm`, ["fore" + x]: `Bip01 ${x} Forearm`, ["hand" + x]: `Bip01 ${x} Hand` });
 const bk = (n) => n.replace(/[.\s_]/g, "");   // GLTFLoader rewrites node names ("Bip01 L Thigh" -> "Bip01_L_Thigh")
-let manTex = null;
+let manTex = null, crewDepth=null;
 let loadingCrew = false;
 function loadCrew() {
   if (loadingCrew) return;
   loadingCrew = true;
-  new GLTFLoader().load("/assets/mechanic.glb", (g) => { manProto = prepMan(g.scene); }, undefined, (e) => console.warn("crew model failed to load", e));
+  new GLTFLoader().load("/assets/mechanic.glb", (g) => {
+    manProto = prepMan(g.scene);
+    if(service && !crewGfx) warmService();
+  }, undefined, (e) => console.warn("crew model failed to load", e));
+}
+
+// A pit request leads the stop by several seconds. Link the skinned suit,
+// tools and footprint while the car is still approaching. The first view
+// of the team can be a puddle or mirror, so compile for the HDR target
+// and the circuit's actual lights. Do not render a dummy frame.
+function warmService() {
+  const equipment=buildCrewGfx();
+  crewDepth=new THREE.MeshDepthMaterial({
+    depthPacking:THREE.RGBADepthPacking,side:THREE.BackSide,map:manTex.shade
+  });
+  ensureMen(1);
+  const rig=men[0].o, saved=renderer.getRenderTarget(), fog=scene.fog;
+  // ShadowMap uses an independent skinned program. Compile that variant
+  // against the same geometry without overwriting the live suit material.
+  const shadow=new THREE.SkinnedMesh(men[0].b.__meshes[0].geometry,crewDepth);
+  equipment.add(rig);
+  try {
+    renderer.setRenderTarget(composer.readBuffer);
+    const kit=[...crewGfx.list,...men[0].b.__meshes,shadow];
+    const colour=renderer.compileAsync(equipment,camera,scene);
+    // The shadow pass inherits the suit's UV map but runs without fog.
+    // compileAsync reads its scene synchronously before polling the GPU.
+    scene.fog=null;
+    const depth=renderer.compileAsync(shadow,camera,scene);
+    Promise.all([colour,depth]).then(()=>{
+      // Vendored Three r160 still defers shader validation and uniform
+      // reflection until the first use of an already linked program.
+      // Resolve those once while loading, including the instanced kit.
+      for(const m of kit)renderer.properties.get(m.material).currentProgram?.getUniforms?.();
+    }).catch(e=>console.warn("Pit shader warmup",e));
+  } finally {
+    scene.fog=fog;
+    renderer.setRenderTarget(saved);
+    equipment.remove(rig);
+  }
 }
 function findBones(o) {
   const b = { __meshes: [] };
@@ -2021,7 +2064,13 @@ function prepMan(root) {
   }
   const len = (a, c) => W(a).distanceTo(W(c)), floor = box.min.y;
   const tl = new THREE.TextureLoader();
-  const tex = (u, srgb) => { const t = tl.load(u); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const tex = (u, srgb) => {
+    const t=tl.load(u,texture=>{if(service) renderer.initTexture(texture);});
+    t.flipY=false;
+    if(srgb)t.colorSpace=THREE.SRGBColorSpace;
+    t.anisotropy=4;
+    return t;
+  };
   manTex = { shade: tex("/assets/mech_shade.jpg", true), normal: tex("/assets/mech_normal.jpg", false) };
   return { root, rest, leftSign: Math.sign(W("thighL").sub(W("hips")).applyQuaternion(corr).z) || -1,
     skull: box.max.y - W("head").y - 0.139,
@@ -2043,7 +2092,7 @@ function ensureMen(count) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
       if (service && m.material === mm.head) m.visible = false;
       m.castShadow = true;
-      if (service) { m.receiveShadow=true; hyper.receiveShadows(m); }
+      if (service) { m.receiveShadow=true; m.customDepthMaterial=crewDepth; hyper.receiveShadows(m); }
       // A skinned mesh's bind-pose bounds are invalid once the hips have
       // moved to the pit box. Track a conservative sphere around the suit.
       m.boundingSphere=new THREE.Sphere();

@@ -54,7 +54,16 @@ const response=`
     image*=mix(1.0,mix(0.82,1.12,smoothstep(0.09,0.75,y)),day);
     float level=dot(image,vec3(0.2126,0.7152,0.0722));
     image=mix(vec3(level),image,1.08);
-    gl_FragColor=vec4(sRGBTransferOETF(vec4(clamp(image,0.0,1.0),1.0)).rgb,1.0);
+    // A restrained daylight S curve in display space. Keep the whole
+    // shoulder and toe outside the contrast boost so changing the sun
+    // angle does not clip the white striping or crush a carbon weave.
+    vec3 encoded=sRGBTransferOETF(vec4(clamp(image,0.0,1.0),1.0)).rgb;
+    float grey=dot(encoded,vec3(0.2126,0.7152,0.0722));
+    float toe=1.0-smoothstep(0.02,0.20,grey);
+    float mid=smoothstep(0.076,0.305,grey)*(1.0-smoothstep(0.54,0.88,grey));
+    float contrast=2.0*smoothstep(0.198,0.558,grey)-1.0;
+    vec3 graded=grey+0.01*toe+0.064*mid*contrast+0.970*(encoded-grey);
+    gl_FragColor=vec4(mix(encoded,clamp(graded,0.0,1.0),day),1.0);
   }`;
 
 export class SensorPass extends ShaderPass {

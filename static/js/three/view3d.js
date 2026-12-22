@@ -2885,7 +2885,7 @@ function loop(now) {
   // car at presentation time for the instantaneous dashboard readings.
   v3.frameCar = sel;
   place(sel, dt, cars);
-  v3.paddock?.(cars,now/1000);
+  v3.paddock?.(cars,now/1000,camera,canvas.height);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
   v3.jets?.(nearby, WX.wet, PH.puddleAt);
@@ -2927,6 +2927,7 @@ function loop(now) {
     secondaryCrew(true);
     v3.trees?.secondary(true);
     v3.audience?.secondary(true);
+    v3.paddock?.secondary(true);
   }
   if (hyper) scene.updateMatrixWorld();
   try {
@@ -2948,6 +2949,7 @@ function loop(now) {
       secondaryCrew(false);
       v3.trees?.secondary(false);
       v3.audience?.secondary(false);
+      v3.paddock?.secondary(false);
     }
   }
   v3.temporal?.jitter(camera);

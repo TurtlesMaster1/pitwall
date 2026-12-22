@@ -111,6 +111,14 @@ export function raceTrim(car) {
   for (const side of [-1,1]) {
     ctx.save();
     ctx.scale(1,side);
+    // The inner sill moves inboard towards the front of the cockpit.
+    // Keep the print on the top of the laminate and the isolators clear.
+    panel(ink,[[-46,44],[57,44],[96,18],[118,18],[133,24],[94,54],[29,68],[-56,64]]);
+    panel(line,[[-53,65],[22,68],[70,59],[97,50],[66,63],[11,71]]);
+    panel(alloy,[[6,45],[62,42],[90,24],[65,46],[24,47]]);
+    panel(ink,[[98,19],[106,17],[118,26],[113,55],[98,50]]);
+    panel(ink,[[57,80],[86,84],[92,135],[62,139]]);
+    panel(line,[[68,90],[72,90],[73,117],[70,127]]);
     panel(ink,[[-273,113],[-153,126],[-70,124],[67,125],[17,149],[-236,157]]);
     panel(line,[[-159,129],[-15,127],[49,125],[-9,132]]);
     panel(ink,[[102,54],[237,36],[339,21],[375,28],[210,47]]);
@@ -121,6 +129,8 @@ export function raceTrim(car) {
     // running over a hole in the surface.
     ctx.fillStyle=ink;ctx.fillRect(-149,89,68,32);
     ctx.restore();
+    label(partner,107,side*33,9.5,24,white,0,Math.PI/2);
+    label(name,44,side*56,8.4,36,white,0.4,side<0 ? 0 : Math.PI);
     label("PITWALL",-9,side*103,19,95,white,1.3,side<0 ? Math.PI : 0);
     label("NOVA",-192,side*104,15,60,white,1.05,side<0 ? Math.PI : 0);
   }
@@ -244,9 +254,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       slope=clamp(slope,vec3(-0.26),vec3(0.26));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.162+0.145*streaks+0.25*dirt+0.113*layup
+      material.clearcoatRoughness = clamp(0.166-0.065*carbon+0.11*streaks+0.25*dirt+0.113*layup
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.21+0.11*layup+0.29*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
+      material.clearcoat = (0.21+0.31*carbon+0.13*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>

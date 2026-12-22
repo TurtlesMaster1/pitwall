@@ -14,7 +14,7 @@ import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
 import { tyreCasing, updateWear } from "./wear.js";
-import { bayWidth, loadingSide } from "./paddock.js";
+import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
 import { aeroSurface, fitAero } from "./aero.js";
@@ -87,6 +87,15 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   }
   for(const pine of [true,false]) {
     const tree=crownGeometry(pine);
+    const proxy=crownGeometry(pine,true);
+    assert.equal(proxy.index.count,6*6);
+    for(let i=0;i<24;i++) {
+      const corner=9*Math.floor(i/4)+[0,2,6,8][i%4];
+      for(const k of ["position","uv"]) {
+        const a=proxy.attributes[k], b=tree.attributes[k];
+        for(let j=0;j<a.itemSize;j++)assert.equal(a.array[i*a.itemSize+j],b.array[corner*b.itemSize+j]);
+      }
+    }
     assert.equal(tree.index.count,6*4*6);
     const {position,normal,uv}=tree.attributes;
     assert.equal(normal.count,position.count);
@@ -813,6 +822,16 @@ assert.deepEqual(section(true),section(false),"changing detail keeps the same se
 // The preview and a live grid use different bay spacings.
 assert.equal(bayWidth([{x:0,y:0},{x:12.5,y:0}],0),12.5);
 assert.equal(bayWidth([{x:0,y:0},{x:6,y:8}],1),10);
+{
+  const bay=new Matrix4().makeRotationY(Math.PI/2).setPosition(5,0,30);
+  const eye=(x,z)=>new Vector3(x,2,z).applyMatrix4(bay);
+  assert.ok(bayDetail(bay,eye(-2,-5),480));
+  assert.ok(!bayDetail(bay,eye(30,3),480));
+  assert.ok(!bayDetail(bay,eye(0,12),480));
+  assert.ok(!bayDetail(bay,eye(1,-41),480));
+  assert.ok(bayDetail(bay,eye(1,-41),480,true));
+  assert.ok(bayDetail(bay,eye(1,-100),5500));
+}
 const rotatedBays=[23,13,3].map(y=>({x:14,y,heading:Math.PI/2}));
 assert.deepEqual(rotatedBays.map((_,i)=>loadingSide(rotatedBays,i)),[1,0,-1]);
 assert.equal(loadingSide(rotatedBays.slice(0,1),0),0);

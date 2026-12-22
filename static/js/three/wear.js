@@ -65,7 +65,7 @@ const haloTrim=`
     float arc=p.x-0.49*abs(p.z);
     float edge=abs(arc-0.305);
     float fade=smoothstep(0.69,0.731,p.y);
-    vec3 colour=mix(vec3(0.014,0.016,0.019),diffuseColor.rgb,0.18);
+    vec3 colour=mix(vec3(0.011,0.014,0.019),diffuseColor.rgb,0.041);
     if(edge<0.021) colour=diffuseColor.rgb;
     if(abs(edge-0.023)<0.003) colour=vec3(0.56);
     // Keep the upright and its two junctions in satin carbon.
@@ -77,8 +77,8 @@ const haloTrim=`
     if (abs(band-0.02)<0.002) colour=vec3(0.32);
     float screw=length(vec2(band,(angle-0.85)*0.036));
     if(screw<0.006) colour=vec3(screw<0.003 ? 0.023 : 0.43);
-    float u=sign(p.z)*(0.067-arc)*1100.0;
-    float v=sign(p.z)*(angle-0.97)*31.0;
+    float u=sign(p.z)*(0.067-arc)*1280.0;
+    float v=sign(p.z)*(angle-0.97)*40.0;
     if(abs(u)<255.0 && abs(v)<30.0) {
       vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
       vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,256.0));
@@ -189,7 +189,7 @@ export function bodySurface(shader, wear, print) {
     float bead = max(0.0,1.0-dot(point,point)*mix(9.0,54.0,h21(id-2.1)));
     float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
     float weave = sin(1050.0*(skin.x+skin.y))*sin(1050.0*(skin.x-skin.y));
-    float thread = weave*carbon*(1.0-smoothstep(0.0009,0.0038,footprint));
+    float thread = weave*carbon*(1.0-smoothstep(0.0014,0.0049,footprint));
     diffuseColor.rgb *= 1.0+0.43*thread;
     // A dry wrap has fine peel and follows the tool marks on the panel.
     // Under a water film these small normal variations are less apparent.

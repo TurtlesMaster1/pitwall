@@ -346,7 +346,10 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
       const high=t.close && !active;
       const visible=!active || t.distance<horizon;
       const layered=!!t.layers?.material.map.image && visible;
-      if(t.layers)t.layers.visible=layered;
+      if(t.layers) {
+        t.layers.visible=layered;
+        t.layers.secondary(active);
+      }
       t.hi.visible=high && !layered;
       t.lo.visible=!high && visible && !layered;
       t.tr.visible=(t.stem?high:visible) && !layered;

@@ -22,6 +22,19 @@ export function loadingSide(boxes,i) {
   return Math.abs(dx)>4 ? Math.sign(dx) : 0;
 }
 
+// The camera can only see into a bay through the open front, even with
+// the longest TV lens. Keep a margin for the doorway, a second margin
+// for hysteresis and measure detail in projected pixels per metre.
+export function bayDetail(frame,eye,focal,previous=false) {
+  const e=frame.elements;
+  const dx=eye.x-e[12],dz=eye.z-e[14];
+  const along=dx*e[0]+dz*e[2], inside=dx*e[8]+dz*e[10];
+  if(inside>10.9 || Math.abs(along)>10+Math.max(0,5.1-inside)*2.8)return false;
+  const range2=along*along+(inside-5.5)**2+(eye.y-1.1)**2;
+  const limit=focal/(previous ? 9 : 12);
+  return range2<limit*limit;
+}
+
 // One atlas for every workstation in the pit lane. Two timing pages,
 // the actual course with car positions and a wear comparison. Update at
 // the same cadence as the garage signs, only in view of the pit complex.
@@ -258,7 +271,7 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   const apron=serviceFloor(wet,noise), epoxy=garageFloor(noise);
   const box=new THREE.BoxGeometry();
   const floor=new THREE.PlaneGeometry().rotateX(-Math.PI/2);
-  const tyre=new THREE.CylinderGeometry(0.5,0.5,1,20);
+  const tyre=new THREE.CylinderGeometry(0.5,0.5,1,16);
   const screens=course?.length&&!mobile ? raceScreens(course) : null;
   const display=screens && new THREE.PlaneGeometry(1,1).rotateY(Math.PI);
   const white=new THREE.Color(2.56,2.79,3.1), amber=new THREE.Color(2.67,1.62,0.73);
@@ -278,13 +291,14 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   };
   const groups=new Map();
   const tint=new THREE.Color(), size=new THREE.Vector3();
-  let frame, section, people;
+  let frame, section, people, interior=false;
+  const sections=[];
   function add(geo,mat,color,x,y,z,w,h,d,angle=0) {
     const key=section+"-"+mat.id+"-"+geo.id;
     let batch=groups.get(key);
-    if(!batch) groups.set(key,batch={geo,mat,parts:[]});
+    if(!batch) groups.set(key,batch={geo,mat,parts:[],section});
     const m=new THREE.Matrix4().makeRotationZ(angle).scale(size.set(w,h,d)).setPosition(x,y,z).premultiply(frame);
-    batch.parts.push([m,color]);
+    batch.parts.push([m,color,interior]);
   }
   const block=(...a)=>add(box,walls,...a);
   const metal=(...a)=>add(box,steel,...a);
@@ -432,6 +446,7 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
     block(hue,0,2.87,10.62,8,0.51,0.15);
     block(0x383c45,0,0.64,10.11,7.9,1.19,1.05);
     metal(pale,0,1.25,10.08,7.95,0.077,1.19);
+    interior=true;
     for(let j=-2;j<=2;j++) {
       const x=j*(1.18+0.094*(i%3));
       consoleAt(x,1.87+0.037*((j+i+2)%2),9.83,-1);
@@ -445,7 +460,6 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
       toolChest(x,z,hue,side,i);
       if(!mobile || side>0) tyreStack(3.37*side,4.23,2+Math.floor(3*random()));
       if(random()<0.62) tyreStack(3.37*side,5.02,2);
-      if(side>0 || half>4.7)safetyBottle(side*Math.min(4.34,half-0.21));
       const rail=3.76*side;
       metal(iron,rail,2.71,7.43,0.095,0.112,6.38);
       block(dark,rail,1.23,9.19,0.32,2.31,0.72);
@@ -454,6 +468,8 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
         light(j%3 ? 0x71add0 : 0x55bd94,rail-side*0.19,0.54+0.37*j,8.806,0.13,0.038,0.051);
       }
     }
+    interior=false;
+    for(const side of [-1,1])if(side>0 || half>4.7)safetyBottle(side*Math.min(4.34,half-0.21));
     // An overhead boom, hose reel and work light extend into the box.
     // Drop one air line per corner, keeping the apron clear of hoses.
     for(const arm of [-2.30,1.30]) {
@@ -542,6 +558,8 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   frames.forEach((m,i)=>{
     frame=m;
     section=Math.floor(i/7);
+    const wing=sections[section]??={frames:[],batches:[],visible:true,reflected:true};
+    wing.frames.push(frame);
     if(i%7===0) people=audience.batch(identity,true);
     const width=bayWidth(boxes,i);
     const back=new THREE.Vector3(0,0,13).applyMatrix4(frame);
@@ -560,7 +578,10 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
     }
     if(i%7===6 || i===frames.length-1) people.build();
   });
-  for(const {geo,mat,parts} of groups.values()) {
+  for(const {geo,mat,parts,section} of groups.values()) {
+    // Keep a permanent prefix of external geometry. Reuse the instance
+    // data and team-colour indices in the full view and both reflections.
+    parts.sort((a,b)=>Number(a[2])-Number(b[2]));
     const mesh=new THREE.InstancedMesh(geo,mat,parts.length);
     mesh.name="Pit building";
     mesh.castShadow=mat===walls;
@@ -573,7 +594,32 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
       mesh.setColorAt(j,tint.set(c));
       finishes.get(c)?.fittings.push([mesh,j]);
     });
+    const shell=parts.findIndex(p=>p[2]);
+    if(shell>=0) {
+      mesh.computeBoundingSphere();
+      sections[section].batches.push({mesh,shell,full:parts.length});
+    }
     scene.add(mesh);
   }
-  return garageSigns(scene,boxes,frames,bays,screens);
+  const signs=garageSigns(scene,boxes,frames,bays,screens);
+  function secondary(active) {
+    for(const wing of sections) {
+      const detailed=active ? wing.reflected : wing.visible;
+      for(const {mesh,shell,full} of wing.batches) {
+        mesh.count=detailed ? full : shell;
+        mesh.visible=mesh.count>0;
+      }
+    }
+  }
+  function update(cars,now,camera,height) {
+    const focal=height*camera.projectionMatrix.elements[5]*0.5;
+    for(const wing of sections) {
+      wing.visible=wing.frames.some(m=>bayDetail(m,camera.position,focal,wing.visible));
+      wing.reflected=wing.visible && wing.frames.some(m=>bayDetail(m,camera.position,0.36*focal,wing.reflected));
+    }
+    secondary(false);
+    signs(cars,now);
+  }
+  update.secondary=secondary;
+  return update;
 }

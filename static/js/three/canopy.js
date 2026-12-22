@@ -3,7 +3,7 @@
 // forward and rear branches relative to the trunk even at close range.
 import * as THREE from "three";
 
-export function crownGeometry(pine) {
+export function crownGeometry(pine,compact=false) {
   const points=[], normals=[], uv=[], index=[];
   const radius=pine ? 0.405 : 0.595;
   const u0=pine ? 1280/2048 : 0, du=(pine?384:640)/2048;
@@ -12,16 +12,19 @@ export function crownGeometry(pine) {
     const start=points.length/3;
     // Let the normals follow the crown envelope across each sheet. Use
     // the same normals from both sides to avoid sudden lighting flips.
-    for(let j=0;j<=2;j++)for(let i=0;i<=2;i++) {
-      const t=radius*(i-1),y=j*0.528-0.02;
+    // The reflected and far shadow views retain all six silhouettes.
+    // They do not need the extra vertices for normal interpolation.
+    const n=compact ? 1 : 2;
+    for(let j=0;j<=n;j++)for(let i=0;i<=n;i++) {
+      const t=radius*(2*i/n-1),y=j*1.056/n-0.02;
       const x=side?depth:t, z=side?-t:depth;
       points.push(x,y,z);
-      uv.push(u0+du*i/2,1-(layer+1-j/2)/6);
-      const n=new THREE.Vector3(x,Math.max(-0.18,1.4*y-0.598),z).normalize();
-      normals.push(n.x,n.y,n.z);
-      if(i<2 && j<2) {
-        const k=start+i+3*j;
-        index.push(k,k+1,k+3,k+3,k+1,k+4);
+      uv.push(u0+du*i/n,1-(layer+1-j/n)/6);
+      const normal=new THREE.Vector3(x,Math.max(-0.18,1.4*y-0.598),z).normalize();
+      normals.push(normal.x,normal.y,normal.z);
+      if(i<n && j<n) {
+        const k=start+i+(n+1)*j;
+        index.push(k,k+1,k+n+1,k+n+1,k+1,k+n+2);
       }
     }
   }
@@ -70,19 +73,21 @@ export function layeredTrees(time) {
     const mat=new THREE.MeshStandardMaterial({...surface,roughness:0.93,alphaToCoverage:true,
       color:pine?0xabb89f:0xebf5db});
     const depth=new THREE.MeshDepthMaterial({...surface,depthPacking:THREE.RGBADepthPacking});
-    const geometry=crownGeometry(pine);
+    const geometry=crownGeometry(pine), reflected=crownGeometry(pine,true);
+    geometry.addEventListener("dispose",()=>reflected.dispose());
     mat.onBeforeCompile=depth.onBeforeCompile=shader=>tint(shader,pine,time);
     mat.customProgramCacheKey=depth.customProgramCacheKey=()=>"layers-"+Number(pine);
     mat.addEventListener("dispose",()=>depth.dispose());
-    return {geometry,mat,depth};
+    return {geometry,reflected,mat,depth};
   });
   return (source,kind)=>{
-    const {geometry,mat,depth}=kinds[kind];
+    const {geometry,reflected,mat,depth}=kinds[kind];
     const batch=new THREE.InstancedMesh(geometry,mat,source.count);
     batch.instanceMatrix=source.instanceMatrix;
     batch.instanceColor=source.instanceColor;
     batch.computeBoundingSphere();
     batch.customDepthMaterial=depth;
+    batch.secondary=active=>{batch.geometry=active?reflected:geometry;};
     batch.castShadow=batch.receiveShadow=true;
     batch.visible=false;
     batch.userData.noAO=true;

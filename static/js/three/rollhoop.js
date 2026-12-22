@@ -7,7 +7,7 @@ import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
 
 // Seat the pod just above the airbox. Both barrels and the optics
 // use the same datum, including over suspension travel.
-const pod = new THREE.Vector3(-0.55,1.082,0);
+const pod = new THREE.Vector3(-0.532,1.082,0);
 const lensOffset = 0.111;
 // The forward barrel occupies the left half of the transverse pod. Aim
 // it back towards the centreline about five metres beyond the airbox.
@@ -27,7 +27,7 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   const expand = Math.max(1,1.62/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -4.98,-4*eye.z), fov);
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -4.76,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering

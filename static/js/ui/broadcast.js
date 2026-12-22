@@ -1,7 +1,7 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { api, want, setView, getData } from "../net.js";
@@ -12,7 +12,7 @@ import { v3ready } from "../three/boot.js";
 import { penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
-import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
+import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
@@ -478,7 +478,7 @@ export async function mount(el) {
 
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
-  subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions));
+  subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions), on("session", invalidateDecisions));
   let openRequested = !demo && !S.sample && watchQuery.get("decisions") === "1";
   let requestedCamera = openRequested ? watchQuery.get("camera") || "map" : null;
   let prompted = false;
@@ -542,7 +542,8 @@ export async function mount(el) {
     const sector = Number.isFinite(c.s) ? sectors.filter(start => c.s >= start).length : 0;
     const source = S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1);
     const subtitle = [sector && "Sector "+sector, source].filter(Boolean).join(" · ");
-    const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar : c;
+    const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar :
+      inspecting(c) ? interpCars(renderTime()).find(car => car.id === c.id) ?? c : c;
     const transmission = gearbox(live.v, live === c ? trace.gear : v3.cars.get(c.id)?.gear ?? trace.gear);
     trace.gear = transmission.gear;
     const gear = transmission.gear + 1;
@@ -585,7 +586,7 @@ export async function mount(el) {
           <b class="cc__drs cc__drs--${drs}" title="DRS ${drs}" aria-label="DRS ${drs}">DRS</b>
           ${delta == null ? "" : `<span title="Last lap compared with personal best">Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span>`}
         </div>`}
-        ${decisionPanel(c)}
+        ${decisionPanel(c, live)}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}

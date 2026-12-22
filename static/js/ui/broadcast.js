@@ -14,7 +14,7 @@ import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
-import { setMap } from "../map2d.js";
+import { setMap, setFollow } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
@@ -70,6 +70,7 @@ export async function mount(el) {
     if (k === "map") { v3 && v3.set3d(false); setMap(true); }
     else { setMap(false); if (v3) { v3.set3d(true); v3.setCam(k); } }
     camBar.querySelectorAll("[data-cam]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === k)));
+    paintFollow();
     tellFeed();
     repaintTop();
   };
@@ -90,7 +91,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button data-follow aria-pressed="false" title="Keep the map on the selected car (F)" hidden>Follow</button><button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop" id="mtop">
       <div class="bc__status glass" id="mstatus"></div>
@@ -114,6 +115,7 @@ export async function mount(el) {
     if (e.target.closest("[data-q]")) return cycleQuality();
     if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
     if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
+    if (e.target.closest("[data-follow]")) { closeView(); return toggleFollow(); }
     const b = e.target.closest("[data-cam]"); if (b) { closeView(); setCamMode(b.dataset.cam, true); }
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames; it doesn't change how the 3D picture is drawn
@@ -164,6 +166,14 @@ export async function mount(el) {
     if (lockBtn._h !== html) { lockBtn.innerHTML = html; lockBtn._h = html; }
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
+  // Follow (map only): the 2D map stays zoomed in on the selected car; dragging the map lets go again
+  const followBtn = camBar.querySelector("[data-follow]");
+  function paintFollow() {
+    followBtn.hidden = cam !== "map";
+    followBtn.setAttribute("aria-pressed", String(!!S.opts.follow));
+  }
+  function toggleFollow() { setFollow(!S.opts.follow); act("follow", { on: S.opts.follow }); }
+  subs.push(on("follow", paintFollow));
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
   if (!lazy3d) tellFeed();
@@ -1058,6 +1068,7 @@ export async function mount(el) {
     if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
     if (e.key === "t" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleTower();
     if (e.key === "l") toggleLock();
+    if (e.key === "f" && cam === "map" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFollow();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
     if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleSound(); act("sound", { on: soundState().on, key: true }); }
   };

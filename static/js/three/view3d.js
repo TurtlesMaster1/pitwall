@@ -322,6 +322,8 @@ function disposeCircuit() {
   const assets = new Set();
   v3.mist?.reset();
   v3.grass?.dispose();
+  v3.horizon?.dispose();
+  v3.horizon=null;
   v3.grass = v3.trees = null;
   for (const root of circuit) {
     scene.remove(root);
@@ -362,6 +364,7 @@ function buildCircuit() {
     return true;
   };
 
+  nightCircuit?.lightBoxes(T.pit?.boxes);
   if (broadcast) v3.night = broadcast.circuit(scene, T, offset, clearOf, v3.reflection, v3.motion);
 
   // ground: one huge grass plane; the shader breaks up tiling (meadow greens and patches of straw)
@@ -698,8 +701,10 @@ function buildCircuit() {
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
     const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed);
-    v3.trees = PH.buildTrees({ groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+    const crowns=broadcast ? [] : null;
+    v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
+    if (broadcast) v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -1793,6 +1798,7 @@ function syncCars(cars, dt) {
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
+    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2);
     if (m.lodMeshes) finish?.suspension(m, c, dt);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
     if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
@@ -1872,6 +1878,7 @@ function buildCrewGfx() {
   const mk = (geo, mat, n, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, n);
     im.castShadow = cast; im.count = 0;
+    if (service) { im.receiveShadow=true; hyper.receiveShadows(im); }
     im.setColorAt(0, new THREE.Color(1, 1, 1));   // create the colour buffer before the first compile
     scene.add(im); return im;
   };
@@ -1986,6 +1993,7 @@ function ensureMen(count) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
       if (service && m.material === mm.head) m.visible = false;
       m.castShadow = true;
+      if (service) { m.receiveShadow=true; hyper.receiveShadows(m); }
       // A skinned mesh's bind-pose bounds are invalid once the hips have
       // moved to the pit box. Track a conservative sphere around the suit.
       m.boundingSphere=new THREE.Sphere();

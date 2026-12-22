@@ -1,6 +1,7 @@
 // Floodlit circuit. Keep the number of actual lights constant even on long tracks.
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
+import { moveClouds } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
@@ -118,6 +119,7 @@ export function lighting(renderer, scene) {
     u.twilight.value=dusk;
     u.skyTime.value=seconds%CYCLE_SECONDS*(Math.PI*2/CYCLE_SECONDS);
     u.cloudCover.value=cover;
+    moveClouds(state,u.skyTime.value,cover);
     const sun=key.userData.dir;
     sun.copy(moon).lerp(u.solar.value,smooth(y,-0.19,0.012)).normalize();
     sun.y=Math.max(0.035,sun.y);

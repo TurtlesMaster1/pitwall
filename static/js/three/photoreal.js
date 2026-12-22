@@ -364,7 +364,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -417,6 +417,7 @@ export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, cle
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
           m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+          crowns?.push(x,y,Math.max(2.6,width*(kind ? 0.28 : 0.47)),height+ps.y);
           // Lean the trunk and both crown levels together. Groups exposed
           // to the same wind lean in a similar direction, to varying degrees.
           const lean=kind ? 0.039 : 0.096;

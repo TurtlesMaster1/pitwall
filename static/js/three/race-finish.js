@@ -1,5 +1,7 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
+import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
+export { bakeHorizon, locateProbe } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
@@ -194,10 +196,11 @@ function chassisPrint(car) {
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-function weatherPaint(shader, noise, lights, wear, print) {
+function weatherPaint(shader, noise, lights, wear, print, probe) {
   bodySurface(shader,wear,print);
-  Object.assign(shader.uniforms,lights);
+  Object.assign(shader.uniforms,lights,probe);
   shader.fragmentShader = noise + `
+    ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
     // Trace the wet coat's reflection against the actual rectangular
@@ -253,6 +256,7 @@ function weatherPaint(shader, noise, lights, wear, print) {
         min(0.13,0.36*length(fwidth(mirrorDir))));
       float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
       float fresnel = 0.04+0.96*pow(1.0-clamp(-dot(viewRay,clearcoatNormal),0.0,1.0),5.0);
+      ${probe ? coatReflection : ""}
       clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `);
 }
@@ -489,12 +493,13 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
   m.print=chassisPrint(car);
+  m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
     if (!hyper) {
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print);
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
   mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null);

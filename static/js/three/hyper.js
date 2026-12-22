@@ -1,5 +1,6 @@
 // Extra rendering for the Hyper preset. The circuit is flat, so one reflected
 // camera covers all puddles, including objects outside the driver's view.
+import { circuitGLSL, circuitLight } from "./circuit-light.js";
 import { Waves, TyreWake, RainField, Splash } from "./waves.js";
 import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
@@ -327,7 +328,9 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
+let stadium=false;
 export function shadowRanges(scene, light, mobile, broadcast = false) {
+  stadium=broadcast;
   // Broadcast crops the high-resolution range to the car and its immediate
   // surroundings. Keep phone rendering to one map on this preset.
   const wide = !broadcast || !mobile;
@@ -457,18 +460,34 @@ const lighting = THREE.ShaderChunk.lights_fragment_begin.replace(
   /getShadow\( directionalShadowMap\[ i \][^)]*\)/,
   "(UNROLLED_LOOP_INDEX == 0 ? trackShadow() : 1.0)"
 );
+// Use one world-space light field on both sides of the shadow-map split.
+// The second directional light exists only to deliver its depth texture.
+const dayLighting = lighting.replace("getDirectionalLightInfo( directionalLight, directLight );", `
+  getDirectionalLightInfo( directionalLight, directLight );
+  #if UNROLLED_LOOP_INDEX == 0
+    directLight.color *= sunTransmission(receiverPoint);
+  #endif
+`);
 export function receiveShadows(mesh) {
   if (!mesh.receiveShadow) return;
   for (const mat of [].concat(mesh.material || [])) {
     if (!mat.isMeshStandardMaterial || receivers.has(mat)) continue;
     receivers.add(mat);
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-    mat.customProgramCacheKey = () => key + ":shadowRanges";
+    mat.customProgramCacheKey = () => key + (stadium ? ":stadiumRanges" : ":shadowRanges");
     mat.onBeforeCompile = function(shader, renderer) {
       compile.call(this, shader, renderer);
+      if(stadium) {
+        Object.assign(shader.uniforms,circuitLight);
+        shader.fragmentShader = circuitGLSL+"\n"+shader.fragmentShader
+          .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+            reflectedLight.indirectDiffuse += material.diffuseColor*workLight(receiverPoint,normal*mat3(viewMatrix));
+          `);
+      }
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL)
-        .replace("#include <lights_fragment_begin>", lighting)
+        .replace("#include <lights_fragment_begin>", stadium ?
+          "vec3 receiverPoint=cameraPosition-vViewPosition*mat3(viewMatrix);\n"+dayLighting : lighting)
         .replace(/getShadow\(directionalShadowMap\[0\], directionalLightShadows\[0\][^)]*\)/, "trackShadow()");
     };
   }

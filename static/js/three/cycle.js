@@ -15,12 +15,9 @@ export function sunAt(seconds) {
   return {x,y,z,day,dusk,direct,lamps};
 }
 
-// One sky pass through the whole cycle. Project onto two cloud decks,
-// integrate the low sun along their edges and fade to a cool night sky.
-// The optical depth of a long path to the horizon reddens direct light.
-export const skyGLSL=`
-  uniform vec3 solar;
-  uniform float skyDay, twilight, cloudCover, skyTime;
+// Share the lower frequencies of the visible deck with its ground shadow.
+// One unit on the cloud plane represents 640 m in world space.
+export const cloudGLSL=`
   float skyHash(vec2 p) {
     vec3 q=fract(p.xyx*vec3(0.1031,0.1030,0.0973));
     q+=dot(q,q.yzx+33.33);
@@ -32,6 +29,15 @@ export const skyGLSL=`
     return mix(mix(skyHash(i),skyHash(i+vec2(1,0)),f.x),
                mix(skyHash(i+vec2(0,1)),skyHash(i+1.0),f.x),f.y);
   }
+`;
+
+// One sky pass through the whole cycle. Project onto two cloud decks,
+// integrate the low sun along their edges and fade to a cool night sky.
+// The optical depth of a long path to the horizon reddens direct light.
+export const skyGLSL=`
+  uniform vec3 solar;
+  uniform float skyDay, twilight, cloudCover, skyTime;
+  ${cloudGLSL}
   float deck(vec2 p) {
     float sum=0.0, a=0.52;
     for (int j=0;j<5;j++) {
@@ -61,7 +67,7 @@ export const skyGLSL=`
     float disc=1.0-smoothstep(0.009-edge,0.009+edge,r);
     sky+=sunlight*direct*(24.0*disc+4.5*exp(-r*36.0)+0.78*exp(-r*4.3));
     if (h>0.0) {
-      vec2 p=d.xz/(h+0.105);
+      vec2 p=d.xz/(h+0.105)+cameraPosition.xz/640.0;
       // Periodic wind avoids a jump when the cycle rolls over.
       vec2 wind=vec2(sin(skyTime),cos(skyTime));
       vec2 uv=p*vec2(1.2,1.68)+wind*1.27;

@@ -887,6 +887,13 @@ function buildCircuit() {
       poles.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z)); flags.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z));
       flags.setColorAt(i, col.set(fc[i % fc.length]));
     });
+    // Give the cloth its own waving silhouette. Sharing r160's default
+    // depth material with the pit equipment can force a synchronous
+    // program change on the first frame entering the garages.
+    const flagDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+    flagDepth.onBeforeCompile = flagMat.onBeforeCompile;
+    flags.customDepthMaterial = flagDepth;
+    flagMat.addEventListener("dispose", () => flagDepth.dispose());
     flags.castShadow = true; poles.computeBoundingSphere(); flags.computeBoundingSphere(); flags.frustumCulled = false;
     scene.add(poles, flags);
   }
@@ -2867,15 +2874,20 @@ function resizeView(adaptiveRatio) {
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
   camera.aspect = r.width / r.height;
   camera.updateProjectionMatrix();
-  if (drawWidth === width && drawHeight === height && drawRatio === ratio) return;
-  const ratioChanged = drawRatio !== ratio;
-  drawWidth = width; drawHeight = height; drawRatio = ratio;
   const output = broadcast && !gfx.uhd ? gov.max : ratio;
-  renderer.setDrawingBufferSize(width, height, output);
+  const resized = drawWidth !== width || drawHeight !== height;
+  const outputChanged = resized || renderer.getPixelRatio() !== output;
+  const ratioChanged = drawRatio !== ratio;
+  if (!outputChanged && !ratioChanged) return;
+  drawWidth = width; drawHeight = height; drawRatio = ratio;
+  // Assigning canvas.width/height clears the drawing buffer even when
+  // the dimensions haven't changed. Keep presentation stable while the
+  // governor resizes just the render targets.
+  if (outputChanged) renderer.setDrawingBufferSize(width, height, output);
   // Set the smaller multiplier first to avoid allocating an intermediate
   // 4K target at the previous high-DPI scale.
   if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
-  composer.setSize(width, height);
+  if (resized) composer.setSize(width, height);
   if (ratioChanged && !gfx.uhd) composer.setPixelRatio(ratio);
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }

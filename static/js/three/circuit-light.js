@@ -2,13 +2,24 @@
 // The hyper renderer is also used outside Broadcast, where these stay off.
 import * as THREE from "three";
 import { cloudGLSL } from "./cycle.js";
+import { bakeIrradiance, diffuseFieldGLSL } from "./irradiance.js";
 
 export const circuitLight = {
   probeLight:{value:new THREE.Vector3()},
   cloudPlane:{value:new THREE.Vector4()},
   workLine:{value:new THREE.Vector4()},
   workSize:{value:new THREE.Vector3()},
+  groundFlux:{value:new THREE.Vector3()},
+  fieldSpace:{value:new THREE.Vector4()},
+  fieldMap:{value:null},
 };
+
+export function lightCircuit(track,bounds,sections,crowns,low) {
+  const {map,transform}=bakeIrradiance(track,bounds,sections,crowns,low);
+  circuitLight.fieldMap.value?.dispose();
+  circuitLight.fieldMap.value=map;
+  circuitLight.fieldSpace.value.copy(transform);
+}
 
 export function lightBoxes(boxes=[]) {
   const a=boxes[0], b=boxes.at(-1), u=circuitLight;
@@ -26,6 +37,7 @@ export function moveClouds(sun,angle,cover) {
   const {x,y,z,direct,day}=sun;
   const light=day*(1-0.48*cover), warm=sun.dusk*(1-0.62*cover);
   circuitLight.probeLight.value.set(0.18+1.18*light+0.32*warm,0.20+1.16*light,0.26+1.06*light);
+  circuitLight.groundFlux.value.set(0.08+1.02*light+0.24*warm,0.1+0.94*light,0.15+0.9*light);
   const altitude=Math.max(0,y)+0.105;
   circuitLight.cloudPlane.value.set(
     x*1.2/altitude+Math.sin(angle)*1.27,
@@ -38,6 +50,7 @@ export function moveClouds(sun,angle,cover) {
 
 export const circuitGLSL=`
   ${cloudGLSL}
+  ${diffuseFieldGLSL}
   #define PITWALL_WORK_LINE
   uniform vec4 cloudPlane, workLine;
   uniform vec3 workSize;

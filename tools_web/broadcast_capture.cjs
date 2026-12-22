@@ -1,0 +1,143 @@
+// Capture the canvas before the HUD is composited. Use only against a local
+// server. No time, selection or weather switches are shipped with the app.
+const {chromium}=require("playwright");
+const fs=require("node:fs");
+const path=require("node:path");
+const assert=require("node:assert/strict");
+const arg=(name,def)=>process.argv.slice(2).find(a=>a.startsWith("--"+name+"="))?.slice(name.length+3)??def;
+const port=Number(arg("port",8195)), width=Number(arg("width",1536)), height=Math.round(width*9/16);
+const level=arg("level","high"), count=Number(arg("frames",1)), fps=Number(arg("fps",30));
+const directory=path.resolve(arg("out","captures"));
+const replay=path.resolve(arg("replay",path.join(__dirname,"../static/fixtures/pit-replay.json")));
+const data=JSON.parse(fs.readFileSync(replay,"utf8"));
+const grid=data.frames[0].c.every(row=>row[data.fields.indexOf("v")]===0);
+const wet=data.frames[0].wx[1]>0;
+const defaults=grid?["grid","profile","diffuser","pole"]:wet?["night","storm","box","wide"]:
+  ["trackside","pack","side","front","tcam","chase","dusk"];
+// Camera, car, shared clock in seconds, replay offset, optional fixed
+// calibration station [forward, height, right, vertical FOV] in grid metres.
+const angles={
+  grid:["tv",2,600,1.5,[15,1.23,15,11.6]], profile:["tv",2,600,1.5,[2,1.35,15,14]],
+  diffuser:["tv",2,600,1.5,[-12,1.25,15,12]], pole:["tv",39,600,1.5],
+  suspension:["tv",2,600,1.5,[9,0.78,7,8.6,1.56,0.35]],
+  trackside:["tv",5,615,5.7],pack:["tv",1,584,1.8],side:["tv",3,540,12.9],
+  front:["tv",2,485,10],tcam:["tcam",1,595,2.2],chase:["chase",5,615,12.3],
+  onboard:["tcam",9,614,8.1],group:["tv",2,640,18.3],dusk:["tv",1,879,4.8],
+  night:["tv",3,4,0.9],storm:["tcam",1,4,1.42],box:["auto",1,4,8.45],wide:["auto",15,4,16.65],
+  ...JSON.parse(arg("angles","{}")),
+};
+const shots=arg("shots",defaults.join(",")).split(",");
+assert.ok([width,fps,count,port].every(n=>Number.isInteger(n)&&n>0));
+assert.ok(["low","medium","high","auto"].includes(level));
+assert.ok(data.frames.length>1);
+const duration=data.frames.at(-1).t-data.frames[0].t;
+for(const name of shots){
+  assert.ok(/^[\w-]+$/.test(name)&&Object.hasOwn(angles,name),"Unknown shot "+name);
+  assert.ok(angles[name][3]+(count-1)/fps<=duration,"Clip would run beyond the replay");
+}
+fs.mkdirSync(directory,{recursive:true});
+
+async function capture(browser) {
+  const page=await browser.newPage({viewport:{width,height}});
+  page.setDefaultTimeout(90000);
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("console",m=>{if(/GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID/i.test(m.text()))
+    errors.push(m.text());});
+  page.on("response",r=>{if(r.status()>=400 && /\.(webp|glb|js|bin|wasm|png|hdr)$/.test(r.url()))errors.push(r.url());});
+  await page.addInitScript(level=>{
+    localStorage.pw_consent=JSON.stringify({v:1,media:false,analytics:false});
+    localStorage.pw_gfx=JSON.stringify({level});
+    localStorage.pw_quality="high";
+    // Park only the 3D loop. Other UI callbacks continue to use browser RAF.
+    const next=window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame=fn=>{
+      if(window.captureStep===fn)return 0;
+      if(fn.name==="loop"&&fn.toString().includes("composer.render()")&&window.pauseScene){
+        window.captureStep=fn;
+        return 0;
+      }
+      return next(fn);
+    };
+  },level);
+  await page.route("**/fixtures/pit-replay.json",r=>r.fulfill({path:replay,contentType:"application/json"}));
+  await page.route("**/js/pit-replay.js",async r=>{
+    const original=await (await r.fetch()).text();
+    const cue="  setTrack(data.track);";
+    assert.ok(original.includes(cue),"Update the capture cue in playPitReplay");
+    await r.fulfill({contentType:"application/javascript",body:original.replace(cue,
+      cue+"\n  window.archive=frames; ingest(structuredClone(frames[0])); return;")});
+  });
+  await page.goto("http://127.0.0.1:"+port+"/?broadcast=pit");
+  await page.waitForFunction(()=>window.archive && window.v3?.temporal?.frame>50 && v3.cars.size===22 &&
+    Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length||m.lodMeshes?.[1].length));
+  await page.evaluate(()=>{window.pauseScene=true;});
+  await page.waitForFunction(()=>!!window.captureStep);
+  await page.evaluate(async fps=>{
+    const {S,select,ingest}=await import("/js/store.js");
+    const sunlight=v3.rig.update, liveTV=v3.trackside;
+    let now=performance.now(), index, driver;
+    performance.now=()=>now;
+    window.prepare=([shot,id,seconds,offset,station])=>{
+      driver=id;
+      v3.rig.update=(_, ...args)=>sunlight(seconds,...args);
+      v3.setCam(shot);
+      select(id,shot==="auto"?"director":"user");
+      if(shot==="auto")S.locked=null;
+      v3.mbLast=null;
+      v3.trackside=station ? (car,cars,pos)=>{
+        const [x,h,z,fov,aimX=0,aimY=0.57]=station;
+        return {station:pos.clone().set(pos.x+x,h,pos.z+z),target:pos.clone().set(pos.x+aimX,aimY,pos.z),fov};
+      } : liveTV;
+      index=0;
+      while(index<archive.length && archive[index].t<archive[0].t+offset-2)index++;
+      S.snaps.length=0;
+      S.clock.init=false;
+      S.opts.labels=false;
+    };
+    window.draw=(at,save)=>{
+      now+=1000/fps;
+      const t=archive[0].t+at;
+      while(index<archive.length&&archive[index].t<=t+S.netDelay)ingest(structuredClone(archive[index++]));
+      if(S.selected!==driver)select(driver,"user");
+      S.clock.rate=1;
+      S.clock.offset=t+S.netDelay-now/1000;
+      v3.gov.at=now;
+      captureStep(now);
+      if(!save)return;
+      const {camera,renderer,composer}=v3.gfx;
+      const c=v3.frameCar,canvas=renderer.domElement;
+      return {time:t,id:c.id,shot:v3.audioShot,speed:c.v,fov:camera.fov,eye:camera.position.toArray(),
+        target:[c.x,0,-c.y],internal:[composer.readBuffer.width,composer.readBuffer.height],
+        output:[canvas.width,canvas.height],cars:v3.cars.size,
+        pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1]};
+    };
+  },fps);
+  for(const name of shots){
+    const options=angles[name];
+    await page.evaluate(opt=>{
+      prepare(opt);
+      for(let i=-24;i<0;i++)draw(Math.max(0,opt[3]+i/30),false);
+    },options);
+    const folder=count>1?path.join(directory,name):directory;
+    fs.mkdirSync(folder,{recursive:true});
+    const frames=[];
+    for(let n=0;n<count;n++) {
+      const {pixels,...meta}=await page.evaluate(t=>draw(t,true),options[3]+n/fps);
+      assert.equal(meta.cars,22);
+      assert.equal(meta.id,options[1]);
+      const filename=(count===1?name:String(n).padStart(4,"0"))+".jpg";
+      fs.writeFileSync(path.join(folder,filename),Buffer.from(pixels,"base64"));
+      frames.push(meta);
+    }
+    console.log(name,frames[0].shot,frames[0].id,frames[0].speed,frames[0].internal,frames[0].output);
+    fs.writeFileSync(path.join(directory,name+".json"),JSON.stringify({
+      race:data.race,chunk:data.chunk,track:data.track.name,level,fps,options,frames,
+    },null,2)+"\n");
+  }
+  assert.deepEqual(errors.slice(0,5),[]);
+}
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome",args:["--enable-gpu","--mute-audio"]});
+  try{await capture(browser);}finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

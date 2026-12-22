@@ -2,6 +2,7 @@
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
 import { moveClouds } from "./circuit-light.js";
+export { lightCircuit } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
@@ -125,15 +126,18 @@ export function lighting(renderer, scene) {
     sun.y=Math.max(0.035,sun.y);
     sun.normalize();
     key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
-    key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover);
+    // Direct normal irradiance relative to the diffuse dome. Near noon
+    // a sunlit 18% card should read about 2 stops above open shade.
+    const clear=direct*(1-cover)*smooth(y,0.08,0.54);
+    key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover)+2.52*clear;
     hemi.color.setRGB(0.62+0.13*day,0.74,1.0).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
-    hemi.intensity=0.44+day*(0.67+0.56*cover);
+    hemi.intensity=0.44+day*(0.67+0.56*cover)-0.31*clear;
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(1+1.65*cover),0.0037*cover);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
-    renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover);
+    renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover)-0.122*clear;
     reflections.update(state,cover);
     world.environmentIntensity=1-day*0.09;
     return state;

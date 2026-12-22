@@ -706,7 +706,10 @@ function buildCircuit() {
     const crowns=broadcast ? [] : null;
     v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
-    if (broadcast) v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
+    if (broadcast) {
+      v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
+      broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE);
+    }
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -913,7 +916,9 @@ class RacePass extends RenderPass {
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
-    if (!gfx.ao) return;
+    // Broadcast resolves occlusion and indirect light together from the
+    // original HDR scene before temporal antialiasing.
+    if (!gfx.ao || (broadcast && this.target.depthTexture)) return;
     const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
     // Only the geometry pass needs depth. AO and denoising read it as a texture.
     if (hyper) ao.gtaoRenderTarget.depthBuffer = ao.pdRenderTarget.depthBuffer = false;
@@ -991,7 +996,8 @@ function build() {
       v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
     }
     if (MOBILE && !broadcast) composer.addPass(v3.mb);
-    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME, v3.mist?.texture, v3.motion));
+    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME,
+      v3.mist?.texture, v3.motion, !!broadcast && gfx.ao));
   }
   if (gfx.bloom) {
     v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),0.18,0.35,1.25);

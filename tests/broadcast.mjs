@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
+import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { catchFence } from "./catch-fence.js";
@@ -26,6 +27,22 @@ import { equipment, jackSwing, stopPlan } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
+{
+  const bounds={minx:-75,maxx:75,miny:-75,maxy:75,span:150};
+  const layout={centerline:[[0,0]],half_width:7.5};
+  const canopy=[12,0,6,18];
+  for(const low of [false,true]) {
+    const {map,transform:v}=bakeIrradiance(layout,bounds,[],canopy,low);
+    const {data,width,height}=map.image;
+    const pixel=(x,z)=>4*(Math.floor((x-v.x)*v.z*width)+width*Math.floor((z-v.y)*v.w*height));
+    const centre=pixel(0,0),open=pixel(-65,62);
+    assert.equal(data[centre+3],0,"the racing surface returns neutral light");
+    assert.equal(data[open+3],255,"the verge returns green light");
+    assert.ok(data[centre]<128,"the open hemisphere leans away from the tree");
+    assert.ok(data[centre+2]<data[open+2],"the crown intercepts light above the track");
+    map.dispose();
+  }
+}
 assert.equal(CYCLE_SECONDS,1200);
 assert.equal(sunAt(0).lamps,1);
 assert.equal(sunAt(300).dusk,1);

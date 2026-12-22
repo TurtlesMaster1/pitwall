@@ -383,7 +383,7 @@ function buildCircuit() {
     diffuseColor.rgb *= g;`);
   if (hyper) grassMat.userData.tint = broadcast ? 0.44 : 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
-  v3.groundMat = grassMat;   // festive.js lays snow on it
+  v3.groundMat = broadcast.markTrack(grassMat);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
@@ -667,6 +667,9 @@ function buildCircuit() {
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
       clumps: !!broadcast, width: broadcast ? 0.73 : hyper ? 0.58 : 1, height: broadcast ? 0.58 : hyper ? 0.48 : 1 });
+    // A car running wide can straddle the verge. Blades between its
+    // wheels still belong to the ground, including in the wheel camera.
+    for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
     if (hyper) {
       v3.grass.U.uGain.value.set(1.07, 1.24);
       v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.44, 0.46, 0.45) : new THREE.Vector3(0.7, 0.84, 0.88));

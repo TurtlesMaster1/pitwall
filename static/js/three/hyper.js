@@ -368,6 +368,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
     source.shadow.needsUpdate = true;
   }
   return {
+    far:wide ? far : null,
     update(focus) {
       right.crossVectors(light.up,sun).normalize();
       up.crossVectors(sun,right);

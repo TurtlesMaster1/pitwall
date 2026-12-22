@@ -349,15 +349,9 @@ export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
 // A 15 cm texel in the outer shadow map cannot resolve the cockpit
 // instruments, separate wheel rims or suspension joints. Use the actual
 // flattened far silhouette in ONE depth draw, including team body shape.
-// Keep the articulated rig in both shadow maps for close cars and pit work.
+// Keep the articulated rig for close cars and pit work in the inner map.
 const casters=new WeakMap();
-const shadowOnly=new THREE.ShaderMaterial({
-  colorWrite:false, depthWrite:false,
-  // Three uses a separate depth program when casting shadows. Clip this
-  // draw before rasterisation in colour, mirror and reflection views.
-  vertexShader:"void main(){gl_Position=vec4(2.,2.,2.,1.);}",
-  fragmentShader:"void main(){gl_FragColor=vec4(0.);}",
-});
+const shadowOnly=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
 function silhouette(parts) {
   const key=parts.reduce((a,b)=>a.attributes.position.count>b.attributes.position.count?a:b);
   if(!casters.has(key)) {
@@ -377,19 +371,17 @@ function silhouette(parts) {
   return casters.get(key);
 }
 
-export function carShadows(m, k, selected, changed) {
+export function carShadows(m,k,selected,separation) {
   const far=m.lodMeshes[2];
-  const compact=!!far.length && (m.lod===2 || (!selected && m.lod===1 && k>(m.caster?.visible ? 5.4 : 7.2)));
-  if(!changed && compact===!!m.caster?.visible) return;
-  if(compact && !m.caster) {
+  m.smallShadow=m.lod===2 || (!selected && (separation>23 || (m.lod===1 && k>(m.smallShadow ? 5.4 : 7.2))));
+  if(far.length && !m.caster) {
     m.caster=new THREE.Mesh(silhouette(far.map(part=>part.geometry)),shadowOnly);
     m.caster.name="NOVA silhouette";
     m.caster.matrixAutoUpdate=false;
     m.caster.castShadow=true;
+    m.caster.visible=false;
     m.g.add(m.caster);
   }
-  if(m.caster) m.caster.visible=compact;
-  for(const mesh of m.lodMeshes[m.lod] || []) mesh.castShadow=!compact;
 }
 
 const q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);

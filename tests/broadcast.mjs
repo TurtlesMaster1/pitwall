@@ -18,6 +18,7 @@ import { applyRide, carDatum, supportBody } from "./ride.js";
 import { fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
+import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
 import { decodeReplay } from "../pit-replay.js";
@@ -549,6 +550,44 @@ for (const fps of [30, 60, 120]) {
 }
 for (const samples of rideSamples.slice(1))
   samples.forEach((value, i) => assert.ok(Math.abs(value - rideSamples[0][i]) < 1e-9));
+
+// The silhouette belongs exclusively to the appropriate depth pass. Verify
+// restoration on a render failure as well as when a mirror reuses depth.
+{
+  const world=new Scene(), lens=new PerspectiveCamera(), mirror=new PerspectiveCamera();
+  const car=smallShadow=>({hi:{visible:true},caster:{visible:false},smallShadow});
+  const field=[car(false),car(true),{hi:{visible:true}},car(true)];
+  field[3].hi.visible=false;
+  const near={shadow:{needsUpdate:true}}, far={shadow:{needsUpdate:true}};
+  let compactTrees=false,compactKit=false,fail=false;
+  const calls=[];
+  const state=()=>[compactTrees,compactKit,...field.map(c=>[c.hi.visible,!!c.caster?.visible])];
+  const initial=state();
+  const map={
+    enabled:true,autoUpdate:true,
+    render(lights,root,cam) {
+      assert.equal(this,map);
+      assert.equal(root,world);
+      calls.push([lights,cam,state()]);
+      if(fail && lights[0]===far) throw new Error("interrupted");
+    },
+  };
+  const v={cars:field,shadows:{far},trees:{secondary(on){compactTrees=on;}}};
+  shadowGeometry({shadowMap:map},world,lens,v,on=>{compactKit=on;});
+  map.render([near,far],world,mirror);
+  map.render([near,far],world,lens);
+  assert.deepEqual(calls[0],[[near,far],mirror,initial]);
+  assert.deepEqual(calls[1],[[near],lens,[false,true,[true,false],[false,true],[true,false],[false,false]]]);
+  assert.deepEqual(calls[2],[[far],lens,[true,true,[false,true],[false,true],[true,false],[false,false]]]);
+  assert.deepEqual(state(),initial);
+  fail=true;
+  assert.throws(()=>map.render([near,far],world,lens),/interrupted/);
+  assert.deepEqual(state(),initial);
+  far.shadow.needsUpdate=false;
+  map.render([near,far],world,lens);
+  assert.deepEqual(calls.at(-1),calls[1]);
+  assert.deepEqual(state(),initial);
+}
 
 // Small and large meshes must agree on the local pose and stay finite.
 const kit=equipment((geometry,material,count)=>({geometry,material,count,userData:{}}),4,68);

@@ -22,6 +22,7 @@ import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
 import { carDatum } from "./ride.js";
+import { shadowGeometry } from "./shadow-geometry.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
@@ -302,6 +303,7 @@ function buildLighting() {
   v3.camera = camera;   // the sound's listener (js/sound/index.js)
 
   setLighting();
+  shadowGeometry(renderer,scene,camera,v3,secondaryCrew);
 }
 
 // A single continuous rig avoids swapping shader programs at sunset.
@@ -1770,6 +1772,8 @@ function newCar(c) {
 }
 function syncCars(cars, dt) {
   const seen = new Set(), exposure = exposureSeconds();
+  const focus=cars.find(c=>c.id===S.selected);
+  const halfView=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
   for (const c of cars) {
     seen.add(c.id);
     let m = v3.cars.get(c.id);
@@ -1790,18 +1794,22 @@ function syncCars(cars, dt) {
     m.g.rotation.y = c.h;
     const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
-      const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      const k = camera.position.distanceTo(m.g.position)*halfView;
+      // On a telephoto shot, metres from the focus plane matter as well as
+      // projected size. Reserve the full rig for cars in the actual battle.
+      const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
-      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", MOBILE || (broadcast && !isSel && (BALANCED || k > 4)) ? 1 : 0);   // no helmet in the onboard camera's face
+      const mid=MOBILE || (!isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18)));
+      novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0);
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
           hyper.receiveShadows(mesh);
         }
       }
-      if(broadcast && gfx.shadows) carShadows(m,k,isSel,m.lod!==previousLod);
+      if(gfx.shadows) carShadows(m,k,isSel,separation);
       poseNova(m, c, dt);
       m.xrayK = Math.max(0, Math.min(1, (m.xrayK || 0) + (isSel && v3.xray ? dt : -dt) * 2.5));
       if (m.xrayK > 0 || m.inside) setXray(m, m.xrayK);

@@ -4,7 +4,7 @@ import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
-import { at, until, esc, cap, pct } from "./fmt.js";
+import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
 import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
@@ -124,7 +124,10 @@ function paintRaceBar() {
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
     parts.push(`<div class="hide-sm racebar__other"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
-  if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
+  const hold = divisionHold(r.next, now);
+  if (hold)
+    parts.push(`<div><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
+  else if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
   if (S.sample) parts.push(`<div><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");

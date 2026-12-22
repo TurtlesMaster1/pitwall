@@ -24,7 +24,7 @@ import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
 import { decodeReplay } from "../pit-replay.js";
-import { equipment, jackSwing, stopPlan } from "./pit-crew.js";
+import { carrierStep, equipment, jackSwing, stopPlan, wheelWork } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
@@ -233,6 +233,38 @@ assert.equal(stopPlan({text:"pit entry",t:90}),null);
 assert.equal(stopPlan({text:"a pit stop: no tyres, parked -0.04 m, repair  (2.9s)",t:1}).tyres,0);
 assert.equal(stopPlan({text:"b pit stop: 2 tyres hard, parked -0.06 m,  (2.0s)",t:1}).tyres,2);
 assert.equal(stopPlan({text:"b pit stop: medium → hard (9.5s)",t:1}).tyres,4);
+{
+  const timing={gunA:0.12,offA:0.42,offB:0.82,onA:0.8,onB:1.28,gunB:1.3,gunC:1.72};
+  for(let k=0;k<4;k++) {
+    const front=k<2,side=k%2?1:-1;
+    const axle=front?1.55:-2.05,span=front?0.8:0.78;
+    const wheel=[axle,side,front?1:-1,span];
+    const work=(role,s)=>wheelWork(role,k,wheel,0.46,s,-1,timing);
+    const hub=new Vector3(axle,0.46,span*side);
+    assert.ok(work("off",timing.offA).tyres[0].p.distanceTo(hub)<1e-6);
+    assert.ok(work("on",timing.onB-0.0001).tyres[0].p.distanceTo(hub)<1e-6);
+    assert.equal(work("off",timing.offA-0.001).tyres.length,0);
+    assert.equal(work("on",timing.onB).tyres.length,0);
+    const tool=work("gun",0.25).gun;
+    assert.ok(tool.spin && tool.dir===-side);
+    assert.ok(Math.abs(side*tool.p.z-0.419-span-(front?0.159:0.205))<0.006);
+    assert.ok(work("gun",0.83).gun.p.y>0.9);
+    for(let n=0;n<=150;n++)for(const role of ["gun","off","on"]) {
+      const {fig,tyres}=work(role,n/60);
+      const across=new Vector3(Math.sin(fig.yaw),0,Math.cos(fig.yaw));
+      if(fig.hands)assert.ok(fig.hands[1].clone().sub(fig.hands[0]).dot(across)>0);
+      if(tyres.length) {
+        for(const h of fig.hands) {
+          const grip=h.clone().sub(tyres[0].p);
+          assert.ok(Math.abs(Math.hypot(grip.x,grip.y)-0.36)<0.01);
+          assert.ok(Math.abs(grip.z)<(front?0.153:0.203));
+        }
+        const lifts=[-1,1].map(side=>carrierStep(fig,side,new Vector3()));
+        assert.ok(Math.min(...lifts)<1e-6 && Math.max(...lifts)<=1);
+      }
+    }
+  }
+}
 const carAt=t=>replay.find(f=>f.t>=t).cars.find(c=>c.id===15);
 assert.equal(carAt(service.t-0.5).st,"pit_in");
 assert.equal(carAt(service.t+0.15).tyre,"medium");

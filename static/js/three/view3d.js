@@ -1970,10 +1970,14 @@ function crewContact(x,z,yaw,length,width,strength) {
   put(crewGfx.footprint,patchPose,patchTone.setRGB(strength,0,0));
 }
 function twoBone(a, b, L1, L2, pole) {   // returns [joint, end] for a two-segment limb reaching from a toward b, bending toward pole
-  const dir = b.clone().sub(a); let d = dir.length(); dir.divideScalar(d || 1);
-  d = Math.min(d, L1 + L2 - 1e-3);
+  const dir = b.clone().sub(a); let d = dir.length();
+  if(d>1e-6)dir.divideScalar(d); else dir.set(0,-1,0);
+  d = THREE.MathUtils.clamp(d,Math.abs(L1-L2)+1e-3,L1+L2-1e-3);
   const x = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - x * x));
-  const perp = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  const perp = pole.clone().addScaledVector(dir, -pole.dot(dir));
+  if(perp.lengthSq()<1e-8)perp.set(1,0,0).cross(dir);
+  if(perp.lengthSq()<1e-8)perp.set(0,0,1);
+  perp.normalize();
   return [a.clone().addScaledVector(dir, x).addScaledVector(perp, h), a.clone().addScaledVector(dir, d)];
 }
 const yawTo = (fx, fz) => Math.atan2(-fz, fx);   // facing vector (box frame) -> rotation about y
@@ -2093,9 +2097,11 @@ function poseMan(man, f, suit) {
   for (const sd of [-1, 1]) {
     const n = sd === M.leftSign ? "L" : "R";
     const hip = boneB(man, "thigh" + n);
-    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) : 0;
     const foot = root.clone().addScaledVector(lat, sd*(0.12+0.079*crouch))
-      .addScaledVector(fwd,sd*stride+crouch*0.16).setY(M.ankle+floor+swing*0.092);
+      .addScaledVector(fwd,sd*stride+crouch*0.16);
+    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) :
+      f.step!=null ? service.carrierStep(f,sd,foot) : 0;
+    foot.y=M.ankle+floor+swing*0.092;
     const [knee, end] = twoBone(hip, foot, M.thigh, M.shin, fwd.clone().addScaledVector(lat, sd * 0.15));
     aim(man, "thigh" + n, knee.clone().sub(hip));
     aim(man, "shin" + n, end.clone().sub(knee));
@@ -2119,6 +2125,8 @@ function poseMan(man, f, suit) {
 function crewPose(role, k, s, D, rel, lift, swing) {
   const R = { tyres: [] };
   const relK = rel >= 0 ? ease(rel / 0.45) : 0;
+  if(service && (role==="gun" || role==="on" || role==="off"))
+    return service.wheelWork(role,k,WHEELS[k],HUB_Y+lift,s,rel,TL);
   if (role === "gun") {
     const [wx, sd, , hz] = WHEELS[k];
     const engaged = (s >= TL.gunA && s < TL.offA + 0.05) || (s >= TL.gunB && s < TL.gunC);
@@ -2164,6 +2172,7 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     R.jack = { p: cradle.clone().add(off), dir };
     R.fig = { x: handle.x + 0.55 + off.x, z: off.z, yaw: Math.PI, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up,
       hands: [handle.clone().add(V(0, 0, -0.2)).add(off), handle.clone().add(V(0, 0, 0.2)).add(off)] };
+    if(service) { R.fig.crouch+=0.14; R.fig.lean+=0.062; }
   } else if (role === "rjack") {
     const inK = seg(s, 0, 0.3), up = lift / LIFT, back = relK;
     const co=Math.cos(swing), si=Math.sin(swing);
@@ -2171,7 +2180,8 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     const dir=V(-co*Math.cos(a),Math.sin(a),si*Math.cos(a));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const wait = V(-4.6, 0, 2.6);
-    const home=V(handle.x-0.55*co-back*0.6,0,handle.z+(0.55+back*0.75)*si);
+    const grip=service?0.502:0.55;
+    const home=V(handle.x-grip*co-back*0.6,0,handle.z+(grip+back*0.75)*si);
     const p = wait.clone().lerp(home, inK);
     R.fig = { x: p.x, z: p.z, yaw: swing, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
     if (inK >= 1) {
@@ -2191,7 +2201,14 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     const sd = k, back = relK;
     R.fig = { x: -0.35, z: sd * (1.45 + 0.45 * back), yaw: yawTo(0, -sd), crouch: 0.3 * (1 - back), lean: 0.42 * (1 - back) };
     if (rel < 0) R.fig.hands = [V(-0.55, 0.74 + lift, sd * 0.72), V(-0.1, 0.74 + lift, sd * 0.72)];
+    if(service) {
+      R.fig.z=sd*(1.218+0.58*back);
+      R.fig.crouch=0.875*(1-back);
+      R.fig.lean=0.71*(1-back);
+      if(rel<0)R.fig.hands=[V(-0.481,0.535+lift,sd*0.574),V(-0.105,0.574+lift,sd*0.603)];
+    }
   }
+  if(service) service.handOrder(R.fig);
   return R;
 }
 

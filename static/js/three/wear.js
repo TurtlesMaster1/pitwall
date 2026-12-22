@@ -71,11 +71,17 @@ const haloTrim=`
     // Keep the upright and its two junctions in satin carbon.
     float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
     float angle=atan(-facing,pn.y);
-    float u=sign(p.z)*(0.094-arc)*463.0;
-    float v=sign(p.z)*(angle-0.69)*14.0;
-    if(abs(u)<117.0 && abs(v)<15.5) {
-      vec2 mark=vec2(p.z<0.0?256.0:768.0,18.0)+vec2(u,v);
-      vec4 decal=texture2D(livMap,mark/1024.0);
+    // Joint collars with a narrow anodised edge and exposed fasteners.
+    float band=abs(arc+0.22);
+    if (band<0.021) colour=vec3(0.027);
+    if (abs(band-0.02)<0.002) colour=vec3(0.32);
+    float screw=length(vec2(band,(angle-0.85)*0.036));
+    if(screw<0.006) colour=vec3(screw<0.003 ? 0.023 : 0.43);
+    float u=sign(p.z)*(0.067-arc)*1100.0;
+    float v=sign(p.z)*(angle-0.97)*31.0;
+    if(abs(u)<255.0 && abs(v)<30.0) {
+      vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
+      vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,128.0));
       colour=colour*(1.0-decal.a)+decal.rgb;
     }
     diffuseColor.rgb=mix(diffuseColor.rgb,colour,fade);
@@ -83,20 +89,22 @@ const haloTrim=`
   }
 `;
 
-export function bodySurface(shader, wear, stock) {
+export function bodySurface(shader, wear, print) {
+  shader.uniforms.chassisPrint = {value:print};
   shader.uniforms.transfer = {value:transferMap()};
   shader.uniforms.stint = wear;
-  if(stock) shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
+  shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
     .replace("#include <begin_vertex>", "#include <begin_vertex>\nbodyPoint=position;");
   shader.fragmentShader = `
     uniform sampler2D transfer;
     uniform vec4 stint;
-    ${stock ? "varying vec3 bodyPoint;" : ""}
+    uniform sampler2D chassisPrint;
+    varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
     #include <roughnessmap_fragment>
     vec3 panel = vLivP;
     vec3 pn = normalize(vLivN);
-    ${stock ? haloTrim : ""}
+    ${haloTrim}
     vec2 skin = vec2(panel.x+panel.z*0.28, panel.y+abs(panel.z)*0.8);
     float footprint = max(0.00001,length(fwidth(panel)));
     vec2 loc = skin+vec2(stint.w*1.61,stint.w);
@@ -140,13 +148,14 @@ export function bodySurface(shader, wear, stock) {
 
 // The underside of the front wing, endplates, mirror stalks and halo
 // are separate materials. Give these the same satin base and edge pickup.
-export function detailPanel(mat, wear, wet, wing) {
+export function detailPanel(mat, wear, wet, wing, print) {
   const coat = mat.isMeshPhysicalMaterial;
   mat.roughness = coat ? 0.53 : 0.56;
   mat.metalness = coat ? 0.04 : 0.14;
   mat.envMapIntensity = 0.73;
   if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
-  layer(mat, wing ? "aero" : "panel", shader=>{
+  layer(mat, print ? "flap" : wing ? "aero" : "panel", shader=>{
+    if (print) shader.uniforms.chassisPrint = {value:print};
     shader.uniforms.transfer = {value:transferMap()};
     shader.uniforms.stint = wear;
     shader.uniforms.panelWet = wet;
@@ -158,10 +167,18 @@ export function detailPanel(mat, wear, wet, wing) {
       uniform sampler2D transfer;
       uniform vec4 stint;
       uniform float panelWet;
+      ${print ? "uniform sampler2D chassisPrint;" : ""}
       ${wing ? "" : "varying vec3 panelPos;"}
     ` + shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 surfaceP = ${wing ? "vLivP" : "panelPos"};
+        ${print ? `
+        // Project in the rest pose so the print follows the moving flap.
+        if(surfaceP.x< -2.53 && abs(surfaceP.z)<0.60 && abs(surfaceP.y-1.006)<0.086) {
+          vec2 uv=vec2(0.5-surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
+          vec4 ink=texture2D(chassisPrint,uv);
+          diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
+        }` : ""}
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
         vec3 marks = texture2D(transfer,along*1.13).rgb;
         float proximity = 1.0-smoothstep(0.12,0.79,surfaceP.y);

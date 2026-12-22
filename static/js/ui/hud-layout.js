@@ -5,9 +5,9 @@ import { dragPanel, GRID } from "./hud-geometry.js";
 // broadcast's responsive defaults, including when the viewport changes.
 const KEY = "pw.hudLayout.v1";
 const panels = {
-  tower: { name: "Standings", x: 0, y: 0, width: [216, 480, 216], height: true },
-  card: { name: "Car", x: 100, y: 100, width: [284, 580, 284], height: true },
-  battle: { name: "Battle", x: 50, y: 100, width: [420, 780, 430], bottom: 80 },
+  tower: { name: "Standings", x: 0, y: 0, width: [216, 480, 238], height: true },
+  card: { name: "Car", x: 100, y: 100, width: [284, 580, 324], height: true },
+  battle: { name: "Battle", x: 50, y: 100, width: [420, 780, 458], bottom: 80 },
   top: { name: "Race alerts", x: 50, y: 0 },
   cam: { name: "Camera controls", x: 0, y: 100 },
 };

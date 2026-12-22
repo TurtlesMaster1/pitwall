@@ -21,7 +21,7 @@ export function raceTrim(car) {
   const number=String(car.num ?? (car.slot ?? 0)+1);
   const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
   const ink="#0d1219", white="#eceae2", alloy="#b0b6b8", signal="#ffc525";
-  const style = (Number(car.num) || Number(car.id) || 0)%3;
+  const style = Array.from(name).reduce((hash,c)=>(hash*31+c.charCodeAt(0))>>>0,0)%3;
   const line = [white,signal,"#d7e1e8"][style];
   const partner = ["VECTOR","APEX","NOVA"][style];
   function label(text,x,y,h,w,color=white,border=0,angle=0) {
@@ -54,16 +54,6 @@ export function raceTrim(car) {
     ctx.fillStyle=color;
     for(let i=-1;i<=1;i++) ctx.fillRect(i*w*1.56,-h/2,w,h);
     ctx.restore();
-  }
-  // The unused margin above the right flank carries a separate print
-  // for each curved arm of the halo. The stock body UVs stretch here.
-  for (const [x,text] of [[256,"PITWALL"],[768,partner]]) {
-    label(text,x,18,18,138,white);
-    bars(x-81,17,3.2,14,line);
-    ctx.fillStyle=white;
-    ctx.fillRect(x+75,11,16,2);
-    ctx.fillRect(x+75,16,14,2);
-    ctx.fillRect(x+75,21,11,2);
   }
   for(const side of [1,-1]) {
     ctx.save();
@@ -139,16 +129,48 @@ export function raceTrim(car) {
     label(partner,side*124,421,20,99,white);
     bars(side*85,-448,3.5,17,line);
   }
-  // The moving DRS flap samples its rest pose, including when open.
-  label(name,0,-479,27,146,white,1.2);
+  return prepTexture(new THREE.CanvasTexture(canvas));
+}
+
+// Two independent decal strips for the compound curves where the garage
+// projection stretches. One small texture per rig, shared with its DRS flap.
+function chassisPrint(car) {
+  const canvas=document.createElement("canvas");
+  canvas.width=512;
+  canvas.height=128;
+  const ctx=canvas.getContext("2d");
+  const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.lineJoin="round";
+  ctx.lineWidth=5;
+  ctx.strokeStyle="#11131a";
+  for (const [y,text] of [[32,"PITWALL"],[96,team]]) {
+    ctx.save();
+    ctx.translate(256,y);
+    ctx.font='italic 900 52px Arial, sans-serif';
+    ctx.scale(Math.min(1.65,358/ctx.measureText(text).width),1);
+    ctx.strokeText(text,0,2);
+    ctx.fillStyle="#f0f0eb";
+    ctx.fillText(text,0,2);
+    ctx.restore();
+    ctx.fillStyle=car.color || "#ffca33";
+    for (const x of [24,454]) {
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.transform(1,0,-0.32,1,0,0);
+      for(let i=0;i<3;i++) ctx.fillRect(i*12,-16,8,32);
+      ctx.restore();
+    }
+  }
   return prepTexture(new THREE.CanvasTexture(canvas));
 }
 
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-function weatherPaint(shader, noise, lights, wear, stock) {
-  bodySurface(shader,wear,stock);
+function weatherPaint(shader, noise, lights, wear, print) {
+  bodySurface(shader,wear,print);
   Object.assign(shader.uniforms,lights);
   shader.fragmentShader = noise + `
     uniform vec4 bankCenter[8];
@@ -402,16 +424,16 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
-  const stock=!!m.trim;
-  layer(mats.livery,stock?"satin-stock":"satin",shader=>{
+  m.print=chassisPrint(car);
+  layer(mats.livery,"satin",shader=>{
     if (!hyper) {
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,stock);
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
-  mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true);
+  mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null);
 
   if (m.trim) {
     // Keep bright complementary accents small on the default paint job.

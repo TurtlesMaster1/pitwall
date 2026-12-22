@@ -41,6 +41,18 @@ export function dragPanel({ rect, corner, scale, panel }, dx, dy, grid, viewport
   return changes;
 }
 
+// Reserve the top and bottom controls, selectors and both possible
+// footer lines. Beyond 24 px per driver, leave the track in view.
+export function timingPitch(height, count) {
+  return clamp(Math.floor((height - 276) / Math.max(22, count)), 17, 24);
+}
+
+// The 80 px battle strip sits above the camera controls. If the tower
+// reaches that space, put the strip alongside it instead.
+export function insetBattle(height, rows, pitch) {
+  return rows * pitch + 358 > height;
+}
+
 // Keep the leader and the neighbours of the camera car. Return original
 // indices so qualifying positions and intervals still refer to the full field.
 export function timingRows(count, selectedIndex, compact) {

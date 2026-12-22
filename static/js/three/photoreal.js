@@ -719,11 +719,16 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       g *= 1.0 - 0.24 * seam * (1.0 - smoothstep(12.0, 40.0, dcam));
       float rr = rb.r * mix(0.82, 1.12, vn(wp * 2.6));                                            // the telemetry racing line, never a clean stripe
       ${lanes ? "rr *= mix(0.62, 1.3, vn(vec2(sTr * 0.06, lat * 3.2))) * mix(0.85, 1.15, vn(vec2(sTr * 0.5, lat * 9.0)));   // laid down by tyres: streaks along the direction of travel" : ""}
-      g *= 1.0 - 0.56 * rr - 0.4 * rb.g;
+      // Resolve individual streaks only while a pixel is narrower than
+      // a tyre. Use the recorded brake marks as the centre of each wash.
+      float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
+      float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
+      float scuff=rb.g*(0.58+0.47*treadFade*(drag-0.5));
+      g *= max(0.16,1.0-0.62*rr-scuff);
       float offLine = 1.0 - clamp(rb.r * 2.0 + rb.g, 0.0, 1.0);
       g = mix(g, g * vec3(1.2, 1.14, 1.05), edgeZ * offLine * mix(0.5, 1.0, fbm(wp * 0.4 + 7.0)));   // dust and grit, warmer than the stone
       float marb = smoothstep(0.80, 0.93, vn(wp * 38.0)) * smoothstep(0.4, 0.8, fbm(wp * 0.8)) * offLine * (0.25 + 0.75 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.5 * marb * (1.0 - smoothstep(5.0, 16.0, dcam));
+      g *= 1.0 - 0.67 * marb * (1.0 - smoothstep(8.0, 23.0, dcam));
       float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
       g *= 1.0 - 0.6 * ck;
       // Wetness raises the waterline in fixed depressions. As the surface
@@ -1099,6 +1104,10 @@ export function makeMotionBlur(lens = false, motion) {
           v *= 1.0 - inside * zm;
         }`}
         float len = length(v);
+        #ifdef MAX_EXPOSURE_TAPS
+          vec2 origin = refractTrack(depth, world.xyz);
+          if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
+        #endif
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
         #else
@@ -1106,7 +1115,7 @@ export function makeMotionBlur(lens = false, motion) {
         #endif
         if (len > maxLen) v *= maxLen / len;
         #ifdef MAX_EXPOSURE_TAPS
-        gl_FragColor = vec4(expose(c.rgb, car, depth, v, disk), 1.0);
+        gl_FragColor = vec4(expose(origin, c.rgb, car, depth, v, disk), 1.0);
         #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;

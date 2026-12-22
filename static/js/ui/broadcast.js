@@ -7,9 +7,9 @@ import { finale } from "./finale.js";
 import { api, want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
-import { esc, lap, gap as fmtGap, countdown, kmh, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
+import { esc, lap, gap as fmtGap, countdown, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
-import { timingRows } from "./hud-geometry.js";
+import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
@@ -18,6 +18,7 @@ import { openFirstDrive, runGuest } from "./first-drive.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
+import { gearbox, RPM_MAX } from "../sound/model.js";
 import { attachSound, toggleSound, onSound, soundState, setSoundView } from "../sound/index.js";
 import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel.js";
 import { onGraphics, sceneMode } from "../graphics.js";
@@ -174,7 +175,7 @@ export async function mount(el) {
   let towerMode = "int", towerPicked = false, collapsed = false;
   try { collapsed = localStorage.getItem("pw_tower") === "focus"; } catch {}
   const rowEls = new Map(), flashes = new Map();
-  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
+  towerEl.innerHTML = `<div class="tower__race" id="twRace"></div><div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
   // The rain fixture has no signed-in team. Keep a picker outside the
   // configurable HUD so even a hidden timing tower can be recovered.
@@ -321,6 +322,11 @@ export async function mount(el) {
   // qualifying: the time that sets the grid (race/director.py lap_done), not the car's raw best lap, which also has
   // laps started after the flag or deleted for track limits. Practice: the best lap.
   const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
+  function runningOrder(s, inQ) {
+    const rows = s.cars.filter(c => c.pos != null).sort((a, b) => a.pos - b.pos);
+    if (inQ) rows.sort((a, b) => (qBest(a) ?? Infinity) - (qBest(b) ?? Infinity));
+    return rows;
+  }
   function gapHTML(c, i, rows, inQ) {
     if (c.retired) return C.chip("OUT", "alert");
     if (demo?.finished) return (c.owner === demo.owner ? demo.time : demo.rival).toFixed(3) + " s";
@@ -349,7 +355,7 @@ export async function mount(el) {
     loadGrid(s);
     if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
     if (twl.matches(":active")) return;
-    const pitch = innerHeight < 680 ? 18 : 20;
+    const pitch = timingPitch(innerHeight, s.cars.length);
     if (rowHeight !== pitch) {
       rowHeight = pitch;
       towerEl.style.setProperty("--row-height", pitch + "px");
@@ -357,15 +363,27 @@ export async function mount(el) {
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
-    const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-    if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));
+    const rows = runningOrder(s, inQ);
     const pair = battlePair(rows);
     const mine = new Set(myCars().map((c) => c.id));
-    const fastest = Math.min(...rows.map((c) => qBest(c) ?? 1e9));
+    const bestTime = c => inQ ? qBest(c) : c.best;
+    let fastest = Infinity;
+    for (const c of rows) {
+      const best = bestTime(c);
+      if (best > 0 && best < fastest) fastest = best;
+    }
     towerEl.hidden = false;
     towerEl.classList.toggle("tower--collapsed", collapsed);
     towerEl.classList.add("tower");
     const sc = s.sc && s.sc.on;
+    const race = $("twRace");
+    const distance = s.race?.laps_total;
+    const raceTitle = demo ? "Sprint" : PR ? "Practice" : inQ ? "Qualifying" : ph === "grid" ? "Starting grid" :
+      ph === "race" ? `Lap <b>${s.race?.lap || (rows[0]?.laps ?? 0) + 1}</b>${distance ? `<span>/ ${distance}</span>` : ""}` : "Classification";
+    const record = ph === "race" && Number.isFinite(fastest)
+      ? `<span class="tower__record" title="Fastest lap" aria-label="Fastest lap ${lap(fastest)}">${lap(fastest)}</span>` : "";
+    const heading = `<i class="tower__mark" aria-hidden="true"></i><strong>${raceTitle}</strong>${sc ? '<b class="tower__sc">SC</b>' : record}`;
+    if (race._h !== heading) { race.innerHTML = heading; race._h = heading; }
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
     const collapseBtn = `<button class="btn btn--icon" data-collapse aria-label="Focus standings on selected driver" aria-expanded="true" aria-controls="twl" title="Focus on selected driver (T)">${C.icon.chevronL}</button>`;
     const head = collapsed
@@ -382,13 +400,14 @@ export async function mount(el) {
     const indices = timingRows(rows.length, rows.findIndex(c => c.id === S.selected), collapsed);
     twl.style.height = indices.length * rowHeight + "px";
     twl.classList.toggle("tower__list--split", indices[1] > 1);
+    battleEl.classList.toggle("bc__battle--inset", insetBattle(innerHeight, indices.length, rowHeight));
     const seen = new Set(), now = performance.now();
     indices.forEach((i, slot) => {
       const c = rows[i];
       seen.add(c.id);
       const [o, n] = driverParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
-      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
+      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", bestTime(c) === fastest && (inQ || ph === "race") && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
@@ -452,7 +471,7 @@ export async function mount(el) {
     };
     battleEl.hidden = false;
     battleEl.innerHTML = `<div class="bt__h"><span class="label">Battle for P${held.pos}</span><span class="label faint">${secs > 60 ? Math.round(secs / 60) + " min" : Math.round(secs) + " s"}</span></div>
-      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "dropping back" : "holding"}</span></div>${side(held, true)}</div>`;
+      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "losing time" : "holding"}</span></div>${side(held, true)}</div>`;
   }
 
   // ---------------------------------------------------------------- selected-car card
@@ -517,33 +536,56 @@ export async function mount(el) {
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
     const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
     // speed trace for this lap (vs the last one), sampled by lap distance
-    if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
+    if (trace.id !== c.id) { trace.id = c.id; trace.gear = 0; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
     if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
     const progress = c.s / L;
     if (demo && trace.pts.at(-1)?.[0] > progress) { trace.prev = trace.pts; trace.pts = []; }
     if (c.s != null && (!demo || trace.pts.at(-1)?.[0] !== progress)) trace.pts.push([progress, c.v || 0]);
     if (trace.pts.length > 900) trace.pts.splice(0, 300);
-    const gear = kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44));
+    const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar : c;
+    const transmission = gearbox(live.v, live === c ? trace.gear : v3.cars.get(c.id)?.gear ?? trace.gear);
+    trace.gear = transmission.gear;
+    const gear = transmission.gear + 1;
+    const rpm = Math.round(transmission.rpm / 10) * 10;
+    const lit = Math.round(12 * Math.max(0, Math.min(1, (transmission.rpm / RPM_MAX - 0.74) / 0.254)));
+    const drs = live.drsOpen || live.drs > 40 ? "open" : live.drs_available ? "ready" : "closed";
+    const inQ = phase() === "quali" || PR;
+    const best = inQ ? qBest(c) : c.best;
+    const delta = best > 0 && c.last > 0 ? c.last - best : null;
     cardEl.style.setProperty("--team", c.color || "");
     cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
-    const top = Math.max(0, ...trace.pts.map((p) => p[1]));
-    const ahead = PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    let top = 0;
+    for (const point of trace.pts) top = Math.max(top, point[1]);
+    let position = c.pos;
+    let ahead = c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    if (inQ) {
+      const order = runningOrder(S.latest, true);
+      position = order.indexOf(c) + 1 || null;
+      const fastest = order.length && qBest(order[0]);
+      ahead = !best || !fastest ? "No time" : position === 1 ? "Fastest" : `+${(best - fastest).toFixed(3)} to P1`;
+    }
     const ers = c.ers != null && c.bat != null ? `${c.ers > 5 ? "DEPLOY" : c.ers < -5 ? "HARVEST" : "HOLD"}` : "";
     const setup = c.setup && typeof c.setup === "object" ? c.setup : null;
     const SU = [["downforce", "DF"], ["drag", "DRAG"], ["battery", "BATT"], ["tyres", "TYRE"], ["weight", "WGT"]];
     const mine = S.auth.user && c.owner === S.auth.user;
     // the lap it is on (c.laps counts the ones it has finished), out of the race distance when there is one
-    const rc = S.latest && S.latest.race, lapTot = !PR && rc && rc.laps_total > 0 ? rc.laps_total : 0;
+    const rc = S.latest && S.latest.race, lapTot = !inQ && rc && rc.laps_total > 0 ? rc.laps_total : 0;
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
-    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
+    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${position ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
-        <div class="cc__spd"><div><div class="cc__v">${speed(c.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
-          <div class="cc__gear">${gear}</div>
-          <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(c.best)}</b></span></div>
-          <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
+        <div class="cc__spd"><div><div class="cc__v">${speed(live.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
+          <div class="cc__gear" aria-label="Gear ${gear}">${gear}</div>
+          <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(best)}</b></span></div>
+          <div class="pedals" aria-label="Throttle ${pct(live.thr)}%, brake ${pct(live.brk)}%" title="Throttle ${pct(live.thr)}% · Brake ${pct(live.brk)}%"><span><i style="height:${pct(live.thr)}%"></i></span><span><i style="height:${pct(live.brk)}%"></i></span></div></div>
+        ${MOBILE.matches ? "" : `<div class="cc__engine">
+          <span title="Estimated from speed and the cockpit gearbox">${rpm.toLocaleString("en-US")} <small>RPM</small></span>
+          <span class="cc__lights" aria-hidden="true"><i style="clip-path:inset(0 ${100 - lit * 100 / 12}% 0 0)"></i></span>
+          <b class="cc__drs cc__drs--${drs}" title="DRS ${drs}" aria-label="DRS ${drs}">DRS</b>
+          ${delta == null ? "" : `<span title="Last lap compared with personal best">Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span>`}
+        </div>`}
         ${decisionPanel(c)}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
@@ -849,8 +891,7 @@ export async function mount(el) {
       html = g.map((r) => gridRowHTML(r, g[0] && g[0].time, racing, mine)).join("") + gridFoot();
     } else if (sheetTab === "standings") {
       const mine = new Set(myCars().map((c) => c.id)), inQ = phase(s) === "quali" || PR;
-      const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-      if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
+      const rows = runningOrder(s, inQ);
       html = rows.map((c, i) => {
         const [o, n] = driverParts(c);
         return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });

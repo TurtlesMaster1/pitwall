@@ -1651,6 +1651,7 @@ function discardCarParts(m) {
     m.body.material.dispose();
   }
   m.trim?.dispose();
+  m.print?.dispose();
 }
 // Distant cars subtend only a few pixels in the mirror atlas and the
 // rough road reflection. Reuse the streamed far model and the exact same
@@ -2727,6 +2728,9 @@ function loop(now) {
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
+  // The feed runs ahead of the interpolation buffer. Expose the camera
+  // car at presentation time for the instantaneous dashboard readings.
+  v3.frameCar = sel;
   place(sel, dt, cars);
   v3.paddock?.(cars,now/1000);
   v3.audience?.update(camera,canvas.height,sel);
@@ -2753,6 +2757,8 @@ function loop(now) {
     u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && v3.sun.direct ? v3.sun.direct * Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
     if (broadcast) {
+      const heat=shot === "tv" ? v3.sun.direct*(1-WX.cover.value)*(1-WX.wet) : 0;
+      v3.motion.uniforms.heat.value.set(heat,TIME.value);
       u.sensorTime.value = TIME.value;
       u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
       u.visor.value = v3.visor.texture;

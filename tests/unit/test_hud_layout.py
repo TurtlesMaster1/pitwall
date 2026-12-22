@@ -51,7 +51,16 @@ def test_compact_standings_follow_selected_car(tmp_path):
     shutil.copy(source, tmp_path / "geometry.mjs")
     subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
-import { timingRows } from "./geometry.mjs";
+import { insetBattle, timingPitch, timingRows } from "./geometry.mjs";
+
+for (const [height, cars, pitch, inset] of [
+  [650, 22, 17, true], [768, 22, 22, true], [917, 22, 24, false],
+  [917, 24, 24, true], [1080, 24, 24, false],
+]) {
+  assert.equal(timingPitch(height, cars), pitch);
+  assert.equal(insetBattle(height, cars, pitch), inset);
+  assert.equal(insetBattle(height, 6, pitch), false);
+}
 
 assert.deepEqual(timingRows(0, -1, true), []);
 assert.deepEqual(timingRows(4, 2, true), [0, 1, 2, 3]);

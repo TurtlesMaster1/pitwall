@@ -9,12 +9,56 @@ const clamp = THREE.MathUtils.clamp;
 const smooth = THREE.MathUtils.smoothstep;
 const fogColor = new THREE.Color(0.024, 0.033, 0.049);
 
+// PMREM filtering is linear. Encode the floodlights, sky and low horizon
+// separately in a single bake, then tint the filtered atlas when conditions
+// change. No cube captures or additional material samples during the race.
+function stadiumReflections(renderer, source) {
+  const atlas=new THREE.WebGLRenderTarget(source.width,source.height,{
+    type:source.texture.type,depthBuffer:false,generateMipmaps:false
+  });
+  atlas.texture.mapping=THREE.CubeUVReflectionMapping;
+  const lamps=new THREE.Color(), sky=new THREE.Color(), horizon=new THREE.Color();
+  const material=new THREE.ShaderMaterial({
+    uniforms:{weights:{value:source.texture},lamps:{value:lamps},sky:{value:sky},horizon:{value:horizon}},
+    vertexShader:`varying vec2 coord;
+      void main(){ coord=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+    fragmentShader:`uniform sampler2D weights;
+      uniform vec3 lamps, sky, horizon;
+      varying vec2 coord;
+      void main(){
+        vec3 w=texture2D(weights,coord).rgb;
+        gl_FragColor=vec4(lamps*w.r+sky*w.g+horizon*w.b,1.0);
+      }`,
+    depthTest:false,depthWrite:false
+  });
+  const camera=new THREE.Camera(), quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
+  quad.frustumCulled=false;
+  let last;
+  const update=(sun,cover)=>{
+    const {day,dusk,lamps:power}=sun;
+    if(last && Math.max(Math.abs(power-last.power),Math.abs(day-last.day),
+        Math.abs(dusk-last.dusk),Math.abs(cover-last.cover))<0.006) return;
+    last={power,day,dusk,cover};
+    lamps.setRGB(1,0.97,0.92).multiplyScalar(power);
+    sky.setRGB(0.11+0.15*day,0.14+0.31*day,0.19+0.57*day);
+    sky.lerp(overcast,day*cover*0.85);
+    horizon.setRGB(0.32+0.57*day,0.37+0.64*day,0.45+0.74*day);
+    horizon.lerp(overcast,day*cover*0.68).lerp(sunset,dusk*(0.85-0.55*cover));
+    const prior=renderer.getRenderTarget();
+    renderer.setRenderTarget(atlas);
+    renderer.render(quad,camera);
+    renderer.setRenderTarget(prior);
+  };
+  const sunset=new THREE.Color(1.39,0.51,0.20), overcast=new THREE.Color(0.35,0.395,0.454);
+  return {update,texture:atlas.texture};
+}
+
 export function lighting(renderer, scene) {
   // Pre-filter a synthetic stadium panorama once. Narrow banks of lamps catch
   // the clearcoat even when their geometry is outside the planar reflection.
   const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { probe: { value: true }, horizon: { value: fogColor },
+    uniforms: { probe: { value: true },
       solar:{value:new THREE.Vector3()},skyDay:{value:0},twilight:{value:0},
       cloudCover:{value:0},skyTime:{value:0} },
     vertexShader: `
@@ -26,18 +70,20 @@ export function lighting(renderer, scene) {
     fragmentShader: `
       ${skyGLSL}
       uniform bool probe;
-      uniform vec3 horizon;
       varying vec3 dir;
       void main() {
         vec3 d = normalize(dir);
-        vec3 light = mix(horizon, vec3(0.002,0.003,0.007), smoothstep(0.0,0.42,d.y));
+        vec3 light=vec3(0.0);
         if (probe) {
-          float a = atan(d.x, d.z);
-          float row = abs(fract(a * 2.54648 + 0.5) - 0.5);
-          float h = d.y - 0.39 - 0.14 * sin(floor(a * 2.54648 + 0.5) * 3.0);
-          light += vec3(1.0,0.97,0.92) * 9.5 * (1.0-smoothstep(0.08,0.12,row)) * exp(-h*h*2600.0);
-          light += vec3(0.32,0.37,0.45) * exp(-abs(d.y)*16.0);
-          light += vec3(0.11,0.14,0.19) * smoothstep(0.0,0.6,d.y);
+          float a=atan(d.x,d.z);
+          float row=abs(fract(a*2.54648+0.5)-0.5);
+          float h=d.y-0.39-0.14*sin(floor(a*2.54648+0.5)*3.0);
+          light.r=9.5*(1.0-smoothstep(0.08,0.12,row))*exp(-h*h*2600.0);
+          // Sky broken up by the roofs of stands, trees and narrow uprights.
+          float roof=0.028+0.11*skyHash(vec2(floor(a*7.0),3.0));
+          float openSky=smoothstep(roof-0.015,roof+0.012,d.y);
+          light.g=0.045+smoothstep(0.0,0.6,d.y)*openSky;
+          light.b=0.038+exp(-abs(d.y)*8.5)*(0.12+0.88*openSky);
         }
         gl_FragColor = vec4(probe ? light : firmament(d),1.0);
       }`,
@@ -45,7 +91,8 @@ export function lighting(renderer, scene) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const studio = new THREE.Scene();
   studio.add(sky);
-  scene.environment = pmrem.fromScene(studio, 0, 0.1, 1000).texture;
+  const reflections=stadiumReflections(renderer,pmrem.fromScene(studio, 0, 0.1, 1000));
+  scene.environment=reflections.texture;
   pmrem.dispose();
   sky.material.uniforms.probe.value = false;
   sky.frustumCulled = false;
@@ -85,7 +132,8 @@ export function lighting(renderer, scene) {
     const haze=Math.hypot(baseFog*(1+1.65*cover),0.0037*cover);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
     renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover);
-    world.environmentIntensity=1+day*0.38;
+    reflections.update(state,cover);
+    world.environmentIntensity=1-day*0.09;
     return state;
   }
   return { sky, hemi, key, update };
@@ -126,7 +174,9 @@ function buildMasts(scene, track, offset, clearOf) {
     if (track.s[i] < next) continue;
     const [x, y] = offset(track.centerline, i, side * (track.wall + 1.5));
     if (clearOf(x, y, track.wall - 1)) {
-      positions.push({ pos: new THREE.Vector3(x, 14.5, -y), yaw: track.heading[i] + (side < 0 ? Math.PI : 0) });
+      // Taller poles on the main straight, with consistent heights by sector.
+      const height=track.s[i]<300 ? 16.75 : 14.25+1.35*Math.sin(track.s[i]*0.013);
+      positions.push({ pos: new THREE.Vector3(x, height, -y), yaw: track.heading[i] + (side < 0 ? Math.PI : 0) });
     }
     side *= -1;
     next += 24;
@@ -136,6 +186,8 @@ function buildMasts(scene, track, offset, clearOf) {
   const metal = new THREE.MeshStandardMaterial({ color: 0x53606d, roughness: 0.48, metalness: 0.55 });
   const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.095, 0.23, 14.5, 8), metal, count);
   const bank = new THREE.InstancedMesh(new THREE.BoxGeometry(4.45, 1.26, 0.24), metal, count);
+  // Ribbed heat sinks, mounting rail and the two angled support arms.
+  const frame=new THREE.InstancedMesh(new THREE.BoxGeometry(),metal,count*9);
   const bulbs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.66, 0.49, 0.09),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(28, 27, 25) }), count * 12);
   const glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial(floodShader), count);
@@ -143,15 +195,23 @@ function buildMasts(scene, track, offset, clearOf) {
   glow.userData.noAO = true;
   const base = new THREE.Matrix4(), m = new THREE.Matrix4();
   positions.forEach(({ pos, yaw }, i) => {
-    pole.setMatrixAt(i, m.makeTranslation(pos.x, pos.y / 2, pos.z));
+    pole.setMatrixAt(i, m.makeScale(1,pos.y/14.5,1).setPosition(pos.x,pos.y/2,pos.z));
     base.makeRotationY(yaw).multiply(m.makeRotationX(0.56)).setPosition(pos);
     bank.setMatrixAt(i, base);
+    frame.setMatrixAt(9*i,m.makeScale(4.1,0.13,0.13).setPosition(0,-0.05,-0.27).premultiply(base));
+    for(let j=0;j<6;j++){
+      frame.setMatrixAt(9*i+j+1,m.makeScale(0.52,1.09,0.13).setPosition((j-2.5)*0.72,0,-0.18).premultiply(base));
+    }
+    for(const s of [-1,1]){
+      m.makeRotationZ(-s*0.92).scale(new THREE.Vector3(0.09,1.98,0.09)).setPosition(s*0.81,-0.62,-0.23);
+      frame.setMatrixAt(9*i+(s<0?7:8),m.premultiply(base));
+    }
     glow.setMatrixAt(i, m.makeTranslation(0,0,0.25).premultiply(base));
     for (let j = 0; j < 12; j++) {
       bulbs.setMatrixAt(12*i+j, m.makeTranslation((j%6-2.5)*0.72, j<6 ? 0.29 : -0.29, 0.16).premultiply(base));
     }
   });
-  scene.add(pole, bank, bulbs, glow);
+  scene.add(pole, bank, frame, bulbs, glow);
   return { positions, bulbs, glow };
 }
 
@@ -285,7 +345,7 @@ export function markTrack(material) {
 export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
-  const uniforms = { carNow: { value: current }, carThen: { value: previous } };
+  const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
   let last = new Map();
   return {
     uniforms, shutter, maxTaps: mobile ? 14 : 32,
@@ -328,7 +388,18 @@ export function motion(mobile = false) {
 // every background depth sweeps through the same angle. Rejecting the
 // foreground there would keep each tree, spectator and railing razor sharp.
 const shutter = `
-  vec3 expose(vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
+  // Heat refraction grows with the path length close to hot tarmac.
+  // Offset the exposure samples together, leaving temporal history stable.
+  uniform vec2 heat;
+  vec2 refractTrack(float depth, vec3 world) {
+    if(!tripod || heat.x<0.001 || depth<42.0 || abs(world.y)>5.0) return vUv;
+    float strength=heat.x*smoothstep(42.0,155.0,depth)*(1.0-smoothstep(0.2,5.0,abs(world.y)));
+    vec2 p=world.xz*vec2(4.7,5.3);
+    float wave=sin(p.x+heat.y*5.0+sin(p.y+heat.y*2.8));
+    wave+=0.53*sin(p.y*2.5-heat.y*8.2+world.y*6.7);
+    return vUv+strength*vec2(0.00021*sin(p.y+heat.y*4.0),0.00105*wave);
+  }
+  vec3 expose(vec2 origin, vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
     vec2 pixels = vec2(textureSize(tDiffuse, 0));
     float span = length(velocity * pixels);
     float radius = disk.y * pixels.y;
@@ -342,7 +413,7 @@ const shutter = `
     for (int i = 0; i < MAX_EXPOSURE_TAPS; i++) {
       if (float(i) >= taps) break;
       float at = (float(i) + xi) / taps;
-      vec2 q = vUv + velocity * (at - 0.5);
+      vec2 q = origin + velocity * (at - 0.5);
       // Decouple aperture position from shutter time. Rotate by the
       // golden angle, without calling sin/cos on every texture sample.
       q += disk * blade * sqrt(fract(at + 0.5 * float(i)));
@@ -510,7 +581,12 @@ export const lens = `
     vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
     float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
     vec3 detail=rgb-0.25*(a+b+c+d);
-    return clamp(rgb+detail*(0.54-0.4*smoothstep(0.09,0.62,contrast)),0.0,1.0);
+    // Lens registration drifts by a fraction of a pixel at the edge.
+    // Reuse the sharpening taps and soften high-contrast silhouettes.
+    vec2 field=2.0*vUv-1.0;
+    vec3 slope=(b-a)*field.x+(d-c)*field.y;
+    rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
+    return clamp(rgb+detail*(0.43-0.61*smoothstep(0.10,0.63,contrast)),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene) {
     if (glassWet>0.001) {
@@ -529,5 +605,10 @@ export const lens = `
       }
       scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
-    return scene+(grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5)*0.011;
+    // Preserve shadow detail under the halo and roll off bright sources.
+    scene+=0.014*exp(-max(scene,vec3(0.0))*7.0);
+    vec3 headroom=max(scene-0.86,vec3(0.0));
+    scene-=headroom*headroom/(0.30+headroom);
+    float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
+    return scene+noise*mix(0.019,0.007,smoothstep(0.0,0.7,scene.g));
   }`;

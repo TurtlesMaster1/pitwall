@@ -294,7 +294,8 @@ function addLod(m, i) {
     const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
     const mesh = new THREE.Mesh(geo, geo.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
-    if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
+    // Keep the hands on the wheel in the driver's view.
+    if (name.startsWith("HLM_")) mesh.userData.helmet = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
     mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
     mesh.userData.part = part;
@@ -306,20 +307,20 @@ function addLod(m, i) {
 export function novaLodArrived(cars, i) { for (const m of cars) if (m.lodMeshes) addLod(m, i); }
 
 /** Choose the level of detail from k = metres of world per half screen height at the car (best: 1 on phones). */
-export function novaLod(m, k, forceHi, hideDriver = false, best = 0) {
+export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
   let want = Math.max(best, forceHi ? 0 : k < (m.lod === 0 ? 7.5 : 6) ? 0 : k < (m.lod === 1 ? 46 : 40) ? 1 : 2);
   // fall back to whatever has streamed in
   const have = (i) => m.lodMeshes[i].length > 0;
   if (!have(want)) want = [0, 1, 2].sort((a, b) => Math.abs(a - want) - Math.abs(b - want)).find(have) ?? -1;
-  if (want === m.lod && hideDriver === m.hideDriver) return;
+  if (want === m.lod && hideHelmet === m.hideHelmet) return;
   // Three still visits invisible meshes for transforms. Keep only the active
   // level attached to the animated pivots, swapping on LOD transitions.
   if (want !== m.lod) {
     for (const mesh of m.lodMeshes[m.lod] || []) mesh.removeFromParent();
     for (const mesh of m.lodMeshes[want] || []) m.parts[mesh.userData.part].add(mesh);
   }
-  for (const mesh of m.lodMeshes[want] || []) mesh.visible = !(hideDriver && mesh.userData.driver);
-  m.lod = want; m.hideDriver = hideDriver;
+  for (const mesh of m.lodMeshes[want] || []) mesh.visible = !(hideHelmet && mesh.userData.helmet);
+  m.lod = want; m.hideHelmet = hideHelmet;
 }
 
 const q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);

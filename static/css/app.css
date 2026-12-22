@@ -765,11 +765,11 @@ body.hud-off [data-layout] { display: none; }
     transform: translate(calc(-100% * var(--hud-x)), calc(-100% * var(--hud-y)));
     max-height: var(--hud-room); max-width: calc((100vw - 48px) / var(--hud-zoom));
   }
-  .bc__tower.hud-custom { width: var(--hud-width, 216px); }
-  .bc__card.hud-custom { width: var(--hud-width, 284px); }
+  .bc__tower.hud-custom { width: var(--hud-width, 238px); }
+  .bc__card.hud-custom { width: var(--hud-width, 324px); }
   .bc__tower.hud-custom, .bc__card.hud-custom { height: calc(var(--hud-room) * var(--hud-height)); }
   .bc__tower .tower__head { position: sticky; top: 0; background: var(--ink-1); z-index: 5; }
-  .bc__battle.hud-custom { width: var(--hud-width, 430px); }
+  .bc__battle.hud-custom { width: var(--hud-width, 458px); }
   .bc__cam.hud-custom { width: max-content; flex-wrap: wrap; }
   .bc__top.hud-custom { width: max-content; }
   .bc--race.hud-editing :is(.bc__tower, .bc__card, .bc__battle, .bc__top, .bc__cam) {
@@ -800,15 +800,61 @@ body.hud-off [data-layout] { display: none; }
   .hud-editor p { display: none; }
 }
 
-/* Dense broadcast layout for desktop. */
+/* Broadcast graphics share a timing masthead, position tile and team colours. */
 @media (min-width: 1025px) {
   .bc--race :is(.bc__card, .bc__battle, .bc__tower, .bc__cam):not(.hud-tinted) {
-    --glass: rgb(12 15 22 / .81);
+    --glass: rgb(14 15 24 / .91);
   }
-  .bc__tower { overflow-y: auto; max-height: calc(100dvh - 146px); }
+  .bc--race :is(.bc__tower, .bc__battle, .bc__card) {
+    color: #f7f8fb; --text-2: #c6c9d3; border: 0; border-radius: 0 11px 0 11px;
+    box-shadow: 0 3px 10px #0003; overflow: hidden; font-variant-numeric: tabular-nums;
+  }
+  .bc--race .bc__tower { overflow-y: auto; }
+  .tower__race {
+    display: flex; gap: 10px; align-items: center; height: 38px; padding-inline: 12px;
+    background: linear-gradient(110deg, #07080f 44%, #20212d); font-size: var(--fs-16);
+    text-transform: uppercase; letter-spacing: .035em;
+  }
+  .tower__race strong { display: flex; align-items: baseline; gap: 5px; line-height: 1; }
+  .tower__race strong b { font-size: 21px; font-weight: 700; }
+  .tower__race strong span { color: var(--text-2); font-weight: 600; }
+  .tower__mark {
+    width: 36px; height: 14px; background: var(--brand);
+    clip-path: polygon(0 100%, 29% 0, 100% 0, 71% 100%, 56% 100%, 78% 25%, 36% 25%, 14% 100%, 21% 100%, 40% 42%, 67% 42%, 50% 100%);
+  }
+  .tower__record {
+    margin-left: auto; color: #d59fff; font-size: var(--fs-13); font-weight: 700;
+    line-height: 1; padding-left: 7px; border-left: 3px solid #b75dff; letter-spacing: 0;
+  }
+  .tower__sc { background: var(--caution); color: var(--caution-ink); padding: 1px 5px; margin-left: auto; }
+  .bc__tower .trow__p { color: #fff; font-weight: 700; }
+  .bc__tower .trow--sel { background: linear-gradient(100deg, color-mix(in srgb, var(--team) 35%, #11131b), #2b2d38); box-shadow: none; }
+  .bc__tower .trow--sel .trow__p { background: white; color: #14141e; border-radius: 0 4px 0 4px; line-height: 1.35; }
+  .bc__tower .trow--fastest .trow__p { background: #8e37dc; color: white; border-radius: 0 4px 0 4px; }
+  .bc__tower .trow--fastest .trow__g { color: #d299ff; }
+  .bc__tower .trow__g { font-weight: 600; }
+  .bc__tower .trow__n em { font-size: 12px; font-weight: 600; }
+  .bc__tower .trow .tick { height: 72%; transform: skewX(-8deg); }
+  .bc__tower .seg { background: transparent; padding: 0; }
+  .bc__tower .seg .on { background: #f3f3f7; color: #101018; }
+  .bc__tower .tower__head:not(.tower__head--sc) { background: #242632; }
+  .bc__tower .trow--out { color: #a5a8b0; }
+  .bc__tower .trow__pen { color: #ff8184; }
+  .bc__tower .trow--battle::before { background: #fff; width: 2px; }
+  .bc__tower .drsdot--on { background: #66e8a7; box-shadow: none; }
+  .bc__tower .trow .bat { height: 5px; }
+  .bc__tower .trow .bat > i { background: #c6cbd3; }
+  .bc__tower .trow .bat--deploy > i { background: #51e5ac; box-shadow: none; }
+  .bc__tower .tower__list { background: linear-gradient(90deg,#090a11a1 0 29px,transparent 29px); }
+  .bc__tower .tower__foot { border-top: 1px solid #ffffff1f; }
+  .bc__tower .tower__also .bc__pill { background: #0b0c14; }
+  .bc__tower .tower__also .chip { background: #df2635; color: white; }
+  .bc__tower .trow__n { font-weight: 700; }
+  .bc__tower .trow { line-height: 1.2; }
+  .bc__tower { max-height: calc(100dvh - 144px); }
 
   /* Use the same row pitch as the animated timing slots. */
-  .bc__tower:not(.hud-custom), .bc__tower.tower--collapsed { width: 216px; }
+  .bc__tower:not(.hud-custom), .bc__tower.tower--collapsed { width: 238px; }
   .bc__tower.tower--collapsed { height: auto; }
   .bc__tower .tower__head { gap: 2px; height: 30px; padding: 0 3px; }
   .bc__tower .tower__head .seg button { padding: 2px 4px; letter-spacing: 0; }
@@ -822,8 +868,8 @@ body.hud-off [data-layout] { display: none; }
   .tower__also .bc__pill .hide-sm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tower__also .bc__pill > :last-child { margin-left: auto; }
   .bc__tower .trow {
-    height: var(--row-height); padding: 0 5px 0 2px; font-size: var(--fs-13);
-    grid-template-columns: 19px 3px minmax(0, 1fr) 42px 15px 18px 5px; column-gap: 4px;
+    height: var(--row-height); padding: 0 6px 0 4px; font-size: var(--fs-14);
+    grid-template-columns: 21px 4px minmax(0, 1fr) 45px 16px 19px 5px; column-gap: 5px;
   }
   .bc__tower .trow:has(.trow__g .good, .trow__g .bad) { grid-template-columns: 19px 3px minmax(0, 1fr) 62px 15px 18px 5px; }
   .bc__tower .trow__n { letter-spacing: .01em; }
@@ -843,43 +889,60 @@ body.hud-off [data-layout] { display: none; }
   .tower__expand .label { color: inherit; }
 
   /* One continuous instrument panel. Keep the trace, setup and wheel map in view. */
-  .bc__card { width: 284px; font-variant-numeric: tabular-nums; }
+  .bc__card { width: 324px; }
   .bc__card .cc__h {
-    display: grid; grid-template-columns: 32px 4px minmax(0, 1fr) auto 24px; grid-template-rows: 19px 18px;
-    height: 38px; flex: none; gap: 0 5px; padding-right: 4px;
+    display: grid; grid-template-columns: 43px 4px minmax(0, 1fr) auto 24px; grid-template-rows: 23px 21px;
+    background: linear-gradient(106deg, color-mix(in srgb, var(--team) 32%, #10101c), #11111c 75%);
+    height: 45px; flex: none; gap: 0 7px; padding-right: 4px;
   }
   .bc__card .cc__h > :is(.cc__p, .tick, .cc__nm, .cc__lock) { grid-row: 1 / -1; }
   .bc__card .cc__h .cc__lock { width: 24px; grid-column: 5; }
   .bc__card .cc__nm small { overflow: hidden; text-overflow: ellipsis; }
-  .bc__card .cc__p { height: 37px; width: 32px; font-size: var(--fs-16); }
+  .bc__card .cc__p { height: 44px; width: 43px; border-radius: 0 0 10px 0; font-size: 23px; font-weight: 700; }
   .bc__card .cc__lap { grid-area: 1 / 4; flex-direction: row; gap: 4px; align-items: baseline; justify-self: end; line-height: 1; margin: 0; }
-  .bc__card .cc__lap b, .bc__card .cc__nm { font-size: var(--fs-14); letter-spacing: 0; }
+  .bc__card .cc__nm { font-size: var(--fs-16); letter-spacing: .015em; }
+  .bc__card .cc__h .tick { height: 29px; transform: skewX(-7deg); }
+  .bc__card .cc__nm small { margin-top: -1px; }
+  .bc__card .cc__lap b { font-size: var(--fs-14); }
+  .bc__card .cc__engine {
+    line-height: 1; display: flex; align-items: center; gap: 9px; white-space: nowrap;
+    color: #eceef4; font-size: var(--fs-12); font-weight: 700; padding: 3px 0 8px;
+  }
+  .cc__engine small { font-size: 11px; color: var(--text-2); }
+  .cc__lights {
+    flex: 1; height: 6px; background: #41434e;
+    mask: repeating-linear-gradient(90deg,#000 0 6.45%,transparent 6.45% 8.333%);
+  }
+  .cc__lights i { display: block; height: 100%; background: linear-gradient(90deg,#49e9a6 0 33.3%,#ff3b45 33.3% 75%,#61beff 75%); }
+  .cc__drs { font-weight: 700; background: #434353; color: #dadce6; padding: 3px 6px; border-radius: 2px; }
+  .cc__drs--ready { color: #54efad; background: #194735; }
+  .cc__drs--open { color: #061d15; background: #54efad; }
   .bc__card .cc__gap { grid-area: 2 / 4; justify-self: end; font-size: var(--fs-12); }
-  .bc__card .cc__bd { padding: 4px 10px 6px; gap: 0; }
+  .bc__card .cc__bd { padding: 5px 13px 9px; gap: 0; }
   .bc__card .cc__bd > * { flex: none; }
   .bc__card :is(.cc__spd, .cc__wheels, .cc__su, .cc__tel) {
     border: 0; border-radius: 0; background: none; padding: 5px 0 0; border-top: 1px solid var(--hair-2);
   }
-  .bc__card .cc__spd { border: 0; padding: 2px 0 5px; gap: 9px; }
-  .bc__card .cc__v { font-size: var(--fs-32); }
+  .bc__card .cc__spd { border: 0; padding: 4px 0 5px; gap: 12px; }
+  .bc__card .cc__v { font-size: 38px; font-weight: 700; }
   .bc__card .cc__unit { font-size: 11px; line-height: 1.1; }
-  .bc__card .cc__gear { width: 28px; height: 34px; font-size: var(--fs-20); color: var(--text); }
-  .bc__card .cc__laps { flex: 1; padding-left: 8px; gap: 0; }
+  .bc__card .cc__gear { width: 38px; height: 38px; font-weight: 700; font-size: var(--fs-24); color: var(--text); border-radius: 50%; background: #1a1c26; border: 2px solid var(--team); }
+  .bc__card .cc__laps { flex: 1; padding-left: 10px; gap: 2px; font-size: var(--fs-14); }
   .bc__card .cc__laps > span { display: flex; justify-content: space-between; }
-  .bc__card .pedals { height: 34px; gap: 3px; }
+  .bc__card .pedals { height: 40px; gap: 3px; }
   .bc__card .pedals > span { width: 6px; }
   .bc__card .decision-toggle { padding: 3px 6px; font-size: var(--fs-12); margin-bottom: 3px; }
-  .bc__card .kv { grid-template-columns: 62px minmax(0, 1fr) auto; min-height: 20px; gap: 6px; }
+  .bc__card .kv { grid-template-columns: 62px minmax(0, 1fr) auto; min-height: 23px; gap: 8px; }
   .bc__card .kv__v:last-child:nth-child(2) { grid-column: 2 / -1; justify-self: end; }
   .bc__card .kv__k, .bc__card .label { letter-spacing: .025em; }
   .bc__card .kv .chip { height: 16px; font-size: 11px; }
   .bc__card .kv .meter { height: 4px; }
   .bc__card .cc__wheels {
-    grid-template-columns: 1fr 38px 1fr; grid-template-rows: auto 28px 28px;
+    grid-template-columns: 1fr 38px 1fr; grid-template-rows: auto 32px 32px;
     margin-top: 4px; padding-bottom: 3px;
   }
   .bc__card .cc__wheel-heading { margin-bottom: 2px; }
-  .bc__card .cc__reading b { font-size: var(--fs-16); color: var(--heat); }
+  .bc__card .cc__reading b { font-size: 19px; color: var(--heat); }
   .bc__card .cc__reading small { margin-top: 0; font-size: 11px; }
   .bc__card .cc__su { gap: 6px; padding-block: 4px; }
   .bc__card .cc__su > div { gap: 2px; }
@@ -888,7 +951,22 @@ body.hud-off [data-layout] { display: none; }
   .bc__card .cc__telh { margin-bottom: 0; }
   .bc__card .cc__tel svg { height: 32px; }
   .bc__card .cc__act { padding-top: 4px; }
-  .bc__top .bc__pill--link, .bc__banner .banner { height: 34px; }
+  .bc__top .bc__pill--link, .bc__banner .banner { height: 38px; }
+  .bc__banner .banner { border-radius: 0 9px; background: #10111bf2; border: 0; }
+  .bc__banner .banner__k { border-radius: 0 0 9px 0; font-weight: 700; }
+  .bc__battle { padding: 0; width: 458px; }
+  .bt__h { background: #10101a; padding: 5px 12px; margin: 0; }
+  .bt__h .label { color: var(--text); letter-spacing: .075em; }
+  .bt__h .label:first-child::before { content: ""; display: inline-block; transform: skewX(-22deg); width: 13px; height: 9px; margin-right: 7px; background: var(--brand); }
+  .bt__row { padding: 7px 12px; }
+  .bt__gap b { font-size: var(--fs-24); }
+  .bt__gap span { white-space: nowrap; }
+  .bt__side .tick { transform: skewX(-7deg); }
+  .bt__gap .faint { color: var(--text-2); }
+  .bt__h .faint { color: var(--text-2); }
+  .bc--race .bc__cam:not(.hud-tinted) { background: #10111be0; border: 0; border-radius: 0 8px; }
+  .bc__cam.pills > [data-cam][aria-pressed=true] { color: #12121d; background: #f0f1f5; }
+  body[data-route=live] :is(.topbar__nav .pills, .topbar__race) { background: #10111be0; border: 0; border-radius: 0 8px; }
   .bc__top .bc__pill--link { font-size: var(--fs-13); gap: 8px; }
   .bc__top .bc__pill--link b { font-size: var(--fs-16); }
   .bc__banner, .bc__banner .banner { max-width: 100%; }
@@ -901,8 +979,20 @@ body.hud-off [data-layout] { display: none; }
   .bc__cam.pills > button { padding-inline: 4px; }
   .bc__cam .bc__q .muted { display: none; }
 }
-@media (min-width: 1025px) and (max-height: 768px) {
-  .bc__battle:not(.hud-custom) { left: 256px; }
+@media (min-width: 1025px) and (max-width: 1100px) {
+  .bc__card:not(.hud-custom) { width: 286px; }
+  .bc__card .cc__bd { padding-inline: 9px; }
+  .bc__card .cc__spd { gap: 8px; }
+  .bc__card .cc__v { font-size: 33px; }
+}
+@media (min-width: 1025px) and (max-height: 680px) {
+  .bc__tower .trow { font-size: 13px; }
+  .tower__race { height: 30px; }
+  .bc__card .kv { min-height: 20px; }
+  .bc__card .cc__wheels { grid-template-rows: auto 27px 27px; }
+}
+@media (min-width: 1025px) {
+  .bc__battle--inset:not(.hud-custom) { left: 274px; width: 424px; }
 }
 
 /* Hide HUD (H): clear everything off the track view. The camera bar, top nav and account stay so it can be turned back on. */

@@ -1001,7 +1001,7 @@ function build() {
     uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
-      sat: { value: hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
+      sat: { value: broadcast ? 0.928 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.116 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.156 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
       ${broadcast?.lens || ""}
@@ -1022,7 +1022,10 @@ function build() {
         c.rgb = mix(vec3(l), c.rgb, sat);                                    // a touch more colour (less, in photo)
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
-        vec2 d = vUv - 0.5; c.rgb *= mix(1.0 - vig, 1.0, smoothstep(0.85, 0.3, length(d * vec2(1.0, 0.8))));
+        ${broadcast ? `// Soft shoulder on outlying channels, a small pedestal in shaded carbon.
+        vec3 peak = max(vec3(0.0),c.rgb-0.83);
+        c.rgb += 0.009*(1.0-smoothstep(0.0,0.14,l))-peak+peak/(1.0+1.08*peak);` : ""}
+        vec2 d = vUv - 0.5; c.rgb *= 1.0-vig*smoothstep(0.3,0.85,length(d*vec2(1.0,0.8)));
         gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
   }));
   if (PHOTO && !v3.mb && PQ.get("mb") === "1") {   // camera motion blur (?mb=1): reads a depth pre-pass, see renderMotionBlur()
@@ -1083,7 +1086,15 @@ function renderMotionBlur(sel, dt) {
     const r = 0.5 * 3.6 / (dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     u.carUv.value.set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5); u.carR.value.set(r / camera.aspect, r); u.carDepth.value = dist;
   }
-  if (hyper) hyper.focusLens(u, camera, curShot(), !!focusPos);
+  if (broadcast && focusPos && v3.audioShot==="tv") {
+    // A small damped focus pull. The camera-space depth of the car
+    // drives the lens. Never carry focus across an edit or a replay rewind.
+    const depth=u.carDepth.value;
+    const previous=cut ? depth : v3.focusPull ?? depth;
+    const lag=THREE.MathUtils.clamp((previous-depth)*Math.exp(-dt*18),-1.9,1.9);
+    u.carDepth.value=v3.focusPull=depth+lag;
+  } else v3.focusPull=null;
+  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos);
   v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }
@@ -2527,7 +2538,7 @@ function place(c, dt, cars) {
   let shot = c?.victory && v3.cam === "auto" ? (broadcast ? "tv" : "parade") : c ? curShot() : "orbit";
   let frame;
   if (shot === "tv" && v3.trackside) {
-    frame = v3.trackside(c, cars, pos, camera.aspect, dt);
+    frame = v3.trackside(c,cars,pos,camera.aspect,dt,v3.audioShot!=="tv");
     if (!frame) shot = "tcam";
   }
   // The temporary loading box is centred above the ground and has no sprung frame.

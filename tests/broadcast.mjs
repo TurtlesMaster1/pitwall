@@ -300,6 +300,31 @@ for (let x=-24; x<=21; x+=3) {
   assert.ok(width>=4.2,"room for a broadside pass");
 }
 
+const follow=hz=>{
+  const head=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
+  let last;
+  for(let i=0;i<=hz/2;i++) {
+    const x=-24+90*i/hz;
+    const rig=head({id:1,x,y:0,h:0,v:90},[],new Vector3(x,0,0),16/9,1/hz);
+    assert.ok(Math.abs(rig.target.x-x)<0.75);
+    last=rig.target.x;
+  }
+  return last;
+};
+assert.ok(Math.abs(follow(30)-follow(60))<0.002,"steady pan at either rate");
+const trio=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
+const threeWide=[{id:1,x:0,y:0},{id:2,x:5,y:0},{id:3,x:-5.1,y:0}];
+let head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60);
+const start=head.target.x;
+threeWide[2].x=-4.9;
+head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60);
+assert.ok(Math.abs(head.target.x-start)<0.02,"retain current pair through a small gap change");
+threeWide[2].x=-2.4;
+head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60);
+assert.ok(Math.abs(head.target.x-start)<0.15,"ease into a new two-car frame");
+head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60,true);
+assert.ok(head.cut && head.target.x<0,"clear framing after a camera cut");
+
 const clock = {value:0}, water = sprayVolume(null,clock);
 const leader = {id:8,x:0,y:0,h:0,v:75};
 camera.position.set(0,1,0);
@@ -387,13 +412,19 @@ assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
 // Verify the cameras point through their respective pod apertures.
 // Both share chassis suspension travel and orientation.
 const chassis=new Object3D();
-const mount=instrumentPod({num:7});
+const mount=instrumentPod({num:1});
 mount.geometry.computeBoundingBox();
 const up=new Vector3();
 const front=onCar(chassis,0,false,new Vector3(),up);
 const back=onCar(chassis,0,true,new Vector3(),up);
 assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
 assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
+assert.ok(front.want.y>1.04 && front.want.y<1.11,"short T-cam above the airbox");
+assert.equal(front.want.y,back.want.y);
+assert.ok(mount.geometry.boundingBox.max.y<1.16);
+const cap=mount.geometry.attributes.color;
+assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
+  cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
 assert.ok(front.fov>46 && front.fov<49);

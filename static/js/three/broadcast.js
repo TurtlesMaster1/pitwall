@@ -465,64 +465,102 @@ export function trackside(track, offset, runs) {
     cameras.push(new THREE.Vector3(x,h,-y));
     next = track.s[i] + (bend ? 87 : 192);
   }
+  // Reject complete sections of fence before doing segment intersections.
+  // This matters on a pit straight where many candidate stations are hidden.
+  const fences=[];
+  for(const [wall,closed] of runs) {
+    for(let first=closed ? 0 : 1;first<wall.length;first+=20) {
+      const end=Math.min(first+20,wall.length);
+      let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+      for(let i=first-1;i<end;i++) {
+        const [x,y]=wall[i<0 ? wall.length-1 : i];
+        xmin=Math.min(xmin,x); xmax=Math.max(xmax,x);
+        ymin=Math.min(ymin,y); ymax=Math.max(ymax,y);
+      }
+      fences.push({wall,first,end,xmin,xmax,ymin,ymax});
+    }
+  }
   function blocked(p, car) {
-    const dx = car.x-p.x, dy = car.y+p.z;
-    for (const [wall,closed] of runs) {
-      for (let i=closed ? 0 : 1; i<wall.length; i++) {
-        const a = wall[i], b = wall[i ? i-1 : wall.length-1];
-        const u = a[0]-p.x, v = a[1]+p.z, ex = b[0]-a[0], ey = b[1]-a[1];
-        const det = dx*ey-dy*ex;
-        if (Math.abs(det) < 1e-6) continue;
-        const s = (u*ey-v*ex)/det, t = (u*dy-v*dx)/det;
-        if (s>0 && s<1 && t>=0 && t<=1 && p.y+(0.52-p.y)*s<4.26) return true;
+    const dx=car.x-p.x,dy=car.y+p.z;
+    const x0=Math.min(p.x,car.x), x1=Math.max(p.x,car.x);
+    const y0=Math.min(-p.z,car.y), y1=Math.max(-p.z,car.y);
+    for(const block of fences) {
+      if(x0>block.xmax || x1<block.xmin || y0>block.ymax || y1<block.ymin) continue;
+      const {wall,first,end}=block;
+      for (let i=first;i<end;i++) {
+        const a=wall[i],b=wall[i ? i-1 : wall.length-1];
+        const u=a[0]-p.x,v=a[1]+p.z,ex=b[0]-a[0],ey=b[1]-a[1];
+        const det=dx*ey-dy*ex;
+        if(Math.abs(det)<1e-6) continue;
+        const s=(u*ey-v*ex)/det,t=(u*dy-v*dx)/det;
+        if(s>0 && s<1 && t>=0 && t<=1 && p.y+(0.52-p.y)*s<4.26) return true;
       }
     }
     return false;
   }
-  const center = new THREE.Vector3(), aim = new THREE.Vector3();
-  let active = null, subject = null, zoom = 0;
-  return (car, cars, pos, aspect, dt) => {
-    const score = p => p.distanceToSquared(pos) * (p === active ? 0.62 : 1);
-    cameras.sort((a,b) => score(a)-score(b));
-    // If even the pit wall blocks every station, cut to a mounted
-    // camera instead of pointing the lens through a concrete barrier.
-    const station = cameras.find(p => !blocked(p,car));
-    if (!station) { active = null; return null; }
-    const cut = active !== station || subject !== car.id;
-    active = station; subject = car.id;
-    const distance = station.distanceTo(pos);
-    const lead = Math.min(1.07,(car.v || 0)*0.015);
-    center.copy(pos).setY(0.78);
-    center.x += Math.cos(car.h || 0)*lead;
-    center.z -= Math.sin(car.h || 0)*lead;
-    let rival = null, gap = 15;
-    for (const c of cars) {
-      if (c.id === car.id) continue;
-      const d = Math.hypot(c.x-car.x,c.y-car.y);
-      if (d < gap) { gap = d; rival = c; }
+  const center=new THREE.Vector3(), aim=new THREE.Vector3(), last=new THREE.Vector3();
+  const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
+  let active=null, subject=null, partner=null, zoom=0;
+  return (car,cars,pos,aspect,dt,reset=false) => {
+    if(reset) active=null;
+    const score=p=>p.distanceToSquared(pos)*(p===active ? 0.62 : 1);
+    cameras.sort((a,b)=>score(a)-score(b));
+    const station=cameras.find(p=>!blocked(p,car));
+    if(!station) { active=null; return null; }
+    const cut=active!==station || subject!==car.id;
+    active=station; subject=car.id;
+    if(cut) partner=null;
+    const distance=station.distanceTo(pos);
+    const vx=Math.cos(car.h||0),vz=-Math.sin(car.h||0),speed=car.v||0;
+    // Retain the current pair during a three-car battle. The new
+    // contender must close appreciably before the operator changes targets.
+    let rival=null,best=15;
+    for(const c of cars) {
+      if(c.id===car.id) continue;
+      const range=Math.hypot(c.x-car.x,c.y-car.y);
+      const rank=range*(c.id===partner ? 0.78 : 1);
+      if(range<15 && rank<best) { best=rank; rival=c; }
     }
-    // Ease into a two-car frame. Zoom for their separation transverse to
-    // the optical axis, so a nose-to-tail battle still fills the picture.
-    let span = 0;
-    if (rival) {
-      const w = 1-smooth(gap,7,15), dx = rival.x-car.x, dz = car.y-rival.y;
-      center.x += 0.5*w*dx;
-      center.z += 0.5*w*dz;
-      span = w*Math.abs(dx*(station.z-pos.z)-dz*(station.x-pos.x))/Math.max(1,distance);
+    partner=rival?.id;
+    pair.set(0,0,0);
+    if(rival) {
+      pair.set(rival.x-car.x,0,car.y-rival.y);
+      pair.multiplyScalar(0.49*(1-smooth(pair.length(),6,15)));
     }
-    // Let the car grow on approach. The operator anticipates the pan
-    // but needs a little time to pull the lens out on the pass.
-    const halfHeight = Math.max(2.76,(4.75+0.56*span)/Math.max(aspect,0.2));
-    const size = halfHeight*(0.91+0.46*smooth(distance,23,101));
-    const desired = clamp(2*Math.atan2(size,distance)*180/Math.PI,1.5,85);
-    zoom = cut ? desired : THREE.MathUtils.lerp(zoom,desired,1-Math.exp(-dt*8));
-    // Bound the lag on a fast broadside pass. Even at full angular
-    // velocity the 5.93 m car and the operator's lead need to fit.
-    const minimum = 2*Math.atan2((4.23+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
-    zoom = Math.max(zoom,Math.min(85,minimum));
-    const pan = cut ? 1 : 1-Math.exp(-dt*42);
-    aim.lerp(center,pan);
-    return { station, target: aim, fov: zoom, cut };
+    framing.lerp(pair,cut ? 1 : -Math.expm1(-dt*6.8));
+    const nx=station.z-pos.z,nz=pos.x-station.x;
+    const span=2*Math.abs(framing.x*nx+framing.z*nz)/Math.max(1,distance);
+    const across=Math.abs(vx*nx+vz*nz)/Math.max(1,distance);
+    const lead=Math.min(0.59,speed*0.008)*(0.73+0.27*across);
+    // Integrate the first-order pan exactly for a target moving linearly
+    // between frames. Compensate for the tracking lag on a steady pass.
+    // A late brake or a change of direction then causes a small natural
+    // correction without a time-based wobble or a frame-rate dependency.
+    const response=0.039, anticipate=speed*response;
+    center.copy(pos).add(framing).setY(0.71+0.13*smooth(distance,25,130));
+    center.x+=vx*(lead+anticipate);
+    center.z+=vz*(lead+anticipate);
+    delta.copy(center).sub(last);
+    if(cut || delta.lengthSq()>225) {
+      aim.copy(center);
+      aim.x-=vx*anticipate;
+      aim.z-=vz*anticipate;
+    } else if(dt>0) {
+      const k=dt/response, gain=-Math.expm1(-k);
+      aim.lerp(center,gain).addScaledVector(delta,1-gain-gain/k);
+    }
+    last.copy(center);
+    // Bound corrections when telemetry pauses, a battle breaks up or the
+    // operator has just picked up a different car through the viewfinder.
+    delta.copy(aim).sub(pos).sub(framing).setY(0);
+    if(delta.lengthSq()>1.21) aim.addScaledVector(delta,1.1/delta.length()-1);
+    const halfHeight=Math.max(2.48,(4.39+0.39*across+0.55*span)/Math.max(aspect,0.2));
+    const size=halfHeight*(0.925+0.39*smooth(distance,23,101));
+    const desired=clamp(2*Math.atan2(size,distance)*180/Math.PI,1.5,85);
+    zoom=cut ? desired : THREE.MathUtils.lerp(zoom,desired,-Math.expm1(-dt*7.6));
+    const minimum=2*Math.atan2((4.23+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
+    zoom=Math.max(zoom,Math.min(85,minimum));
+    return {station,target:aim,fov:zoom,cut};
   };
 }
 

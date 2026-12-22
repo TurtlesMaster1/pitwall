@@ -5,7 +5,9 @@ import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { bodyDesign } from "./bodywork.js";
 
-const pod = new THREE.Vector3(-0.628,1.198,0);
+// Seat the pod just above the airbox. Both barrels and the optics
+// use the same datum, including over suspension travel.
+const pod = new THREE.Vector3(-0.628,1.072,0);
 const lensOffset = 0.111;
 // The forward barrel occupies the left half of the transverse pod. Aim
 // it back towards the centreline about five metres beyond the airbox.
@@ -23,7 +25,7 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   const expand = Math.max(1,1.62/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -2.35 : -5.10,-4*eye.z), fov);
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -3.42,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
@@ -72,7 +74,7 @@ function components(yellow,design) {
   const mast=pod.y-0.039-base;
   part(roundedBox(0.19,0.037,0.112,0.013).rotateZ(0.196),black,pod.x,base,0);
   part(roundedBox(0.106,mast,0.064,0.017),black,pod.x,base+mast/2,0);
-  part(roundedBox(0.109,0.106,0.069,0.016),cap,pod.x,pod.y-0.109,0);
+  part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.077,0);
   // A thin carbon fin grows out of the sloping engine cover. Its lower
   // contour stays just inside the shell, including on the far mesh.
   const fin=new THREE.Shape();

@@ -1,0 +1,90 @@
+// The NOVA file uses metres, with X forward and Z across the car.
+// Each profile defines a continuous change of coordinates shared by the
+// various material islands, level meshes and shadow passes. Suspension,
+// cockpit aperture, wheel housings and the floor stay on their hardpoints.
+import { BufferGeometry, Vector2 } from "three";
+
+// Pod shoulder lift, lower flank inset, engine width change, nose camber,
+// nose width change, fin trailing height / sweep, and mirror flick angle.
+const designs = [
+  { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07 },
+  { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19 },
+  { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13 },
+  { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24 },
+];
+
+export function bodyDesign(car) {
+  const name = String(car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
+  let hash = 2166136261;
+  for (let i=0;i<name.length;i++) hash = Math.imul(hash ^ name.charCodeAt(i),16777619);
+  return designs[(hash >>> 12) % designs.length];
+}
+
+function ramp(a,b,x) {
+  const f = Math.min(1,Math.max(0,(x-a)/(b-a)));
+  return f*f*(3-2*f);
+}
+
+function displace(d,x,y,z,out) {
+  const s = Math.abs(z);
+  if (x > 1.22) {
+    const nose = ramp(1.22,1.67,x)*ramp(2.62,2.18,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
+    return out.set(y+d.rise*nose,z*(1+d.width*nose));
+  }
+
+  // Tuck the inlet under the upper lip. Blend to the sidepod shoulder
+  // over the descending ramp so the outlet and radiator travel together.
+  const deck = y - 0.235*Math.min(0,x+0.25);
+  const pod = ramp(-1.63,-1.22,x)*ramp(0.49,0.14,x)*ramp(0.14,0.29,y)
+    *ramp(0.226,0.414,s)*ramp(0.81,0.693,s)*ramp(0.69,0.56,y);
+  const top = ramp(0.32,0.539,deck);
+  const shoulder = pod*(d.lift*(0.2+0.8*top)-0.016*ramp(-0.46,0.08,x));
+  const cut = pod*(d.inset*(1-top)+0.019*top);
+  const engine = ramp(-2.13,-1.54,x)*ramp(-0.43,-0.91,x)*ramp(0.29,0.5,y)
+    *ramp(0.0,0.14,s)*ramp(0.35,0.19,s);
+  return out.set(y+shoulder,z+Math.sign(z)*(d.waist*engine-cut));
+}
+
+const profiles = new WeakMap();
+export function bodyGeometry(source,design) {
+  let shapes = profiles.get(source);
+  if (!shapes) profiles.set(source,shapes=new Map());
+  if (shapes.has(design)) return shapes.get(design);
+
+  const {position,normal} = source.attributes;
+  const p=new Vector2(), dx=new Vector2(), dy=new Vector2(), dz=new Vector2();
+  const step=0.0005;
+  let points, normals;
+  for (let i=0;i<position.count;i++) {
+    const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
+    if (y<=0.14 || x<=-2.13 || x>=2.62 || (x>=0.49 && x<=1.22) || Math.abs(z)>=0.81) continue;
+    displace(design,x,y,z,p);
+    if (p.x===y && p.y===z) continue;
+    points ??= position.clone();
+    normals ??= normal.clone();
+    points.setXYZ(i,x,p.x,p.y);
+    // Apply the cofactor of the deformation gradient to the original
+    // split normal. Rebuilding normals per triangle loses the smooth
+    // shading across separate materials, UV cuts and hard creases.
+    displace(design,x+step,y,z,dx).sub(p).multiplyScalar(1/step);
+    displace(design,x,y+step,z,dy).sub(p).multiplyScalar(1/step);
+    displace(design,x,y,z+step,dz).sub(p).multiplyScalar(1/step);
+    const nx=normal.getX(i), ny=normal.getY(i), nz=normal.getZ(i);
+    const a=dy.cross(dz)*nx+dz.cross(dx)*ny+dx.cross(dy)*nz;
+    const b=dz.y*ny-dy.y*nz, c=dy.x*nz-dz.x*ny;
+    const inv=1/Math.max(1e-8,Math.sqrt(a*a+b*b+c*c));
+    normals.setXYZ(i,a*inv,b*inv,c*inv);
+  }
+
+  let result=source;
+  if (points) {
+    result=new BufferGeometry();
+    result.setIndex(source.index);
+    for (const [key,attr] of Object.entries(source.attributes)) result.setAttribute(key,attr);
+    result.setAttribute("position",points);
+    result.setAttribute("normal",normals);
+    result.computeBoundingSphere();
+  }
+  shapes.set(design,result);
+  return result;
+}

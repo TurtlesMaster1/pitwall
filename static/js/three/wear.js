@@ -81,11 +81,58 @@ const haloTrim=`
     float v=sign(p.z)*(angle-0.97)*31.0;
     if(abs(u)<255.0 && abs(v)<30.0) {
       vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
-      vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,128.0));
+      vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,256.0));
       colour=colour*(1.0-decal.a)+decal.rgb;
     }
     diffuseColor.rgb=mix(diffuseColor.rgb,colour,fade);
     carbon=max(carbon,0.76*fade);
+  }
+`;
+
+// Measure joins on the actual panels in metres. Pair each signed distance
+// with distance along the joint, so fasteners stay on the removable side.
+// The coverage of a subpixel gap falls with its projected width.
+const joints=`
+  float side=abs(p.z);
+  vec2 join=vec2(1.0,0.0);
+  if(p.x>1.24 && p.x<2.56 && p.y>0.203 && side<0.25) {
+    join=vec2(p.x-1.514+0.245*side+0.22*(0.47-p.y),p.z);
+    if (p.x>1.94) join.x=p.x-2.192-0.62*side*side;
+  }
+  if (p.x> -1.68 && p.x<0.42 && p.y>0.196 && p.y<0.613 && side>0.304) {
+    float flank=side-0.642+0.161*pow(max(-p.x-0.58,0.0),2.0);
+    float duct=p.x-0.213+0.55*(side-0.5)+0.52*max(0.45-p.y,0.0);
+    join=abs(flank)<abs(duct) ? vec2(flank,p.x) : vec2(duct,side-p.y);
+  }
+  if(p.x< -0.366 && p.x> -1.92 && p.y>0.31 && side<0.319) {
+    float cover=p.x+0.47+0.76*(0.814-p.y);
+    if(p.x< -1.22) cover=p.x+1.635-0.37*(p.y-0.565);
+    if (p.y>0.57+0.17*(p.x+0.6)-0.31*side) join=vec2(cover,p.y-side);
+  }
+  float fw=max(0.00025,0.38*footprint);
+  float resolve=1.0-smoothstep(0.008,0.032,footprint);
+  float edgeD=abs(join.x);
+  float gap=(1.0-smoothstep(0.00165-fw,0.00165+fw,edgeD))*min(1.0,0.0023/fw);
+  float lip=(1.0-smoothstep(0.0027,0.0042+fw,edgeD))*resolve;
+  float pitch=0.166;
+  vec2 fastener=vec2(join.x-0.013,mod(join.y+0.038,pitch)-0.5*pitch);
+  float d=length(fastener);
+  float seat=resolve*(1.0-smoothstep(0.006-fw,0.006+fw,d));
+  float head=resolve*(1.0-smoothstep(0.0047-fw,0.0047+fw,d));
+  float slot=1.0-smoothstep(0.0006,0.0011+fw,abs(fastener.x+0.49*fastener.y));
+  float fitting=head*(1.0-0.85*slot);
+  float jointDirt=1.0-smoothstep(0.0,0.017,edgeD);
+  diffuseColor.rgb*=1.0-0.24*jointDirt*(0.17+stint.x);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.005),max(0.91*gap,seat));
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.27,0.25,0.23),fitting);
+  float panelRelief=0.00036*lip-0.00132*gap-0.00055*seat+0.00048*fitting;
+  // Mount safety labels just inside the mirror stalks. Keep artwork out
+  // of the driver's sightline and off the customer's sidepod graphics.
+  vec2 safety=vec2(sign(p.z)*(side-0.345),0.351-p.x);
+  if (abs(safety.x)<0.029 && abs(safety.y)<0.032 && p.y>0.52 && p.y<0.662 && pn.y>0.27) {
+    vec2 xy=vec2(p.z>0.0?415.0:299.0,192.0)+safety*1980.0;
+    vec4 label=texture2D(chassisPrint,xy/vec2(512.0,256.0));
+    diffuseColor.rgb=diffuseColor.rgb*(1.0-label.a)+label.rgb;
   }
 `;
 
@@ -105,8 +152,9 @@ export function bodySurface(shader, wear, print) {
     vec3 panel = vLivP;
     vec3 pn = normalize(vLivN);
     ${haloTrim}
-    vec2 skin = vec2(panel.x+panel.z*0.28, panel.y+abs(panel.z)*0.8);
-    float footprint = max(0.00001,length(fwidth(panel)));
+    vec2 skin = vec2(p.x+0.18*p.y+0.17*p.z,p.y-0.86*abs(p.z)+0.21*p.x);
+    float footprint = max(0.00001,length(fwidth(p)));
+    ${joints}
     vec2 loc = skin+vec2(stint.w*1.61,stint.w);
     vec4 flecks = texture2D(transfer,loc*vec2(0.83,1.03));
     vec4 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41);
@@ -118,9 +166,16 @@ export function bodySurface(shader, wear, print) {
     float thrown = min(1.0,0.77*floorDust+0.58*flank+0.61*exposed);
     float wash = vn(loc*vec2(3.8,33.0)+vn(loc*12.0)*0.51);
     float streaks = 0.58*vn(loc*vec2(5.6,92.0))+0.42*vn(loc*vec2(21.0,253.0));
-    float patina = 0.27+0.73*stint.x;
-    float grime = (0.06+0.27*floorDust+0.15*thrown)*(0.24+1.32*streaks)*patina;
-    float splats = max(flecks.r,fineMarks.r*0.73)*mix(0.35,1.52,thrown)*patina;
+    float patina = 0.39+0.61*stint.x;
+    float grime = (0.036+0.27*floorDust+0.14*thrown)*(0.21+1.36*streaks)*patina;
+    float splats = max(flecks.r,fineMarks.r*0.71)*mix(0.53,1.61,thrown)*patina;
+    // A glancing contact leaves an asymmetric smear at wheel height,
+    // with broken edges and exposed fibre. Use the race damage reading.
+    float rubbed = abs(p.y-0.32-0.038*sin(p.x*7.0+stint.w*13.0));
+    float swipe = smoothstep(0.042,0.39,stint.y)*smoothstep(0.49,0.64,side)
+      * (1.0-smoothstep(0.018,0.094,rubbed))*smoothstep(0.19,0.69,streaks)
+      * smoothstep(0.28,0.48,vn(loc*vec2(1.33,6.0)));
+    splats=max(splats,swipe*0.93);
     float scrape = flecks.g*(0.14+floorDust*0.26+stint.y*0.92)+fineMarks.b*thrown*0.34;
     float dirt = clamp(grime+splats+0.11*thrown*wash*paintWet,0.0,0.94);
     vec3 deposit = mix(vec3(0.028,0.023,0.021),vec3(0.011,0.012,0.014),splats);
@@ -133,14 +188,15 @@ export function bodySurface(shader, wear, print) {
     vec2 point = fract(grid)-0.5+(vec2(h21(id),h21(id+19.7))-0.5)*0.38;
     float bead = max(0.0,1.0-dot(point,point)*mix(9.0,54.0,h21(id-2.1)));
     float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
-    float weave = sin(1370.0*(skin.x+skin.y))*sin(1370.0*(skin.x-skin.y));
-    float thread = weave*carbon*(1.0-smoothstep(0.0006,0.003,footprint));
-    diffuseColor.rgb *= 1.0+0.36*thread;
+    float weave = sin(1050.0*(skin.x+skin.y))*sin(1050.0*(skin.x-skin.y));
+    float thread = weave*carbon*(1.0-smoothstep(0.0009,0.0038,footprint));
+    diffuseColor.rgb *= 1.0+0.43*thread;
     // A dry wrap has fine peel and follows the tool marks on the panel.
     // Under a water film these small normal variations are less apparent.
     float peel = (flecks.a-0.5)*0.000108+(fineMarks.a-0.5)*0.000067;
-    float tool = (wash-0.5)*0.00031+(streaks-0.5)*0.00016;
-    float relief = (bead*bead*0.00098+(streaks-0.5)*0.00026)*film
+    float layup = vn(loc*vec2(7.1,12.6)+vec2(0.1*wash,0.05*streaks));
+    float tool = (wash-0.5)*0.00039+(streaks-0.5)*0.00017+(layup-0.5)*0.00061;
+    float relief = panelRelief+(bead*bead*0.00098+(streaks-0.5)*0.00026)*film
       + ((peel+tool)*(1.0-0.4*paintWet)+0.0004*splats-0.00027*scrape+0.00007*thread)
         *(1.0-smoothstep(0.005,0.022,footprint));
   `);
@@ -176,7 +232,7 @@ export function detailPanel(mat, wear, wet, wing, print) {
         // Project in the rest pose so the print follows the moving flap.
         if(surfaceP.x< -2.53 && abs(surfaceP.z)<0.60 && abs(surfaceP.y-1.006)<0.086) {
           vec2 uv=vec2(0.5-surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
-          vec4 ink=texture2D(chassisPrint,uv);
+          vec4 ink=texture2D(chassisPrint,uv*vec2(1.0,0.5));
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         }` : ""}
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
@@ -198,12 +254,15 @@ export function detailPanel(mat, wear, wet, wing, print) {
   });
 }
 
-export function updateWear(m,c) {
+export function updateWear(m,c,dt=0) {
   // Telemetry is already present in replays as well as live snapshots.
   const clamp = THREE.MathUtils.clamp;
   const wear = clamp(c.wear || 0,0,1);
   const exposure = 1-Math.exp(-0.067*(c.laps || 0)-0.025*(c.age || 0));
-  m.stint.value.x = clamp(exposure+0.15*wear+(c.surf==="grass"?0.15:0),0,1);
+  const off=c.surf==="grass" || c.surf==="gravel";
+  const dirt=m.vergeDirt || 0;
+  m.vergeDirt=dirt+((off?0.22:0)-dirt)*(1-Math.exp(-dt/(off?0.55:43)));
+  m.stint.value.x = clamp(exposure+0.15*wear+m.vergeDirt,0,1);
   m.stint.value.y = clamp(c.dmg || 0,0,1);
   m.stint.value.z = wear;
   m.tyreMotion.value = clamp((c.v || 0)/60,0,1);
@@ -242,7 +301,7 @@ function tyrePrint() {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x29292c,roughness:0.78,envMapIntensity:0.8,
+    name:"Race rubber",color:0x313134,roughness:0.74,envMapIntensity:0.86,
   });
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{
@@ -285,13 +344,14 @@ export function tyreMaterial(m, wet) {
       // Pick-up gathers at the shoulder. The loaded band polishes into
       // long tracks which remain visible when individual specks blur out.
       float line = z+stint.w*0.11;
-      float polish = 0.53*rubberNoise(line*53.0)+0.47*mix(0.5,rubberNoise(line*346.0),grain);
+      float ripple = rubberNoise(line*168.0);
+      float polish = 0.42*rubberNoise(line*53.0)+0.19*ripple+0.39*mix(0.5,rubberNoise(line*346.0),grain);
       float scuff = mix(grit.a-0.5,0.0,spin);
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
       pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z);
       float letteringU = -sign(z)*angle+0.25;
       vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
-      float blur = 0.108*rotationBlur;
+      float blur = 0.139*rotationBlur;
       vec2 dx = dFdx(wrap), dy = dFdy(wrap);
       dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
       if (r>0.291 && r<0.339) {
@@ -300,14 +360,14 @@ export function tyreMaterial(m, wet) {
           paint += textureGrad(ink,wrap+vec2(float(j)*blur/9.0,0),dx,dy).r;
         }
         float rub = 1.0-0.72*grit.r*(1.0-spin)-0.24*stint.z;
-        diffuseColor.rgb += (compound*0.31+0.024)*rub*paint/9.0;
+        diffuseColor.rgb += (compound*0.86+0.031)*rub*paint/9.0;
       }
       float seam = abs(r-0.331);
       float lip = 1.0-smoothstep(0.001,0.002+fwidth(r),seam);
       float mould = 1.0-smoothstep(0.0004,0.0014+fwidth(r),min(abs(r-0.258),abs(r-0.341)));
-      float breakup = 0.25*scuff+0.22*pickup+stint.z*(0.38*edge-0.23*polish);
-      diffuseColor.rgb *= mix(0.84+0.18*lip+0.26*mould,0.77+0.84*polish,tread)*(1.0-wetRoad*0.26+breakup);
-      diffuseColor.rgb += vec3(0.046,0.039,0.032)*pickup*tread;
+      float breakup = 0.26*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
+      diffuseColor.rgb *= mix(0.87+0.24*lip+0.37*mould,0.65+1.02*polish,tread)*(1.0-wetRoad*0.26+breakup);
+      diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
       float slash = mix(1.0-smoothstep(0.035,0.11,cut),0.145,spin);
@@ -325,7 +385,7 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.24*polish+wetRoad*0.195+stint.z*0.057);
+      roughnessFactor -= tread*(0.305*polish+wetRoad*0.195+stint.z*0.057);
       roughnessFactor += 0.15*grooves+0.13*pickup;
     `);
   };

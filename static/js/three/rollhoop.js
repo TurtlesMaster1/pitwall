@@ -2,18 +2,24 @@
 // Model the two optical centres and derive the live feeds from those same
 // positions, including heave, pitch and roll of the sprung chassis.
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { bodyDesign } from "./bodywork.js";
 
-const pod = new THREE.Vector3(-0.49,1.142,0);
+const pod = new THREE.Vector3(-0.628,1.198,0);
 const lensOffset = 0.111;
 const yAxis = new THREE.Vector3(0,1,0);
 
-export function onCar(body,heading,reverse,origin,up) {
+export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   const direction=reverse ? -1 : 1;
   const eye=pod.clone();
   eye.x+=direction*lensOffset;
+  // Frame the helmet crown and both mirrors at 16:9. Preserve most of
+  // the horizontal field on a narrower screen, limiting edge stretch.
+  const halfAngle = (reverse ? 55 : 46) * Math.PI/360;
+  const expand = Math.max(1,1.62/Math.max(0.6,aspect));
+  const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -2.55,0), reverse ? 56 : 71);
+    new THREE.Vector3(20*direction,reverse ? -2.35 : -5.25,0), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
@@ -46,7 +52,7 @@ function roundedBox(width,height,depth,radius) {
 }
 
 const variants=new Map();
-function components(yellow) {
+function components(yellow,design) {
   const pieces=[];
   const black=0x17191e, grey=0x4e4e50, alloy=0x8f8a84, glass=0x101626;
   const cap=yellow ? 0xe2ef1e : 0x212228;
@@ -58,9 +64,26 @@ function components(yellow) {
     g.translate(x,y,z);
     pieces.push(g);
   }
-  part(roundedBox(0.19,0.037,0.112,0.013),black,pod.x,0.947,0);
-  part(roundedBox(0.106,0.159,0.064,0.017),black,pod.x,1.026,0);
-  part(roundedBox(0.096,0.083,0.069,0.016),cap,pod.x,1.054,0);
+  const base=0.912;
+  const mast=pod.y-0.039-base;
+  part(roundedBox(0.19,0.037,0.112,0.013).rotateZ(0.196),black,pod.x,base,0);
+  part(roundedBox(0.106,mast,0.064,0.017),black,pod.x,base+mast/2,0);
+  part(roundedBox(0.109,0.106,0.069,0.016),cap,pod.x,pod.y-0.109,0);
+  // A thin carbon fin grows out of the sloping engine cover. Its lower
+  // contour stays just inside the shell, including on the far mesh.
+  const fin=new THREE.Shape();
+  fin.moveTo(-0.616,0.967);
+  fin.quadraticCurveTo(-1.15,0.938,-2.04+design.sweep,design.tip);
+  fin.lineTo(-2.065,0.54);
+  fin.lineTo(-2.065,0.501);
+  fin.lineTo(-1.48,0.638);
+  fin.lineTo(-0.616,0.859);
+  fin.closePath();
+  const blade=new THREE.ExtrudeGeometry(fin,{
+    depth:0.006,bevelThickness:0.002,bevelSize:0.002,bevelSegments:1,curveSegments:6,
+  });
+  part(mergeVertices(blade),0x252730,0,0,-0.003);
+  blade.dispose();
   part(roundedBox(0.194,0.058,0.314,0.014),black,pod.x,pod.y-0.016,0);
   part(roundedBox(0.196,0.046,0.318,0.016),cap,pod.x,pod.y+0.027,0);
   for(const s of [-1,1]) {
@@ -69,10 +92,19 @@ function components(yellow) {
       black,end-s*0.011,pod.y,0);
     part(new THREE.CylinderGeometry(0.023,0.023,0.006,16).rotateZ(Math.PI/2),
       glass,end+s*0.004,pod.y,0);
-    part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,1.124,0.158*s);
+    part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.158*s);
     for(const dx of [-0.062,0.062]) {
-      part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,0.967,0.033*s);
+      part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
     }
+    // Mirror fairing, two bridges over the air gap and the trailing
+    // adjusters on the glass. Vary the incidence with the sidepod.
+    part(roundedBox(0.091,0.009,0.192,0.004).rotateZ(-design.rake),black,0.468,0.794,0.55*s);
+    for (const z of [0.483,0.617]) {
+      part(new THREE.BoxGeometry(0.031,0.026,0.005),grey,0.466,0.783,z*s);
+      part(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
+    }
+    part(roundedBox(0.072,0.041,0.005,0.002).rotateZ(-design.rake),black,0.471,0.778,0.64*s);
+    part(roundedBox(0.08,0.01,0.193,0.004).rotateZ(0.14),black,0.469,0.707,0.55*s);
   }
   // Thin whips sit on the sloping nose. Place the short probe off-axis
   // so the air path through it clears the radio antenna's base.
@@ -93,8 +125,10 @@ function components(yellow) {
   return hardware;
 }
 
-export function instrumentPod(car) {
+export function instrumentPod(car,design=bodyDesign(car)) {
   const yellow = !!((car.num ?? car.slot ?? 0) & 1);
-  if(!variants.has(yellow)) variants.set(yellow,components(yellow));
-  return variants.get(yellow).clone();
+  if(!variants.has(design)) variants.set(design,new Map());
+  const caps=variants.get(design);
+  if(!caps.has(yellow)) caps.set(yellow,components(yellow,design));
+  return caps.get(yellow).clone();
 }

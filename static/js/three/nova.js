@@ -292,13 +292,14 @@ function addLod(m, i) {
   for (const part of PARTS) for (const { geo, name, src, hub } of P[part] || []) {
     const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
     const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
-    const mesh = new THREE.Mesh(geo, geo.attributes.skyAccess ? PAINT.shade(material) : material);
+    const shape = m.shape && (part === "body" || part === "tub") ? m.shape(geo) : geo;
+    const mesh = new THREE.Mesh(shape, geo.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     // Keep the hands on the wheel in the driver's view.
     if (name.startsWith("HLM_")) mesh.userData.helmet = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
     mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
-    mesh.userData.part = part;
+    mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
     m.lodMeshes[i].push(mesh);
   }
   // novaLod checks streamed levels every frame, including a newly available better match.

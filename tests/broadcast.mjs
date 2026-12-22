@@ -1,6 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
@@ -264,6 +265,10 @@ updateWear(rig,{tyre:"inter"});
 assert.ok(rig.tread.value>0 && rig.tread.value<1);
 updateWear(rig,{tyre:"soft"});
 assert.equal(rig.tread.value,0);
+for(let i=0;i<40;i++) updateWear(rig,{surf:"grass"},1/40);
+const pickup=rig.stint.value.x;
+updateWear(rig,{surf:"asphalt"},1/60);
+assert.ok(pickup>0.12 && rig.stint.value.x<pickup && rig.stint.value.x>0.99*pickup);
 updateDashboard(rig,{v:88,thr:1,drsOpen:true});
 assert.equal(rig.gauges.value.x,317);
 assert.equal(rig.gauges.value.y,8);
@@ -284,12 +289,54 @@ assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
 assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
+assert.ok(front.fov>44 && front.fov<49);
+const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);
+assert.ok(narrow.fov>front.fov && narrow.fov<=84 && narrow.want.equals(front.want));
 chassis.position.y=0.04;
 chassis.rotation.x=0.12;
 const moved=onCar(chassis,Math.PI/2,false,new Vector3(6,0,-5),up);
 assert.ok(Math.abs(moved.want.y-(0.04+front.want.y*Math.cos(0.12)))<1e-6);
 assert.ok(moved.target.z<moved.want.z);
 assert.ok(Math.abs(up.x)>0.1);
+
+// A team shares geometry across rigs. Deforming the same hardpoints at
+// different detail levels must agree, including the supplied split normals.
+const surface = new BufferGeometry();
+const samples = [[-0.58,0.414,0.61],[-0.58,0.414,-0.61],[1.88,0.39,0.129],
+                 [-1.36,0.55,0.156],[1.55,0.36,0.8],[-0.06,0.81,0.12],[0,0.091,0.68]];
+const xyz = samples.flatMap(([x,y,z])=>[x,y,z,x+0.0005,y,z,x,y+0.0005,z]);
+surface.setAttribute("position",new Float32BufferAttribute(xyz,3));
+surface.setAttribute("normal",new Float32BufferAttribute(samples.flatMap(()=>[0,0,1,0,0,1,0,0,1]),3));
+surface.setAttribute("skyAccess",new Float32BufferAttribute(new Array(xyz.length/3).fill(0.75),1));
+surface.setIndex([0,1,2]);
+const designs = new Set(Array.from({length:100},(_,i)=>bodyDesign({owner:"Team "+i})));
+assert.equal(designs.size,4);
+assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
+const noses = new Set();
+for (const design of designs) {
+  const mesh = bodyGeometry(surface,design);
+  assert.equal(mesh,bodyGeometry(surface,design));
+  assert.notEqual(mesh,surface);
+  assert.equal(mesh.index,surface.index);
+  assert.equal(mesh.attributes.skyAccess,surface.attributes.skyAccess);
+  assert.notEqual(mesh.attributes.normal,surface.attributes.normal);
+  const position = i=>new Vector3().fromBufferAttribute(mesh.attributes.position,i);
+  assert.ok(Math.abs(position(0).z+position(3).z)<1e-6);
+  assert.equal(position(0).y,position(3).y);
+  noses.add(position(6).z);
+  for (let i=0;i<samples.length;i++) {
+    const anchor=position(i*3);
+    const normal=new Vector3().fromBufferAttribute(mesh.attributes.normal,i*3);
+    const error=anchor.distanceTo(new Vector3(...samples[i]));
+    assert.ok(i>=4 ? error<1e-6 : error>0.001 && error<0.105);
+    const u=position(i*3+1).sub(anchor), v=position(i*3+2).sub(anchor);
+    assert.ok(Math.abs(normal.length()-1)<1e-6 && u.cross(v).normalize().dot(normal)>0.9999);
+  }
+  const other=bodyGeometry(surface.clone(),design);
+  assert.deepEqual(mesh.attributes.position.array,other.attributes.position.array);
+}
+assert.equal(noses.size,4);
+assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
 
 // A rough verge must not displace the halo relative to the driver. Check
 // the same physical instant across frame rates, including surface changes.

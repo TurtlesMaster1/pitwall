@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
+import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 import { applyRide } from "./ride.js";
@@ -132,12 +133,12 @@ export function raceTrim(car) {
   return prepTexture(new THREE.CanvasTexture(canvas));
 }
 
-// Two independent decal strips for the compound curves where the garage
-// projection stretches. One small texture per rig, shared with its DRS flap.
+// One print sheet per rig. The two strips at the top wrap around the
+// halo and DRS flap. The bottom holds the driver's helmet and safety marks.
 function chassisPrint(car) {
   const canvas=document.createElement("canvas");
   canvas.width=512;
-  canvas.height=128;
+  canvas.height=256;
   const ctx=canvas.getContext("2d");
   const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
   ctx.textAlign="center";
@@ -163,6 +164,30 @@ function chassisPrint(car) {
       ctx.restore();
     }
   }
+  const number=String(car.num ?? car.id ?? 1);
+  const hiVis=(car.num & 1) ? "#edfe38" : "#eff6fc";
+  ctx.font="italic 1000 94px Arial, sans-serif";
+  ctx.strokeStyle="#11131a";
+  ctx.lineWidth=14;
+  ctx.strokeText(number,112,188,142);
+  ctx.fillStyle=hiVis;
+  ctx.fillText(number,112,188,142);
+  ctx.font="italic 900 19px Arial, sans-serif";
+  ctx.lineWidth=6;
+  ctx.strokeText(team,112,239,156);
+  ctx.fillStyle="#ffffff";
+  ctx.fillText(team,112,239,156);
+  // Emergency switch and isolation labels sit on the cockpit shoulder.
+  ctx.fillStyle="#fbf9ef";
+  ctx.beginPath(); ctx.arc(299,192,44,0,2*Math.PI); ctx.fill();
+  ctx.lineWidth=7; ctx.strokeStyle="#dc1430"; ctx.stroke();
+  ctx.font="bold 72px Arial, sans-serif";
+  ctx.fillStyle="#d6122b"; ctx.fillText("E",299,196);
+  ctx.beginPath(); ctx.moveTo(415,143); ctx.lineTo(360,235); ctx.lineTo(470,235); ctx.closePath();
+  ctx.fillStyle="#ffdf11"; ctx.fill(); ctx.strokeStyle="#13151c"; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(418,164); ctx.lineTo(397,200); ctx.lineTo(416,197);
+  ctx.lineTo(408,222); ctx.lineTo(433,185); ctx.lineTo(416,186); ctx.closePath();
+  ctx.fillStyle="#15161c"; ctx.fill();
   return prepTexture(new THREE.CanvasTexture(canvas));
 }
 
@@ -202,9 +227,9 @@ function weatherPaint(shader, noise, lights, wear, print) {
     .replace("#include <lights_physical_fragment>", `
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
-      metalnessFactor = mix(0.032,0.12,carbon)*(1.0-dirt);
-      roughnessFactor = clamp(roughnessFactor+0.244-0.075*carbon+0.13*dirt
-        -0.13*paintWet+0.13*(streaks-0.5)+0.06*(wash-0.5),0.28,0.86);
+      metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
+      roughnessFactor = clamp(roughnessFactor+0.238-0.072*carbon+0.17*dirt
+        -0.13*paintWet+0.165*(streaks-0.5)+0.13*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
     .replace("#include <lights_fragment_begin>", `
@@ -212,11 +237,12 @@ function weatherPaint(shader, noise, lights, wear, print) {
       vec3 du = cross(dyP,clearcoatNormal), dv = cross(clearcoatNormal,dxP);
       float jac = dot(dxP,du);
       vec3 slope = sign(jac)*(dFdx(relief)*du+dFdy(relief)*dv)/max(abs(jac),1e-10);
+      slope=clamp(slope,vec3(-0.26),vec3(0.26));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.33+0.13*streaks+0.17*dirt
-        -0.21*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.105+0.39*paintWet)*(1.0-0.77*dirt);
+      material.clearcoatRoughness = clamp(0.24+0.16*streaks+0.21*dirt+0.098*layup
+        -0.185*paintWet-0.058*film*bead,0.12,0.65);
+      material.clearcoat = (0.09+0.07*layup+0.39*paintWet)*(1.0-0.77*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -232,14 +258,24 @@ function weatherPaint(shader, noise, lights, wear, print) {
 }
 
 export function suspension(m, car, dt) {
-  updateWear(m,car);
+  updateWear(m,car,dt);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
+  // Look into the bend, then ease back to centre as the driver unwinds
+  // the wheel. Pitch with braking independently of the sprung camera.
+  if (m.lod===0) {
+    const a=1-Math.exp(-dt*8);
+    const head=m.head.rotation;
+    const turn=Math.tanh((car.str || 0)*4.2);
+    head.y+=(turn*0.24-head.y)*a;
+    head.x+=(-turn*0.078-head.x)*a;
+    head.z+=(-0.043*(car.brk || 0)+0.009*(car.thr || 0)-head.z)*a;
+  }
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
   applyRide(m, car, dt);
 }
 
-function helmet({ helmet, pal }, wet, speed, time) {
+function helmet({ helmet, pal }, wet, speed, time, print, stint) {
   helmet.color.copy(pal.primary).multiplyScalar(0.65);
   helmet.metalness = 0.08;
   helmet.roughness = 0.44;
@@ -247,19 +283,37 @@ function helmet({ helmet, pal }, wet, speed, time) {
   helmet.clearcoatRoughness = 0.22;
   helmet.onBeforeCompile = shader => {
     shader.uniforms.trim = {value:pal.secondary};
+    shader.uniforms.racePrint = {value:print};
+    shader.uniforms.headSeed = {value:stint.value.w};
     shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n shell=position;");
-    shader.fragmentShader = "uniform vec3 trim; varying vec3 shell;\n"+shader.fragmentShader
+    shader.fragmentShader = "uniform vec3 trim; uniform sampler2D racePrint; uniform float headSeed; varying vec3 shell;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         float rim = shell.y-0.71+0.024*cos(shell.x*20.0);
-        float line = abs(shell.z)+0.014*sin(14.0*shell.x+shell.y*24.0);
+        float line = abs(shell.z)+0.017*sin((12.0+6.0*headSeed)*shell.x+shell.y*24.0+headSeed*4.0);
         float stripe = 1.0-smoothstep(0.022,0.024,abs(line-0.056));
         diffuseColor.rgb = mix(diffuseColor.rgb,trim,stripe);
         float bar = 1.0-smoothstep(0.011,0.014,abs(rim-0.018));
         float chevron = 1.0-smoothstep(0.004,0.006,abs(line-0.093-0.018*sin(shell.x*28.0)));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.75),max(chevron,bar));
         float piping = 1.0-smoothstep(0.002,0.003,abs(abs(line-0.056)-0.023));
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.012,0.014,0.018),piping);`);
+        vec3 dark=vec3(0.012,0.014,0.018);
+        diffuseColor.rgb = mix(diffuseColor.rgb,dark,piping);
+        float blade=abs(abs(shell.z)-0.072+0.022*cos(38.0*shell.x+headSeed*6.0));
+        float details=1.0-smoothstep(0.001,0.005,length(fwidth(shell)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,dark,details*(1.0-smoothstep(0.003,0.005,blade)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.83),details*(1.0-smoothstep(0.0003,0.0014,abs(blade-0.006))));
+        vec2 crown=vec2(shell.z,-shell.x-0.085);
+        vec2 mark=vec2(112.0,192.0)+crown*vec2(1440.0,1160.0);
+        vec4 ink=texture2D(racePrint,mark/vec2(512.0,256.0));
+        if (abs(crown.x)<0.077 && abs(crown.y)<0.054 && shell.y>0.816)
+          diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
+        vec2 intake=vec2(abs(shell.z)-0.039,shell.x+0.023);
+        float vent=length(intake*vec2(2.5,1.0));
+        if (shell.y>0.806) {
+          diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
+          diffuseColor.rgb+=vec3(0.21)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
+        }`);
     if (!time) return;
     Object.assign(shader.uniforms,{shellWater:wet,shellSpeed:speed,shellTime:time});
     // Map beads in the helmet frame so the edge of the crown stays wet
@@ -340,11 +394,13 @@ export function shade(material) {
     shader.fragmentShader = "varying float visibility;\n"+shader.fragmentShader
       .replace("#include <aomap_fragment>", `#include <aomap_fragment>
         float access = clamp(visibility*1.24,0.0,1.0);
-        float keyVisibility = mix(0.26,1.0,smoothstep(0.0,0.72,access));
+        float keyVisibility = mix(0.41,1.0,smoothstep(0.0,0.66,access));
         reflectedLight.directDiffuse *= keyVisibility;
         reflectedLight.directSpecular *= keyVisibility;
-        reflectedLight.indirectDiffuse *= 0.095+0.905*access;
-        reflectedLight.indirectSpecular *= 0.06+0.94*access*access;
+        // The sky bake excludes light bounced back up by the road and
+        // neighbouring panels. Keep some warm fill in those recesses.
+        reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access);
+        reflectedLight.indirectSpecular *= 0.135+0.865*access*access;
         #ifdef USE_CLEARCOAT
           clearcoatSpecularIndirect *= 0.1+0.9*access;
           clearcoatSpecularDirect *= keyVisibility;
@@ -365,7 +421,7 @@ function wheelDisc(m,wet) {
     [0.19,0.003],[0.193,-0.001],[0.203,-0.001],[0.206,0.004],
     [0.211,0.004],[0.214,-0.003],[0.220,-0.003],[0.223,0.002],[0.227,0.002],[0.231,-0.004]];
   discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
-  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x343437, metalness:0.28, roughness:0.54 });
+  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x444448, metalness:0.28, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
@@ -393,9 +449,9 @@ function wheelDisc(m,wet) {
         float recess = 1.0-smoothstep(0.002,0.004+px,length(bolt));
         float spline = mix(smoothstep(0.0,0.7,cos(a*18.0)),0.38,spinning);
         float detail = (1.0-spinning)*(1.0-smoothstep(0.001,0.006,px));
-        float finish = 0.68+0.08*lathe+0.19*weave*detail+0.07*rotor+0.22*stint.x*dust;
+        float finish = 0.74+0.11*lathe+0.19*weave*detail+0.07*rotor+0.29*stint.x*dust;
         diffuseColor.rgb *= finish*(1.0-0.91*outlet)*(1.0-0.8*recess*detail);
-        diffuseColor.rgb += vec3(0.16,0.15,0.14)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
+        diffuseColor.rgb += vec3(0.28,0.27,0.24)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
@@ -415,7 +471,9 @@ const unlitPanels = {
 
 export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const mats = m.mats;
-  m.pod=instrumentPod(car);
+  const design=bodyDesign(car);
+  m.shape=geometry=>bodyGeometry(geometry,design);
+  m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   instruments(m);
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
@@ -443,7 +501,15 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
     mats.pal.secondary.setHex(0x191c20);
     mats.accent.color.copy(mats.pal.secondary);
   }
-  helmet(m.mats,wet,m.tyreMotion,time);
+  // The shell, visor and visor strip are independent materials. Rotate
+  // their common frame around the neck, leaving the shared geometry alone.
+  m.head=new THREE.Group();
+  m.head.position.set(-0.085,0.635,0);
+  m.parts.head=new THREE.Group();
+  m.parts.head.position.copy(m.head.position).negate();
+  m.body.add(m.head);
+  m.head.add(m.parts.head);
+  helmet(m.mats,wet,m.tyreMotion,time,m.print,m.stint);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);
@@ -465,7 +531,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
         float radius = length(sidewall);
         float w = max(0.0015,0.7*fwidth(radius));
         float print = 1.0-smoothstep(0.006-w,0.006+w,abs(radius-0.276));
-        diffuseColor.rgb = mix(vec3(0.015),diffuseColor.rgb*(0.40-0.18*rotationBlur),print);
+        diffuseColor.rgb = mix(vec3(0.025),diffuseColor.rgb*(0.64-0.215*rotationBlur),print);
       `);
   };
 }

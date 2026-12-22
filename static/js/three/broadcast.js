@@ -263,6 +263,22 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
   };
 }
 
+// Road layers use polygon offset. At shallow angles the resulting depth
+// can put a visible strip of asphalt inside the car's motion envelope.
+// Tag the road in spare HDR alpha, leaving headroom for additive lights, skids
+// and wheel shadows. The temporal resolve replaces alpha with signed depth.
+export function markTrack(material) {
+  const compile=material.onBeforeCompile;
+  const key=material.customProgramCacheKey();
+  material.customProgramCacheKey=()=>key+"-road-motion";
+  material.onBeforeCompile=function(shader,renderer) {
+    compile.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",
+      "#include <opaque_fragment>\ngl_FragColor.a=32.0;");
+  };
+  return material;
+}
+
 // Recover rigid-body motion at the visible surface from depth and the two
 // poses. The tight NOVA envelopes save a second geometry/velocity pass.
 // Wheels share the chassis velocity. The road and kerbs keep camera motion.
@@ -278,8 +294,8 @@ export function motion(mobile = false) {
       // Leave the road in the camera frame, even under the front wing.
       // The lens can then reject foreground hits during a panning shot.
       bool vehiclePixel = false;
-      vec4 priorSurface(vec4 world) {
-        if (world.y < 0.026 || world.y > 1.25) return world;
+      vec4 priorSurface(vec4 world, bool canMove) {
+        if (!canMove || world.y < 0.026 || world.y > 1.25) return world;
         for (int i = 0; i < 4; i++) {
           vec4 a = carNow[i], b = carThen[i];
           vec2 p = world.xz - a.xy;

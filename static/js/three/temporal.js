@@ -30,7 +30,8 @@ export class TemporalPass extends ShaderPass {
           float depth = meters(z);
           vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
           world /= world.w;
-          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          vec4 surface = texture2D(tDiffuse, vUv);
+          vec3 c = surface.rgb;
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
@@ -61,7 +62,7 @@ export class TemporalPass extends ShaderPass {
           float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
           c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
           vec3 lighting = c - original;
-          vec4 prior = prevVP * ${motion ? "priorSurface(world)" : "world"};
+          vec4 prior = prevVP * ${motion ? "priorSurface(world, surface.a < 6.0)" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);

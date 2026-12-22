@@ -591,24 +591,22 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } 
 }
 export function grassMaterial(night = false) {
   const { map, normal, mean } = grassTextures();
-  const bladeU = { value: 0 };   // 1 once the blade field exists: the ground under it is then the dark undergrowth
-  const centerU = { value: new THREE.Vector3() };
-  const maskU = { value: null }, maskCU = { value: new THREE.Vector3(1e9, 1e9, 112) };   // the blades' cover mask, so only ground that has blades on it darkens
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, bumpNear: 1.1, bumpFar: 0.0,
-    uniforms: { uBlade: bladeU, uCenter: centerU, uMaskG: maskU, uMaskCG: maskCU, ...tfU }, defs: "\nuniform float uBlade; uniform sampler2D uMaskG; uniform vec3 uMaskCG, uCenter;" + GRASS_MACRO,
+    uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
       g *= grassMacro(wp, dcam);
-      float under = uBlade * (1.0 - smoothstep(9.0, 24.0, length(wp - uCenter.xz)));
-      if (under > 0.0) {
-        vec2 mq = vec2((wp.x - uMaskCG.x) / uMaskCG.z + 0.5, 0.5 - (wp.y - uMaskCG.y) / uMaskCG.z);
-        float cov = (mq.x < 0.0 || mq.x > 1.0 || mq.y < 0.0 || mq.y > 1.0) ? 1.0 : textureLod(uMaskG, mq, 0.0).r;
-        g *= mix(1.0, 0.6, under * vergeHeight(cov));
-      }`,
+      // Self-shadowing belongs to the turf, never a dark disc moving
+      // with the subject. Track the same clumps as the blade shader.
+      vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
+      float tufts = vn(wp*1.27)*0.64+vn(wp*5.67)*0.36;
+      float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
+      float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
+      g *= 0.93 + (tufts-0.5)*0.32 + detail*(wisps-0.5)*0.29;`,
   });
   if (night) m.defines.GRASS_CLUMPS = 1;
-  m.userData.mean = mean; m.userData.bladeU = bladeU; m.userData.centerU = centerU; m.userData.maskU = maskU; m.userData.maskCU = maskCU; m.userData.tfU = tfU;
+  m.userData.mean = mean; m.userData.tfU = tfU;
   return m;
 }
 // What a real circuit surface has that a tiling texture cannot: it was laid in passes (a joint between lanes, staggered
@@ -685,7 +683,11 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
     uniforms: { uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
     defs: ASPHALT_DEFS + (reflection?.defs || ""),
     albedo: `
-      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.95, 1.05, fbm(wp * 0.3));
+      // Mottling between the size of individual stones and whole paving
+      // passes remains readable under a short shutter at racing speed.
+      float mixGrade = vn(wp*2.75+vn(wp*0.81));
+      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
+      g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
@@ -800,19 +802,24 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
   vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
   float hd = length(rel);
-  float keep = smoothstep(uFadeIn.x, uFadeIn.y, hd) * (1.0 - smoothstep(uFadeOut.x, uFadeOut.y, hd));
+  // Stagger the transition in world space and smoothly retract each tip.
+  // A hard random threshold makes the lattice edge boil in tracking shots.
+  float phase = 0.43*hE + 0.29*hash11(floor(aInst.x)*57.0+floor(aInst.y));
+  float entering = (hd-uFadeIn.x)/(uFadeIn.y-uFadeIn.x);
+  float leaving = (uFadeOut.y-hd)/(uFadeOut.y-uFadeOut.x);
+  float keep = smoothstep(phase,phase+0.28,min(entering,leaving));
   vec2 bxz = uCenter.xz + rel;
   // When the lens is far away, the ring centre and camera are different.
   // Cull in camera space, with room for the tips to bend into the frame.
   vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
-  bool vis = hE < keep && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
+  bool vis = keep > 0.001 && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
     float cov = (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
     float shrink = vergeHeight(cov);
     if (shrink > 0.04) {
       float hA = hash11(aInst.z * 971.0), hB = hash11(aInst.z * 971.0 + 17.3), hC = hash11(aInst.w * 733.0 + 3.7), hD = hash11(aInst.w * 733.0 + 41.1);
-      float bw = mix(0.036, 0.062, hB) * uSize.x, bh = mix(0.14, 0.34, hA) * uSize.y * shrink;
+      float bw = mix(0.036, 0.062, hB) * uSize.x * keep, bh = mix(0.14, 0.34, hA) * uSize.y * shrink * (0.27+0.73*keep);
       #ifdef GRASS_CLUMPS
         float patchHeight = vn(bxz*1.27)*0.64+vn(bxz*5.67)*0.36;
         bh *= 0.48+1.16*patchHeight;
@@ -838,7 +845,7 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
-      vGcol = uMean * grassMacroLite(bxz, hd) * mix(uGain.x, uGain.y, smoothstep(6.0, 44.0, hd));
+      vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
     }
   }
 }
@@ -873,10 +880,12 @@ function bladeTiles(shape, S, rho, density, seed, TILES) {
 const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/m2. w/h: blade size multipliers (coverage stays constant as the blades thin out)
   // Fine shoots between the larger blades in the foreground of onboard shots.
   { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
-  { S: 40, rho: 150, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [11, 17.5], seed: 101 },
-  { S: 96, rho: 28, seg: 2, w: 2.1, h: 1.35, fadeIn: [8.5, 17.5], fadeOut: [30, 44], seed: 202 },
+  { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
+  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202 },
+  // Single-triangle tufts carry the silhouette beyond the detailed blades.
+  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
 ];
-const MASK_N = 1024, MASK_SIZE = 112;
+const MASK_N = 1024, MASK_SIZE = 176;
 // A cheap conservative test before submitting tens of thousands of blades.
 // Rasterise just the asphalt strips once. A summed area table answers
 // "is this ENTIRE tile paved?" with four reads. Edge pixels and mixed tiles
@@ -921,8 +930,8 @@ function pavedArea(roads) {
 
 export function buildGrass({ scene, renderer, cover, roads, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
   const U = {
-    uCenter: ground.userData.centerU, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
-    uMask: ground.userData.maskU, uMaskC: ground.userData.maskCU, ...ground.userData.tfU,
+    uCenter: { value:new THREE.Vector3() }, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
+    uMask: {value:null}, uMaskC: {value:new THREE.Vector3()}, ...ground.userData.tfU,
     uWindDir: { value: new THREE.Vector2(0.8, 0.6) }, uWind: { value: 0.55 },
     uMean: { value: new THREE.Vector3(...ground.userData.mean) }, uGain: { value: new THREE.Vector2(1.46, 1.9) }, uWet: { value: 0 },
   };
@@ -1008,7 +1017,6 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     }
   }
   scene.add(group);
-  ground.userData.bladeU.value = 1;
   const mc = { x: 1e9, z: 1e9 }, _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
   let shown = 0;
   function update(camera, focus, heading) {
@@ -1083,7 +1091,7 @@ export function makeMotionBlur(lens = false, motion) {
           float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
         #endif
         vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
-        vec4 pc = prevVP * ${motion ? "priorSurface(world)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
+        vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
         vec2 v = (vUv - prevUv) * strength;
         ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));

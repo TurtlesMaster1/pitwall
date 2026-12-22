@@ -276,7 +276,10 @@ function worldShader(mat, frag, { instanced = false } = {}) {
   return mat;
 }
 // layered ground surfaces: pull each layer towards the camera so they never z-fight when zoomed out
-const layer = (m, k) => Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
+function layer(m,k) {
+  if (!m.transparent) broadcast.markTrack(m);
+  return Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
+}
 
 // ---------------------------------------------------------- build the world
 function buildLighting() {
@@ -598,53 +601,8 @@ function buildCircuit() {
     }
     g.position.set(p0[0], 0, -p0[1]); g.rotation.y = h0; scene.add(g);
   }
-  // grandstands along straights, facing the track
   const flagSpots = [];
-  {
-    const seat = std({ color: 0x3b4352, roughness: 0.8 });
-    const photoCrowd = (x, w, h) => {   // photo: muted clothing and small heads instead of saturated confetti
-      x.fillStyle = "#383b42"; x.fillRect(0, 0, w, h);
-      const cols = ["#8a8d93", "#5d6678", "#7c4a44", "#b3a58a", "#2e3138", "#6f5b4c", "#4c6a55", "#a0654a", "#c9c6bd", "#3f4a63"];
-      for (let i = 0; i < 5200; i++) { const px = Math.random() * w, py = Math.random() * (h - 6); x.fillStyle = cols[(Math.random() * cols.length) | 0]; x.fillRect(px, py + 2, 3, 4); x.fillStyle = "#b98f74"; x.fillRect(px + 0.5, py, 2, 2); }
-    };
-    const crowdTex = audience ? null : canvasTex(512, 64, PHOTO ? photoCrowd : (x, w, h) => {
-      x.fillStyle = "#2a2f39"; x.fillRect(0, 0, w, h);
-      const cols = ["#e8e8e8", "#d23c3c", "#3c7bd2", "#f2c14e", "#2b2b2b", "#9a6b4f", "#5cc06d", "#ff8a3d"];
-      for (let i = 0; i < 2600; i++) { x.fillStyle = cols[Math.floor(Math.random() * cols.length)]; x.fillRect(Math.random() * w, Math.random() * h, 2, 3); }
-    });
-    const crowd = audience ? seat : std({ map: crowdTex, roughness: 0.9 });
-    const roofM = std({ color: 0xdfe3e8, roughness: 0.5, metalness: 0.2 });
-    let placed = 0;
-    for (let i = 0; i < n && placed < 6; i += 7) {
-      let straight = true;
-      for (let k = -25; k <= 25; k++) if (Math.abs(T.curvature[(i + k + n) % n]) > 0.003) { straight = false; break; }
-      if (!straight) continue;
-      for (const sd of [1, -1]) {
-        if (i >= n) break;   // a stand placed near the end of the lap pushed i past the last point
-        const p = offset(cl, i, sd * (W + 9));
-        if (!clearOf(p[0], p[1], W + 6) || placed >= 6) continue;
-        const g = new THREE.Group(), len = 70;
-        if (hyper) hyper.seating(g, mergeGeos, roofM);
-        else for (let r = 0; r < 8; r++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(len, 1.0, 1.9), r % 2 ? seat : crowd);
-          step.position.set(0, 0.5 + r * 1.0, r * 1.9); step.castShadow = step.receiveShadow = true; g.add(step);
-        }
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.35, 18), roofM); roof.position.set(0, 12.5, 7); roof.castShadow = true; g.add(roof);
-        for (const x of [-len / 2, 0, len / 2]) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.5, 12.5, 0.5), roofM); c.position.set(x, 6.25, 15.5); g.add(c); }
-        if (hyper) hyper.canopy(g, roofM, mergeGeos);
-        g.position.set(p[0], 0, -p[1]); g.rotation.y = T.heading[i] + (sd > 0 ? Math.PI : 0);
-        scene.add(g); placed++;
-        g.updateMatrixWorld(true);
-        audience?.stand(g.matrixWorld.clone().multiply(new THREE.Matrix4().makeRotationY(Math.PI)), {
-          rows:hyper ? 16 : 8, columns:104, run:hyper ? 0.95 : 1.9, rise:hyper ? 0.5 : 1,
-          base:1, front:0.34, covered:true,
-        });
-        for (let f = -3; f <= 3; f++) flagSpots.push(new THREE.Vector3(f * 11, 12.7, 1.5).applyMatrix4(g.matrixWorld));
-        for (let k = -40; k <= 40; k += 4) { const q = offset(cl, (i + k + n) % n, sd * (W + 15)); addPt(q[0], q[1]); }
-        i += 60;
-      }
-    }
-  }
+  const venues=nightCircuit.planVenues(T,clearOf,addPt);
   // Covered pedestrian crossing on a secondary straight. Put the stair towers
   // outside both fences and reserve their footprints before planting trees.
   if (T.id?.startsWith("gen-")) {
@@ -692,8 +650,11 @@ function buildCircuit() {
     diffuseColor.rgb *= mix(0.73,1.0,smoothstep(0.0,1.03,vWP.y));`, { instanced: true });
   bankMaterial.customProgramCacheKey = () => "spectator-bank";
   v3.bankMat = bankMaterial;   // festive.js snows on the spectator banks
-  nightCircuit?.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11), mobile: MOBILE, bankMaterial, audience });
+  nightCircuit.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11),
+    mobile: MOBILE, bankMaterial, audience, venues, hyper, merge:mergeGeos, flagSpots });
   const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
+  // Seed tree groups behind the seating within the existing tree budget.
+  for (const {bays} of venues) for (const bay of bays) groves.push(nightCircuit.sitePoint(bay,0,-80));
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
   if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {
@@ -707,7 +668,7 @@ function buildCircuit() {
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
       clumps: !!broadcast, width: broadcast ? 0.73 : hyper ? 0.58 : 1, height: broadcast ? 0.58 : hyper ? 0.48 : 1 });
     if (hyper) {
-      v3.grass.U.uGain.value.set(0.92, 1.05);
+      v3.grass.U.uGain.value.set(1.07, 1.24);
       v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.44, 0.46, 0.45) : new THREE.Vector3(0.7, 0.84, 0.88));
     }
   }

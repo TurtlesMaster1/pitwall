@@ -1,6 +1,9 @@
 // Broadcast-only circuit dressing. All positions derive from the same racing
 // surface, barriers and pit exclusion map as the rest of the scene.
 import * as THREE from "three";
+import { markTrack } from "./broadcast.js";
+import { buildVenues } from "./concourses.js";
+export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
 export { startingGrid, gantry } from "./starting-grid.js";
 
@@ -45,7 +48,7 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor += 0.14*wear-0.38*kerbWet+0.23*seam;`);
   };
-  const mesh = new THREE.Mesh(merge(pieces),mat);
+  const mesh = new THREE.Mesh(merge(pieces),markTrack(mat));
   mesh.userData.cover = true;
   mesh.receiveShadow = true;
   scene.add(mesh);
@@ -73,7 +76,7 @@ export function barrier(shader, noise) {
     diffuseColor.rgb *= surface;`);
 }
 
-export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial, audience }) {
+export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial, audience, venues, hyper, merge, flagSpots }) {
   const { centerline: cl, wall, heading, s } = track;
   const steel = new THREE.MeshStandardMaterial({ roughness:0.62, metalness:0.26 });
   const emissive = new THREE.MeshBasicMaterial();
@@ -92,7 +95,7 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   const block = (...args) => part(box,steel,...args);
   const lamp = (...args) => part(box,emissive,...args);
   const white = new THREE.Color(4.8,5.2,6.1), warm = new THREE.Color(4.2,3.15,1.98);
-  const red = new THREE.Color(6.2,0.055,0.015), amber = new THREE.Color(4.2,1.14,0.03);
+  const amber = new THREE.Color(4.2,1.14,0.03);
   const metal = 0x73808a, dark = 0x233039;
   const marshals=audience.batch(frame,true,true);
   const marshal=(x,z)=>marshals.add(x,0.01,z,0.89,true,0,frame,0xe45219);
@@ -104,11 +107,9 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     p.setY(i,ridge*ridge*(0.86+0.16*Math.sin(5*x+2*z)+0.07*Math.cos(12*x-3*z)+0.09*rnd()));
   }
   hill.computeVertexNormals();
-  function terrace() {
-    const rows = mobile ? 5 : 6+Math.floor(6*rnd());
-    const covered = rnd()<0.78;
+  function terrace(rows,covered,accent) {
     const roof = rows*0.66+4.1;
-    const occupancy = 0.52+0.48*rnd();
+    const occupancy = 0.68+0.31*rnd();
     audience.stand(frame,{ rows,columns:52,run:1.16,rise:0.66,base:1.3,front:5.38,covered,occupancy });
     for (let r=0; r<rows; r++) {
       const h = 1.3+r*0.66, z = 5.5-r*1.16;
@@ -130,56 +131,51 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     }
     block(metal,0,2.43,6.22,35,0.058,0.056);
     block(0x17202c,0,0.87,6.14,35,1.03,0.095);
-    lamp(red,0,0.99,6.22,35,0.08,0.06);
+    block(accent,0,0.99,6.22,35,0.27,0.06);
   }
-  // Multi-level hospitality suites and the tall timing box by the
-  // start straight. Set the glazing back behind railings and pillars.
-  function gallery(tower) {
-    const bays = tower ? 5 : 8+Math.floor(rnd()*5);
-    const span = bays*3.2;
-    const decks = tower ? 6 : rnd()<0.5 ? 2 : 3;
+  // One occupied storey over a podium, at the two ends of the main stand.
+  function club(accent) {
+    const bays=11, span=bays*3.2;
     const visitors = audience.batch(frame,true);
-    const cladding = rnd()>0.5 ? 0x465569 : 0x8a8b84;
+    const cladding=0xb7bfc0;
     block(dark,0,1.52,0,span,3.04,10);
-    for (let r=0;r<decks;r++) {
-      const y = 3.1+3.3*r;
-      block(cladding,0,y,0,span+1,0.30,12);
-      block(0x101a29,0,y+1.59,-1.12,span,3,7);
-      block(metal,0,y+1.16,5.71,span,0.06,0.06);
-      block(dark,0,y+0.52,5.71,span,0.72,0.04);
-      for (let j=0;j<bays;j++) {
-        const x = (j-(bays-1)/2)*3.2;
-        const lit = rnd();
-        const glass = lit<0.16 ? new THREE.Color(0.036,0.055,0.084) :
-          (lit<0.53 ? new THREE.Color(0.69,0.46,0.27) : new THREE.Color(0.27,0.39,0.5)).multiplyScalar(0.44+0.98*rnd());
-        lamp(glass,x,y+1.67,2.46,3.13,2.87,0.11);
-        block(metal,x-1.59,y+1.68,4.64,0.12,3.2,0.14);
-        block(dark,x,y+1.6,2.59,0.055,2.98,0.05);
-        block(metal,x,y+0.64,5.7,0.052,1.1,0.05);
-        if (lit>0.16) {
-          lamp(lit<0.53 ? warm : white,x,y+2.9,2.64,2.57,0.105,0.08);
-          const n = Math.floor(4*rnd());
-          for (let k=0;k<n;k++) {
-            const u = x-1.01+k*0.88+0.25*rnd();
-            visitors.add(u,y+0.15,3.35+rnd()*1.94,0.39);
-          }
+    const y=3.1;
+    for(let j=-4;j<=4;j++) {
+      block(0x344350,j*3.77,1.56,5.03,3.54,2.88,0.11);
+      block(cladding,j*3.77-1.88,1.56,5.16,0.16,2.98,0.31);
+    }
+    block(cladding,0,y,0,span+1,0.30,12);
+    block(0x101a29,0,y+1.59,-1.12,span,3,7);
+    block(metal,0,y+1.16,5.71,span,0.06,0.06);
+    block(dark,0,y+0.52,5.71,span,0.72,0.04);
+    for (let j=0;j<bays;j++) {
+      const x = (j-(bays-1)/2)*3.2;
+      const lit = rnd();
+      const glass = lit<0.16 ? new THREE.Color(0.036,0.055,0.084) :
+        (lit<0.53 ? new THREE.Color(0.69,0.46,0.27) : new THREE.Color(0.27,0.39,0.5)).multiplyScalar(0.44+0.98*rnd());
+      lamp(glass,x,y+1.67,2.46,3.13,2.87,0.11);
+      block(metal,x-1.59,y+1.68,4.64,0.12,3.2,0.14);
+      block(dark,x,y+1.6,2.59,0.055,2.98,0.05);
+      block(metal,x,y+0.64,5.7,0.052,1.1,0.05);
+      if (lit>0.16) {
+        lamp(lit<0.53 ? warm : white,x,y+2.9,2.64,2.57,0.105,0.08);
+        const n = Math.floor(4*rnd());
+        for (let k=0;k<n;k++) {
+          const u = x-1.01+k*0.88+0.25*rnd();
+          visitors.add(u,y+0.15,3.35+rnd()*1.94,0.39);
         }
       }
     }
     visitors.build();
-    const roof = 3.1+3.3*decks;
-    block(0x939596,0,roof,0.5,span+2,0.41,13);
-    lamp(tower ? red : white,0,roof-0.16,7.04,span+1.92,0.084,0.08);
-    for (let k=-1;k<=1;k++) {
-      const x = k*span*0.29;
-      block(metal,x,roof+0.93,-2.15,2.8,1.55,2.21);
-      if (tower || !k) {
-        const height = 3+4*rnd();
-        block(metal,x,roof+height/2,-1,0.074,height,0.074);
-        lamp(red,x,roof+height,-1,0.13,0.19,0.13);
-      }
+    block(cladding,0,6.46,0.5,span+2,0.33,13);
+    block(accent,0,6.36,7.04,span+1.98,0.19,0.08);
+    // Screen the air handling units behind the parapet.
+    for(const u of [-9,9]) {
+      block(0x5e6c73,u,7.02,-2.1,4.65,0.89,2.45);
+      for(let k=0;k<4;k++) block(metal,u,6.77+k*0.19,-0.83,4.65,0.052,0.13);
     }
   }
+  buildVenues({scene,track,venues,hyper,merge,flagSpots,audience,frame,block,lamp,terrace,club,mobile,rnd});
 
   // Maintenance bay with a cab and equipment trailer. Keep vehicles
   // parallel to the service lane and outside the marshal sightline.
@@ -203,7 +199,6 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     for (let x=-6.5;x<4;x+=2.5) lamp(amber,x,1.22,1.34,0.1,0.065,0.06);
   }
 
-  let towerPlaced = false;
   let next = 0;
   for (let i=0; i<cl.length; i++) {
     if (s[i]<next) continue;
@@ -216,22 +211,8 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
         addPt(x,y);
         return true;
       };
-      const straight = Math.abs(track.curvature[i]) < 0.0028;
-      const paddock = s[i]<480 || s[i]>track.length-250;
-      if (straight && (paddock || rnd()<0.22) && setup(30,22)) {
-        gallery(paddock && !towerPlaced);
-        towerPlaced ||= paddock;
-        for (const u of [-17,17]) {
-          const a = new THREE.Vector3(u,0,0).applyMatrix4(frame);
-          addPt(a.x,-a.z);
-        }
-      } else if (rnd()<0.52 && setup(26,21)) {
-        terrace();
-        for (const u of [-16,16]) {
-          const a = new THREE.Vector3(u,0,0).applyMatrix4(frame);
-          addPt(a.x,-a.z);
-        }
-      } else if (setup(39,33)) {
+      // Leave unspectated stretches of woodland and grass between venues.
+      if (rnd()<0.62 && setup(39,33)) {
         part(hill,bankMaterial,0x435633,0,-0.06,0,28,4+rnd()*8,16);
       }
       if (rnd()<0.2 && setup(11.4,8)) {

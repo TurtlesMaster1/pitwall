@@ -1,7 +1,9 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
-import { adapt, directorShot, limits, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { planVenues, sitePoint } from "./venues.js";
+import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
 import { updateWear } from "./wear.js";
 import { bayWidth } from "./paddock.js";
@@ -34,6 +36,38 @@ for (let t=0;t<1200;t++) {
 }
 
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
+{
+  const track=archive.track;
+  const paths=[...track.centerline,...track.pit.path];
+  const clear=(x,y,r)=>paths.every(([u,v])=>(x-u)**2+(y-v)**2>=r*r);
+  const venues=planVenues(track,clear,(...pt)=>paths.push(pt));
+  assert.ok(venues.length>=4);
+  assert.equal(venues[0].side,-Math.sign(track.pit.lane_offset));
+  assert.deepEqual(venues[0].bays.map(b=>b.kind),["club","main","main","main","club"]);
+  assert.ok(venues.slice(1).every(v=>v.bays.every(b=>b.kind!=="club")));
+  for(const {i,side,bays} of venues) {
+    assert.ok(bays.length>=3);
+    if(bays.every(b=>b.kind==="terrace")) {
+      assert.ok(track.curvature[i]*side<0,"outside of the bend");
+      assert.ok(bays[0].yaw>bays[1].yaw && bays[1].yaw>bays[2].yaw);
+    }
+    for(const b of bays) for(const x of [-b.half,b.half]) {
+      const [px,py]=sitePoint(b,x,3);
+      assert.ok(track.centerline.every(([u,v])=>Math.hypot(u-px,v-py)>track.wall+7.5));
+    }
+  }
+  assert.deepEqual(planVenues(track,()=>false,()=>assert.fail("reserved rejected site")),[]);
+  const scene=new Scene(), noop=()=>{};
+  buildVenues({scene,track,venues,frame:new Matrix4(),flagSpots:[],mobile:false,rnd:()=>0.5,
+    block:noop,lamp:noop,club:noop,terrace:noop,hyper:{seating:noop,canopy:noop},merge:parts=>parts[0],
+    audience:{stand:noop,batch:()=>({add:noop,build:noop})}});
+  const paving=scene.getObjectByName("Spectator concourses").geometry.attributes.normal;
+  for(let i=0;i<paving.count;i++) assert.ok(paving.getY(i)>0.99,"pavement must face upwards");
+  const stand=scene.getObjectByName("Main grandstand");
+  const front=new Vector3(0,0,-1).applyQuaternion(stand.quaternion);
+  const bay=venues[0].bays[1];
+  assert.ok(front.dot(new Vector3(Math.sin(bay.yaw),0,Math.cos(bay.yaw)))>0.999);
+}
 const replay=decodeReplay(archive);
 assert.equal(replay[0].cars.length,22);
 assert.equal(replay[0].track_id,archive.track.id);
@@ -121,6 +155,11 @@ const damp = wake(0,()=>0), pooled = wake(0,()=>1);
 assert.ok(Math.max(...pooled) > Math.max(...damp)*1.7, "puddles feed denser spray");
 
 const poses = motion();
+const road=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(s){s.original=true;}});
+const shader={fragmentShader:"#include <opaque_fragment>"};
+road.onBeforeCompile(shader);
+assert.ok(shader.original && shader.fragmentShader.includes("gl_FragColor.a=32.0"));
+assert.notEqual(road.customProgramCacheKey(),"asphalt");
 const car = { id: 42, x: 15, y: 20, h: 0 };
 poses.update([{ c: car }]);
 car.x = 18;

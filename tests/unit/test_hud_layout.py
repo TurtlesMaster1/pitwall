@@ -43,3 +43,28 @@ const battle = { ...start, panel: { bottom: 80 }, corner: "se", scale: 1 };
 near(dragPanel(battle, 320, 300, false, viewport).scale, 130);
 near(dragPanel(battle, -320, -300, false, viewport).scale, 75);
 """], cwd=tmp_path, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_compact_standings_follow_selected_car(tmp_path):
+    source = Path(__file__).resolve().parents[2] / "static/js/ui/hud-geometry.js"
+    shutil.copy(source, tmp_path / "geometry.mjs")
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { timingRows } from "./geometry.mjs";
+
+assert.deepEqual(timingRows(0, -1, true), []);
+assert.deepEqual(timingRows(4, 2, true), [0, 1, 2, 3]);
+assert.deepEqual(timingRows(22, -1, true), [0, 1, 2, 3, 4, 5]);
+assert.deepEqual(timingRows(22, 10, true), [0, 8, 9, 10, 11, 12]);
+assert.deepEqual(timingRows(22, 21, true), [0, 17, 18, 19, 20, 21]);
+assert.deepEqual(timingRows(22, 10, false), Array.from({ length: 22 }, (_, i) => i));
+for (let i = 0; i < 22; i++) {
+  const rows = timingRows(22, i, true);
+  assert.equal(rows.length, 6);
+  assert.equal(rows[0], 0);
+  assert(rows.includes(i));
+  if (i > 0) assert(rows.includes(i - 1));
+  if (i < 21) assert(rows.includes(i + 1));
+}
+"""], cwd=tmp_path, check=True)

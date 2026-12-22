@@ -40,3 +40,11 @@ export function dragPanel({ rect, corner, scale, panel }, dx, dy, grid, viewport
   changes.y = percent(north ? top + rect.height - h : top, roomH - h);
   return changes;
 }
+
+// Keep the leader and the neighbours of the camera car. Return original
+// indices so qualifying positions and intervals still refer to the full field.
+export function timingRows(count, selectedIndex, compact) {
+  if (!compact || count <= 6) return Array.from({ length: count }, (_, i) => i);
+  const first = clamp(selectedIndex - 2, 1, count - 5);
+  return [0, first, first + 1, first + 2, first + 3, first + 4];
+}

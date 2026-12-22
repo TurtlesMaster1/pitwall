@@ -90,6 +90,7 @@ export function hudLayout(root, mobile, showSheet) {
   let saved = load(), draft = null, tab = "standings", previousSheet, drag;
   const mode = () => mobile.matches ? "mobile" : "desktop";
   const selected = () => picker.value;
+  const folded = node => node.matches(".tower--collapsed, .cc--compact");
   const active = () => (draft || saved)[mode()];
 
   // The race renderer replaces panel contents on each tick. Keep the grips
@@ -165,9 +166,9 @@ export function hudLayout(root, mobile, showSheet) {
         max = clamp(Math.floor(100 * (innerHeight - editor.offsetTop) / innerHeight), min, max);
         initial = Math.round(100 * sheet.offsetHeight / innerHeight);
       }
-      if (!mobile.matches && key === "width" && node.offsetWidth && !node.classList.contains("tower--collapsed"))
+      if (!mobile.matches && key === "width" && node.offsetWidth && !folded(node))
         initial = node.offsetWidth;
-      if (!mobile.matches && key === "height" && node.offsetHeight)
+      if (!mobile.matches && key === "height" && node.offsetHeight && !folded(node))
         initial = Math.round(100 * node.getBoundingClientRect().height / Math.max(1, innerHeight - 100));
       const value = active()[id]?.[key] ?? initial;
       return `<label class="slider"><span>${label}</span><input type="range" name="${key}" aria-label="${label}"
@@ -177,7 +178,7 @@ export function hudLayout(root, mobile, showSheet) {
     hint.textContent = !visible.checked ? "Turn on Visible to show this panel." :
       mobile.matches ? "Drag the top corners or adjust the sliders." :
       id === "cam" ? "Drag a panel to move it, or use the sliders." :
-      node.classList.contains("tower--collapsed") ? "Width applies when standings are expanded." :
+      folded(node) ? "Width and height apply when expanded." :
       node.offsetHeight ? "Drag to move. Pull a corner to resize." : "This panel appears when race data is available.";
   }
 
@@ -247,7 +248,7 @@ export function hudLayout(root, mobile, showSheet) {
     e.stopPropagation();
     if (selected() !== id) choose(id);
     const node = mobile.matches ? sheet : nodes[id];
-    const panel = node.classList.contains("tower--collapsed") ? {} : panels[id];
+    const panel = folded(node) ? {} : panels[id];
     drag = {
       id, panel, corner, pointer: e.pointerId, x: e.clientX, y: e.clientY,
       rect: node.getBoundingClientRect(), scale: (active()[id]?.scale ?? 100) / 100,

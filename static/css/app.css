@@ -798,6 +798,83 @@ body.hud-off [data-layout] { display: none; }
   .hud-editor p { display: none; }
 }
 
+/* The default TV layout leaves the track clear. Expand each readout in place. */
+@media (min-width: 1025px) {
+  .bc--race :is(.bc__card, .bc__battle, .bc__tower, .bc__cam):not(.hud-tinted) {
+    --glass: rgb(12 15 22 / .81);
+  }
+  .bc__tower { overflow-y: auto; }
+  .bc__tower .tower__head { position: sticky; top: 0; z-index: 5; background: var(--ink-1); }
+  .bc__tower.tower--collapsed, .bc__card.cc--compact { height: auto; }
+  .tower--collapsed .tower__head { height: 32px; padding: 0; }
+  .tower__expand, .cc__toggle, .bt__toggle {
+    display: flex; align-items: center; width: 100%; background: none; border: none;
+    font: inherit; color: inherit; cursor: pointer; text-align: left; padding: 0;
+  }
+  :is(.tower__expand, .cc__toggle, .bt__toggle):hover { background: var(--hover); }
+  :is(.tower__expand, .cc__toggle, .bt__toggle):focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  .tower__expand { justify-content: space-between; height: 100%; padding: 0 9px 0 12px; }
+  .tower__expand span:last-child { display: flex; align-items: center; gap: 4px; font-size: var(--fs-13); }
+  .tower__head--sc .tower__expand { color: var(--caution); }
+  .tower__expand .label { color: inherit; }
+  .tower__list--split::before {
+    content: ""; position: absolute; top: 23px; left: 0; right: 0;
+    border-bottom: 1px dashed var(--line-3); pointer-events: none;
+  }
+
+  .cc__details { display: flex; flex-direction: column; min-height: 0; }
+  .cc__details[hidden], .cc__toggle[aria-expanded=true] .cc__summary { display: none; }
+  .bc__card.cc--compact { width: 274px; border-top: 1px solid var(--glass-edge); }
+  .cc__toggle { flex: none; justify-content: center; gap: 5px; min-height: 34px; font-size: var(--fs-13); font-weight: var(--fw-semi); }
+  .cc__toggle[aria-expanded=true] { border-top: 1px solid var(--hair); }
+  .cc--compact .cc__toggle { display: grid; grid-template-columns: 1fr auto auto; padding: 8px 12px; }
+  .cc--compact .cc__toggle .ic { transform: rotate(180deg); }
+  .cc__summary {
+    display: grid; grid-column: 1 / -1; grid-row: 1; grid-template-columns: auto auto 1fr;
+    align-items: center; gap: 5px 8px; font-size: var(--fs-16); font-variant-numeric: tabular-nums;
+  }
+  .cc__summary strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .cc__rank { font-weight: var(--fw-black); }
+  .cc__pace { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 5px; line-height: 1; color: var(--text-2); font-size: var(--fs-12); }
+  .cc__pace b { color: var(--text); font-size: var(--fs-24); }
+  .cc__pace span { color: var(--text); margin-left: 6px; font-size: var(--fs-16); }
+  .cc--compact .cc__toggle-label, .cc--compact .cc__toggle .ic { grid-row: 1; align-self: end; margin-bottom: 2px; }
+  .cc--compact .cc__toggle-label { grid-column: 2; }
+  .cc--compact .cc__toggle .ic { grid-column: 3; }
+
+  .bc__battle { padding: 0; overflow: hidden; }
+  .bc__battle:not(.hud-custom) { left: 24px; transform: none; width: 430px; }
+  .bc:has(.bc__tower:not(.tower--collapsed)) .bc__battle:not(.hud-custom) { left: 312px; }
+  .bt__toggle { flex-direction: column; padding: 8px 32px 8px 12px; }
+  .bt__toggle .ic { position: absolute; bottom: 10px; right: 8px; }
+  .bt__toggle[aria-expanded=false] .ic { transform: rotate(180deg); }
+  .bt__toggle .bt__h, .bt__toggle .bt__row { width: 100%; }
+  .bt__toggle .bt__row { grid-template-columns: minmax(0, 1fr) 74px minmax(0, 1fr); gap: 8px; }
+  .bt__toggle .bt__who { max-width: 100%; font-size: var(--fs-14); gap: 6px; }
+  .bt__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .bt__toggle .bt__meta { gap: 5px; font-size: var(--fs-12); }
+  .bt__meta .meter { max-width: 28px; }
+  .bt__toggle .bt__gap b { font-size: var(--fs-20); }
+  .bt__toggle[aria-expanded=false] :is(.bt__h, .bt__meta, .bt__gap span) { display: none; }
+  .bt__toggle .bt__gap b::after { content: " s"; font-size: var(--fs-13); font-weight: var(--fw-regular); }
+
+  .bc__top:has(.bc__banner:not(:empty), .bc__pen:not([hidden])) .bc__pillslot:has(a[href="/race-b"]) { display: none; }
+  .bc__top .bc__pill--link, .bc__banner .banner { height: 34px; }
+  .bc__top .bc__pill--link { font-size: var(--fs-13); gap: 8px; }
+  .bc__top .bc__pill--link b { font-size: var(--fs-16); }
+  .bc__banner, .bc__banner .banner { max-width: 100%; }
+  .bc__banner .banner__k { font-size: var(--fs-12); padding: 0 10px; }
+  .bc__banner .banner__t { font-size: var(--fs-14); padding: 0 12px; }
+  .bc__cam.pills > button { padding-inline: 7px; }
+  .bc__cam .bc__lock span { display: none; }
+}
+@media (min-width: 1025px) and (max-width: 1179px) {
+  .bc__cam.pills > button { padding-inline: 4px; }
+  .bc__cam .bc__q .muted { display: none; }
+  .bc__card:not(.cc--compact, .hud-custom) { bottom: 76px; max-height: calc(100dvh - 148px); }
+  .bc:has(.bc__card:not(.cc--compact)) .bc__battle:not(.hud-custom) { display: none; }
+}
+
 /* Hide HUD (H): clear everything off the track view. The camera bar, top nav and account stay so it can be turned back on. */
 body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card,
 body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }

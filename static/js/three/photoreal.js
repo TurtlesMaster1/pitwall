@@ -136,7 +136,7 @@ export function asphaltTextures(N = 1024) {
 }
 
 // Gravel trap: rounded stones in tan / grey / white / brown, each with a dark contact edge.
-export const GRAVEL_TILE = 2.0;
+export const GRAVEL_TILE = 1.08;
 export function gravelTextures(N = 512) {
   const R = rng(33), c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
   x.fillStyle = "rgb(88,78,64)"; x.fillRect(0, 0, N, N);
@@ -723,7 +723,11 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       // a tyre. Use the recorded brake marks as the centre of each wash.
       float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
       float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
-      float scuff=rb.g*(0.58+0.47*treadFade*(drag-0.5));
+      float scuff=rb.g*(0.62+0.55*treadFade*(drag-0.5));
+      float stain=rb.b*smoothstep(0.08,0.63,mixGrade+0.3*drag);
+      g *= mix(vec3(1.0),vec3(0.37,0.34,0.32),stain);
+      float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
+      g *= 1.0+0.06*bleed-0.081*scuff;
       g *= max(0.16,1.0-0.62*rr-scuff);
       float offLine = 1.0 - clamp(rb.r * 2.0 + rb.g, 0.0, 1.0);
       g = mix(g, g * vec3(1.2, 1.14, 1.05), edgeZ * offLine * mix(0.5, 1.0, fbm(wp * 0.4 + 7.0)));   // dust and grit, warmer than the stone
@@ -743,7 +747,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       float bank = smoothstep(-0.043, 0.0, basin - waterline) * (1.0 - puddle)
         * smoothstep(0.08, 0.35, uWetA);
       g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
-    rough: `roughnessFactor *= (1.0 - 0.3 * rb.r) * mix(0.9, 1.08, fbm(wp * 0.6));
+    rough: `roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
       roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
@@ -752,7 +756,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
 export function gravelMaterial(outer = 0, wet) {
   const { map, normal } = gravelTextures();
   return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, tile: GRAVEL_TILE, bumpNear: 1.6, bumpFar: 0.0,
+    normal, tile: GRAVEL_TILE, tile2: 1.41, bumpNear: 1.18, bumpFar: 0.0,
     ...(outer ? {
       defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
       // The UVs are in six metre units along and across the run-off.
@@ -760,14 +764,18 @@ export function gravelMaterial(outer = 0, wet) {
       albedo: `
         float width = abs(vMapUv.y)*6.0;
         float verge = ${f1(outer)}-width;
-        float rake = verge+0.16*vn(wp*0.17)+0.032*vn(wp*1.5);
+        float rake = verge+0.21*vn(wp*0.17)+0.025*vn(wp*1.5);
         float ridge = cos(rake*47.0)*(1.0-smoothstep(0.018,0.1,fwidth(rake)));
         float rut = abs(abs(fract(rake/3.3)-0.5)-0.27);
         float tracks = 1.0-smoothstep(0.023,0.065,rut);
         float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
         g *= mix(vec3(0.87,0.84,0.83),vec3(0.39,0.34,0.32),soaked);
-        g *= (0.93+0.18*ridge-0.20*tracks)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
+        float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
+        float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
+        g *= (0.96+0.115*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        g *= 0.78+0.29*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
       bumpFar: 0.37,
@@ -827,7 +835,11 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       float bw = mix(0.036, 0.062, hB) * uSize.x * keep, bh = mix(0.14, 0.34, hA) * uSize.y * shrink * (0.27+0.73*keep);
       #ifdef GRASS_CLUMPS
         float patchHeight = vn(bxz*1.27)*0.64+vn(bxz*5.67)*0.36;
-        bh *= 0.48+1.16*patchHeight;
+        // Mown verges have short blades, scattered clumps and the
+        // occasional uncut stalk. Taper the strip closest to the paint.
+        float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
+        bh *= (0.62+0.61*patchHeight+0.46*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
+        bw *= 0.83+0.31*hD;
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face

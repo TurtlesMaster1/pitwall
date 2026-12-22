@@ -4,7 +4,7 @@
 // Sim (x, y) -> three (x, 0, -y), y up; sim heading h -> rotation.y = h. Car model forward = +x.
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
-// Asphalt rubber + brake marks (assets/rubber.png) are baked from 30 h of recorded race telemetry.
+// The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
 import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -426,8 +426,8 @@ function buildCircuit() {
     x.putImageData(img, 0, 0);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
   })();
-  const rubTex = new THREE.TextureLoader().load("/assets/rubber.png");
-  rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = 8; rubTex.wrapS = THREE.RepeatWrapping;
+  const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE) : new THREE.TextureLoader().load("/assets/rubber.png");
+  rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
   const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, size: hyper && !MOBILE ? 2048 : 1024, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
@@ -447,10 +447,11 @@ function buildCircuit() {
   WX.mats = [[aspMat, 0.9, 0.5, 0.55, 0.45], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
   asphalt.receiveShadow = true; scene.add(asphalt);
   const white = layer(PHOTO ? worldShader(std({ color: 0xdcdcd6, roughness: 0.74 }), "diffuseColor.rgb *= mix(0.74, 1.04, fbm(vWP.xz * 1.3)) * mix(0.88, 1.0, fbm(vWP.xz * 11.0));") : std({ color: 0xeeeeee, roughness: 0.6 }), 4);
+  const edgeMat = nightCircuit ? layer(nightCircuit.edgePaint(hw,rubTex,GLSL_NOISE,WX.roadWet),4) : white;
   // Paint inward from the same boundary used by the server and the 2D map.
   for (const sd of [1, -1]) {
     const edge = sd > 0 ? T.left : T.right;
-    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.026, 0.026, { edge1: edge }), white);
+    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.023, 0.023, { edge1: edge, rub: !!nightCircuit }), edgeMat);
     line.receiveShadow = !!hyper;
     scene.add(line);
   }
@@ -667,7 +668,7 @@ function buildCircuit() {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
-      clumps: !!broadcast, width: broadcast ? 0.73 : hyper ? 0.58 : 1, height: broadcast ? 0.58 : hyper ? 0.48 : 1 });
+      clumps: !!broadcast, width: broadcast ? 0.49 : hyper ? 0.58 : 1, height: broadcast ? 0.315 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
     for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);

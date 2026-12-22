@@ -1,6 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { planVenues, sitePoint } from "./venues.js";
@@ -40,6 +41,22 @@ for (let t=0;t<1200;t++) {
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
 {
   const track=archive.track;
+  const line=racingLine(track);
+  assert.equal(line.length,track.centerline.length);
+  for (let i=0;i<line.length;i++) {
+    assert.ok(Math.abs(line[i])<track.half_width-1);
+    assert.ok(Math.abs(line[i]-line[(i+1)%line.length])<1,"no step across the timing line");
+  }
+  assert.ok(Math.max(...line)>4 && Math.min(...line)<-4);
+  const map=circuitWear(track,true), repeat=circuitWear(track,true);
+  assert.deepEqual(map.image.data,repeat.image.data);
+  const peaks=[0,0,0];
+  const pixels=map.image.data;
+  for(let i=0;i<pixels.length;i+=4) for(let channel=0;channel<3;channel++)
+    peaks[channel]=Math.max(peaks[channel],pixels[i+channel]);
+  assert.ok(peaks.every(p=>p>100));
+  assert.equal(map.flipY,false);
+  map.dispose(); repeat.dispose();
   const paths=[...track.centerline,...track.pit.path];
   const clear=(x,y,r)=>paths.every(([u,v])=>(x-u)**2+(y-v)**2>=r*r);
   const venues=planVenues(track,clear,(...pt)=>paths.push(pt));

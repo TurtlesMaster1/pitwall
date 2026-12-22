@@ -12,6 +12,15 @@ export function bayWidth(boxes,i) {
   return THREE.MathUtils.clamp(pitch,8.5,16);
 }
 
+// Project the neighbouring bay onto local X. Some tracks supply boxes
+// in reverse order, and the same frontage can face any compass direction.
+export function loadingSide(boxes,i) {
+  if(boxes.length<2 || (i!==0 && i!==boxes.length-1)) return 0;
+  const b=boxes[i], next=boxes[i===0 ? 1 : i-1];
+  const dx=(b.x-next.x)*Math.cos(b.heading)+(b.y-next.y)*Math.sin(b.heading);
+  return Math.abs(dx)>4 ? Math.sign(dx) : 0;
+}
+
 function garageSigns(scene,boxes,frames,bays) {
   const canvas=document.createElement("canvas");
   const rows=boxes.length;
@@ -214,9 +223,9 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   const block=(...a)=>add(box,walls,...a);
   const metal=(...a)=>add(box,steel,...a);
   const light=(...a)=>add(box,lamps,...a);
-  function tyreStack(x,z,n) {
+  function tyreStack(x,z,n,base=0.057) {
     for(let i=0;i<n;i++) {
-      const y=0.255+i*0.338;
+      const y=base+0.166+i*0.338;
       add(tyre,rubber,0x212326,x,y,z,0.714,0.332,0.714);
       add(tyre,rubber,i%2 ? 0x6f2026 : 0x8e772e,x,y+0.169,z,0.58,0.009,0.58);
       add(tyre,rubber,0x16181b,x,y+0.178,z,0.52,0.012,0.52);
@@ -230,6 +239,42 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
       const w=0.13+0.48*random();
       light(j===0 ? 0x66cdc1 : j===3 ? 0xeb9042 : 0x718491,
         x-0.31+w/2,y+0.15-0.069*j,z+0.068*side,w,0.023,0.014);
+    }
+  }
+  function loadingApron(i,width) {
+    const side=loadingSide(boxes,i);
+    if(!side) return;
+    const x=u=>side*(width/2+u);
+    const end=new THREE.Vector3(x(5.8),0,10).applyMatrix4(frame);
+    addPt(end.x,-end.z);
+    // Keep the yard behind the working line of the mechanics. The trolley
+    // and crowd-control rails use the workshop batches at either end.
+    add(box,epoxy,0xb9bec0,x(3.6),0.027,9.55,7.2,0.06,12.3);
+    for(const d of [0.42,5.54,6.78]) {
+      metal(iron,x(d),0.13,3.76,0.38,0.12,0.38);
+      block(0xd37932,x(d),0.58,3.76,0.155,0.94,0.155);
+      block(chalk,x(d),0.91,3.76,0.162,0.15,0.162);
+    }
+    for(let k=0;k<4;k++) {
+      const z=5.45+k*2.8;
+      for(const d of [-1.24,1.24]) {
+        metal(iron,x(6.68),0.64,z+d,0.054,1.17,0.053);
+        metal(iron,x(6.68),0.102,z+d,0.65,0.08,0.14);
+      }
+      for(const y of [0.35,1.21]) metal(pale,x(6.68),y,z,0.049,0.045,2.53);
+      for(let j=-5;j<=5;j++) metal(iron,x(6.68),0.78,z+j*0.21,0.03,0.86,0.03);
+      if(k%2===0) block(0xb93a23,x(6.68),0.89,z,0.08,0.28,1.04);
+    }
+    for(let j=0;j<2;j++) {
+      const z=5.98+3.32*j;
+      add(floor,contact,0xffffff,x(1.04),0.07,z,2.5,1,3.86);
+      metal(dark,x(1.04),0.23,z,1.31,0.119,2.66);
+      for(const u of [0.48,1.6]) for(const v of [-1.17,1.17]) {
+        block(0x191b1f,x(u),0.14,z+v,0.13,0.17,0.17);
+        metal(pale,x(u),0.98,z+v,0.058,1.45,0.053);
+      }
+      for(const v of [-1.17,1.17]) metal(iron,x(1.04),1.68,z+v,1.17,0.075,0.06);
+      for(const d of [-0.77,0,0.77]) tyreStack(x(1.04),z+d,j===i%2 ? 4 : 3,0.29);
     }
   }
   function workshop(i,width) {
@@ -383,6 +428,7 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     const back=new THREE.Vector3(0,0,13).applyMatrix4(frame);
     addPt(back.x,-back.z);
     workshop(i,width);
+    loadingApron(i,width);
     terrace(i,width);
     pitWall(i,width);
     const staff=mobile ? 2 : 2+Math.floor(5*random());

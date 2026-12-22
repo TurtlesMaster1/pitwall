@@ -192,8 +192,17 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   // Maintenance bay with a cab and equipment trailer. Keep vehicles
   // parallel to the service lane and outside the marshal sightline.
   const tyre = new THREE.CylinderGeometry(0.5,0.5,1,12).rotateX(Math.PI/2);
+  const hardstanding = new THREE.PlaneGeometry().rotateX(-Math.PI/2);
   function transporter() {
     const livery = rnd()<0.5 ? 0xd8dad5 : 0x32415a;
+    // Run up to the service road 3.9 m in front of the bay. The occlusion
+    // below the trailer is still visible outside the shadow cascades.
+    part(hardstanding,steel,0x565953,0,0.012,0.9,18,1,6.7);
+    part(hardstanding,steel,0x2e3030,0,0.024,0,13.2,1,2.34);
+    for(const x of [-7.4,7.4]) {
+      part(hardstanding,steel,0xc2bca8,x,0.024,0,0.095,1,4.3);
+      block(0x99958b,x,0.1,-1.93,1.08,0.17,0.22);
+    }
     block(dark,0,0.84,0,13.4,0.46,2.39);
     block(livery,-1.54,2.41,0,10.55,2.78,2.58);
     block(0x29303b,-1.54,2.14,1.31,10.55,0.35,0.058);
@@ -201,12 +210,31 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     block(metal,-1.54,3.78,1.31,10.65,0.07,0.072);
     block(dark,-1.54,1.06,1.31,10.65,0.12,0.072);
     for (let k=0;k<3;k++) block(0xc44328,0.3+k*0.51,2.76,1.33,0.32,1.31,0.054,-0.4);
-    block(0xdde0d9,5.52,1.65,0,2.7,1.64,2.46);
-    block(0x19303d,5.52,2.77,0,2.68,0.8,2.42);
-    block(0xc1c2bd,5.47,3.28,0,2.68,0.28,2.48);
+    const paint=0xdde0d9, trim=0x182025;
+    block(paint,5.52,1.6,0,2.7,1.63,2.46);
+    block(0x253949,5.52,2.77,0,2.63,0.82,2.41);
+    block(paint,5.48,3.36,0,2.68,0.43,2.48);
+    block(paint,4.65,2.75,0,0.96,0.87,2.46);
+    block(trim,6.89,3.15,0,0.21,0.098,2.43);
+    block(trim,6.88,1.69,0,0.052,1.28,1.63);
+    block(trim,6.78,0.65,0,0.36,0.48,2.44);
+    block(metal,6.96,0.91,0,0.084,0.11,2.45);
+    for(let j=0;j<4;j++) block(metal,6.92,1.26+0.27*j,0,0.054,0.047,1.63);
+    for(const side of [-1,1]) {
+      block(paint,6.7,2.77,side*1.18,0.129,0.84,0.11,0.17);
+      block(trim,6.56,2.98,side*1.36,0.095,0.065,0.35);
+      block(trim,6.59,2.75,side*1.51,0.2,0.48,0.14);
+      block(0xd7d3bd,6.98,0.69,side*0.89,0.07,0.21,0.41);
+      block(0xb85120,6.98,0.69,side*1.15,0.07,0.2,0.09);
+      block(0xb12821,-6.74,0.77,side*0.92,0.087,0.18,0.45);
+      block(trim,-6.83,2.36,side*0.55,0.051,2.33,0.054);
+      block(0x3f5360,5.52,1.49,side*1.24,2.68,0.16,0.052);
+      block(metal,4.86,0.67,side*1.21,0.86,0.14,0.17);
+    }
     for (const x of [-5.8,-4.7,3,5.86]) {
       part(tyre,steel,0x15171c,x,0.52,0,1.03,1.03,2.61);
-      part(tyre,steel,metal,x,0.52,1.31,0.48,0.48,0.08);
+      part(tyre,steel,metal,x,0.52,0,0.57,0.57,2.65);
+      part(tyre,steel,trim,x,0.52,0,0.29,0.29,2.68);
     }
     for (let x=-6.5;x<4;x+=2.5) lamp(amber,x,1.22,1.34,0.1,0.065,0.06);
   }
@@ -250,7 +278,8 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   marshals.build();
   for (const {geometry,material,instances} of batches.values()) {
     const mesh = new THREE.InstancedMesh(geometry,material,instances.length);
-    mesh.castShadow=material===steel;
+    mesh.castShadow=material===steel && geometry!==hardstanding;
+    if(geometry===hardstanding) mesh.userData.cover=true;
     mesh.receiveShadow=material!==emissive;
     instances.forEach(([m,c],i) => {
       mesh.setMatrixAt(i,m);
@@ -328,5 +357,6 @@ export function serviceLanes(scene,track,strip,merge,nearPit,clearOf) {
   };
   const mesh = new THREE.Mesh(merge(pieces),material);
   mesh.userData.cover = true;
+  mesh.receiveShadow = true;
   scene.add(mesh);
 }

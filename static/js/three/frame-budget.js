@@ -11,7 +11,12 @@ export function limits(width, height, dpr, scale, mobile) {
 export function adapt(gov, seconds, now, ratio) {
   if (seconds <= 0 || seconds > 0.5) return ratio;
   const ms=seconds*1000;
-  if(ms<21) gov.lastFast=now;
+  // A lone short tick after a resize or a shader compile doesn't mean a
+  // 30 Hz display has switched back to 60. Require another close sample.
+  if(ms<21) {
+    if(now-(gov.fastTick ?? -Infinity)<110) gov.lastFast=now;
+    gov.fastTick=now;
+  }
   const fast=now-(gov.lastFast ?? -Infinity)<2500;
   const target=fast ? 1000/60 : 1000/30;
   gov.ema+=(Math.min(65,ms)-gov.ema)*0.09;
@@ -24,9 +29,17 @@ export function adapt(gov, seconds, now, ratio) {
     gov.misses=0;
     return Math.max(gov.min,ratio*(gov.ema>=target*1.38 ? 0.79 : 0.9));
   }
-  if(fast && now-(gov.headroom || 0)>5000 && ratio<gov.max) {
+  // Battery savers may only schedule one RAF every 33.3 ms. If startup
+  // dropped the scale, probe upwards after a long, stable sequence at the
+  // cap. A sustained overload uses the same immediate drop path as before.
+  const capped=!fast && Math.abs(ms-1000/30)<1.1 && Math.abs(gov.ema-1000/30)<0.6;
+  gov.steady=capped ? (gov.steady || 0)+1 : 0;
+  if((fast || gov.steady>=180) && now-(gov.headroom || 0)>5000 && ratio<gov.max) {
     gov.at=gov.headroom=now;
-    return Math.min(gov.max,ratio*1.09);
+    gov.steady=0;
+    // Three steps from the Low floor (76%) to native. Avoid a fourth
+    // allocation just to regain the last few rows at 30 Hz.
+    return Math.min(gov.max,ratio*(fast ? 1.09 : 1.10));
   }
   return ratio;
 }

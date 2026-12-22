@@ -12,7 +12,7 @@ import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
 import { updateWear } from "./wear.js";
-import { bayWidth } from "./paddock.js";
+import { bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
 import { fitAero } from "./aero.js";
@@ -213,6 +213,28 @@ assert.equal(capped.aoOff,false,"isolated hitches at 30 Hz preserve AO and resol
 let reduced=1;
 for(let i=0;i<10;i++) reduced=adapt(capped,0.048,6000+i*48,reduced);
 assert.ok(reduced<1 && !capped.aoOff,"retain contact shading under load");
+const cappedStartup={...budget,ema:1000/30,at:0};
+let recovering=budget.max;
+for(let i=0;i<90;i++)
+  recovering=adapt(cappedStartup,i===40 ? 1/60 : 1/30,10000+i*1000/30,recovering);
+assert.equal(recovering,budget.max,"one short tick can't lower the 30 Hz resolution");
+for(let i=0;i<10;i++) recovering=adapt(cappedStartup,0.05,13000+i*50,recovering);
+assert.ok(recovering<budget.max,"sustained overload reduces resolution even on battery");
+for(let i=0;i<850;i++) recovering=adapt(cappedStartup,1/30,13500+i*1000/30,recovering);
+assert.equal(recovering,budget.max,"a capped browser recovers from the startup drop");
+const lowCap={...limits(1920,1080,1,0.8,true),at:0,ema:1000/30};
+let lowScale=lowCap.min, allocations=0;
+for(let i=0;i<780;i++) {
+  const next=adapt(lowCap,1/30,10000+i*1000/30,lowScale);
+  if(next!==lowScale) allocations++;
+  lowScale=next;
+}
+assert.equal(lowScale,lowCap.max);
+assert.equal(allocations,3,"recover Low resolution within one clip without a fourth resize");
+const uneven={...budget,ema:1000/30,at:0};
+let variableScale=budget.min;
+for(let i=0;i<600;i++) variableScale=adapt(uneven,i%2 ? 0.035 : 0.032,i*33.5,variableScale);
+assert.equal(variableScale,budget.min,"irregular rendering is not proof of a display cap");
 const target={...budget,ema:16,at:0};
 let adaptive=budget.max;
 for(let i=1;i<=100;i++) adaptive=adapt(target,i%3===0 ? 2/60 : 1/60,i*22,adaptive);
@@ -658,6 +680,9 @@ assert.deepEqual(section(true),section(false),"changing detail keeps the same se
 // The preview and a live grid use different bay spacings.
 assert.equal(bayWidth([{x:0,y:0},{x:12.5,y:0}],0),12.5);
 assert.equal(bayWidth([{x:0,y:0},{x:6,y:8}],1),10);
+const rotatedBays=[23,13,3].map(y=>({x:14,y,heading:Math.PI/2}));
+assert.deepEqual(rotatedBays.map((_,i)=>loadingSide(rotatedBays,i)),[1,0,-1]);
+assert.equal(loadingSide(rotatedBays.slice(0,1),0),0);
 const straight={s:[0,30,60,90],length:100,heading:[0,0,0,0],centerline:[[0,0],[-70,0],[-40,0],[-10,0]]};
 const pole=new Vector3().setFromMatrixPosition(gridSlot(straight,0));
 const second=new Vector3().setFromMatrixPosition(gridSlot(straight,1));

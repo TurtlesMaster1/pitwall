@@ -13,6 +13,7 @@ import os
 from race import schedule as SCHED
 from race import standings as ST
 from race.store import Store
+from race.weather import DEFAULT_RAIN_CHANCE
 
 LIGHTS_S = 5.0               # five red lights, one per second, then a random hold
 QUALI_RUNOFF_S = 150.0       # after the flag, laps already started may still finish
@@ -30,7 +31,7 @@ DIVISION_QUALI_WAIT_S = 30.0    # the grid waits this much past the run-off for 
 
 class Director:
     def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=180.0, results_s=120.0, schedule=None,
-                 weather_cells=None, rain_chance=0.35):
+                 weather_cells=None, rain_chance=DEFAULT_RAIN_CHANCE):
         self.S = S
         self.store = Store(data_dir)
         self.laps_total = laps_total

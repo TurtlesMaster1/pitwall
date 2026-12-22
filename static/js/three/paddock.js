@@ -79,15 +79,19 @@ function serviceFloor(wet,noise) {
   const mat=new THREE.MeshStandardMaterial({roughness:0.86,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-6});
   mat.onBeforeCompile=sh=>{
     sh.uniforms.pitWet=wet;
-    sh.vertexShader="varying vec2 slab;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
-      slab=vec2(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz));`);
-    sh.fragmentShader=noise+"uniform float pitWet; varying vec2 slab;\n"+sh.fragmentShader
+    sh.vertexShader="varying vec3 slab;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+      slab=vec3(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz),
+        fract(dot(instanceMatrix[3].xz,vec2(0.0251,0.0618))));`);
+    sh.fragmentShader=noise+"uniform float pitWet; varying vec3 slab;\n"+sh.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
-        vec2 p=slab+vec2(0.0,0.55);
-        float grain=vn(p*42.0);
-        float oil=fbm(p*vec2(1.9,3.1));
-        float scuff=vn(p*vec2(5.0,43.0));
-        float track=abs(abs(p.y)-0.79);
+        vec2 p=slab.xy+vec2(0.0,0.55), seed=p+slab.z*17.9;
+        vec2 footprint=fwidth(p);
+        float grain=vn(seed*42.0);
+        float oil=fbm(seed*vec2(1.9,3.1));
+        float scuff=vn(seed*vec2(5.0,43.0));
+        // Entry and exit arc toward the fast lane on the same side.
+        float bend=max(0.0,abs(p.x)-2.0);
+        float track=abs(abs(p.y+0.057*bend*bend)-0.79);
         float tyre=1.0-smoothstep(0.14,0.32,track+0.07*oil);
         float parked=1.0-smoothstep(0.21,0.68,abs(abs(p.x)-1.80));
         float rubber=tyre*(0.21+0.45*parked)*(0.58+0.58*scuff);
@@ -101,10 +105,27 @@ function serviceFloor(wet,noise) {
         float border=1.0-smoothstep(0.046-aa,0.046+aa,abs(p.y+2.61));
         tint=mix(tint,vec3(0.82,0.80,0.72),border);
         tint=mix(tint,vec3(0.84,0.65,0.035),line*(0.62+0.36*grain));
-        tint*=1.0-0.32*smoothstep(2.0,3.5,p.y);
+        // Dark water collects behind the steel lip. Resolve the slots,
+        // rails and cross bars only while the pixel footprint permits it.
+        float yDrain=abs(p.y+2.38);
+        float drain=1.0-smoothstep(0.084-aa,0.089+aa,yDrain);
+        float edge=smoothstep(0.06-aa,0.073+aa,yDrain);
+        float crossBar=smoothstep(0.443,0.486,abs(fract(p.x*0.85)-0.5));
+        float bar=smoothstep(0.25,0.38,abs(fract(p.x*25.0)-0.5));
+        float slots=mix(0.36,bar,1.0-smoothstep(0.012,0.044,footprint.x));
+        float metal=max(edge,max(crossBar,slots));
+        float damp=(1.0-smoothstep(0.09,0.37,yDrain+0.21*(oil-0.5)))*pitWet;
+        tint*=1.0-0.34*damp;
+        tint=mix(tint,mix(vec3(0.008,0.009,0.012),vec3(0.125,0.143,0.156),metal),drain);
+        float side=1.0-smoothstep(3.61,4.48,abs(p.x));
+        float shelter=smoothstep(1.84,3.62,p.y);
+        tint*=1.0-shelter*mix(0.66,0.22,side);
+        tint*=1.0-0.42*smoothstep(0.58,0.81,oil)*smoothstep(0.0,0.62,parked+scuff*0.4);
+        tint*=0.93+0.11*slab.z;
         diffuseColor.rgb=tint*(1.0-0.39*pitWet);`)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        roughnessFactor-=pitWet*(0.43+0.2*oil);`);
+        roughnessFactor-=pitWet*(0.43+0.2*oil)+0.092*damp;
+        roughnessFactor=mix(roughnessFactor,0.42-0.22*pitWet,drain*metal);`);
   };
   return mat;
 }

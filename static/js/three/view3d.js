@@ -1958,6 +1958,12 @@ function at(p, yaw, im, col, tilt = 0, roll = 0) {
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(roll, yaw, tilt, "YZX"));
   put(im, new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)), col);
 }
+const patchPose=new THREE.Matrix4(), patchSize=new THREE.Vector3(), patchTone=new THREE.Color();
+function crewContact(x,z,yaw,length,width,strength) {
+  const y=z>3.4 ? 0.068 : 0.029;
+  patchPose.makeRotationY(yaw).scale(patchSize.set(length,1,width)).setPosition(x,y,z);
+  put(crewGfx.footprint,patchPose,patchTone.setRGB(strength,0,0));
+}
 function twoBone(a, b, L1, L2, pole) {   // returns [joint, end] for a two-segment limb reaching from a toward b, bending toward pole
   const dir = b.clone().sub(a); let d = dir.length(); dir.divideScalar(d || 1);
   d = Math.min(d, L1 + L2 - 1e-3);
@@ -2057,8 +2063,10 @@ function poseMan(man, f, suit) {
   _yq.setFromAxisAngle(_UP, f.yaw);
   const fwd = V(Math.cos(f.yaw), 0, -Math.sin(f.yaw)), lat = V(Math.sin(f.yaw), 0, Math.cos(f.yaw));
   const root = V(f.x, 0, f.z), walking = f.walk != null;
-  const stride = walking ? Math.sin(f.walk) * 0.26 : 0, bob = walking ? Math.abs(Math.cos(f.walk)) * 0.03 : 0;
-  const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob;
+  const stride = walking ? Math.sin(f.walk)*0.26 : f.stagger || 0;
+  const bob = walking ? Math.abs(Math.cos(f.walk))*0.03 : 0;
+  const floor=service ? 0.022+0.035*seg(f.z,3.27,3.59) : 0;
+  const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob + floor;
   const lean = f.lean || 0, tdir = _UP.clone().multiplyScalar(Math.cos(lean)).addScaledVector(fwd, Math.sin(lean));
   man.o.visible = true;
   for(const m of man.b.__meshes) {
@@ -2071,17 +2079,23 @@ function poseMan(man, f, suit) {
   aim(man, "hips", tdir, root.clone().setY(hipH).addScaledVector(fwd, -crouch * 0.06));
   if (service) {
     const center=boneB(man,"head").addScaledVector(tdir,M.skull).addScaledVector(fwd,0.022);
-    at(center,f.yaw,fullKit?crewGfx.helmet:crewGfx.helmetWide,suit,-0.08-0.62*lean-0.29*crouch);
-    at(V(f.x,0.037,f.z),f.yaw,crewGfx.footprint);
+    at(center,f.yaw+f.glance,fullKit?crewGfx.helmet:crewGfx.helmetWide,suit,
+      -0.08-0.62*lean-0.29*crouch+f.chin);
+    // Broad occlusion under the torso, biased away from the nearest boom.
+    const dx=f.x-(f.x< -0.5?-2.3:1.3), dz=f.z-THREE.MathUtils.clamp(f.z,-1.32,1.32);
+    crewContact(f.x+0.062*dx,f.z+0.092*dz,Math.atan2(-dz,dx),1.73,1.24,0.44+0.11*crouch);
   }
   for (const sd of [-1, 1]) {
     const n = sd === M.leftSign ? "L" : "R";
     const hip = boneB(man, "thigh" + n);
-    const foot = root.clone().addScaledVector(lat, sd * 0.12).addScaledVector(fwd, sd * stride + crouch * 0.22).setY(M.ankle);
+    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) : 0;
+    const foot = root.clone().addScaledVector(lat, sd*(0.12+0.079*crouch))
+      .addScaledVector(fwd,sd*stride+crouch*0.16).setY(M.ankle+floor+swing*0.092);
     const [knee, end] = twoBone(hip, foot, M.thigh, M.shin, fwd.clone().addScaledVector(lat, sd * 0.15));
     aim(man, "thigh" + n, knee.clone().sub(hip));
     aim(man, "shin" + n, end.clone().sub(knee));
     setBone(man.b["foot" + n], _yq.clone().multiply(M.rest["foot" + n].q));
+    if(service) crewContact(end.x+0.067*fwd.x,end.z+0.067*fwd.z,f.yaw,0.57,0.303,0.82-0.5*swing);
   }
   const hands = [];
   [-1, 1].forEach((sd, i) => {
@@ -2097,7 +2111,7 @@ function poseMan(man, f, suit) {
 }
 
 // where each mechanic stands, what they hold, at time s into the stop (s < 0: waiting for the car; rel >= 0: car released)
-function crewPose(role, k, s, D, rel, lift) {
+function crewPose(role, k, s, D, rel, lift, swing) {
   const R = { tyres: [] };
   const relK = rel >= 0 ? ease(rel / 0.45) : 0;
   if (role === "gun") {
@@ -2147,13 +2161,18 @@ function crewPose(role, k, s, D, rel, lift) {
       hands: [handle.clone().add(V(0, 0, -0.2)).add(off), handle.clone().add(V(0, 0, 0.2)).add(off)] };
   } else if (role === "rjack") {
     const inK = seg(s, 0, 0.3), up = lift / LIFT, back = relK;
-    const cradle = V(-2.95, 0.12 + lift * 1.1, 0), a = 0.55 - 0.3 * up, dir = V(-Math.cos(a), Math.sin(a), 0);
+    const co=Math.cos(swing), si=Math.sin(swing);
+    const cradle=V(-2.95,0.12+lift*1.1,0), a=0.55-0.3*up;
+    const dir=V(-co*Math.cos(a),Math.sin(a),si*Math.cos(a));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const wait = V(-4.6, 0, 2.6);
-    const home = V(handle.x - 0.55 - back * 0.6, 0, 0);
+    const home=V(handle.x-0.55*co-back*0.6,0,handle.z+(0.55+back*0.75)*si);
     const p = wait.clone().lerp(home, inK);
-    R.fig = { x: p.x, z: p.z, yaw: 0, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
-    if (inK >= 1) { R.jack = { p: cradle, dir }; R.fig.hands = [handle.clone().add(V(0, 0, -0.2)), handle.clone().add(V(0, 0, 0.2))]; }
+    R.fig = { x: p.x, z: p.z, yaw: swing, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
+    if (inK >= 1) {
+      R.jack={p:cradle,dir};
+      R.fig.hands=[-0.2,0.2].map(d=>handle.clone().add(V(si*d,0,co*d)));
+    }
   } else if (role === "lolli") {
     const go = rel >= 0;
     const tilt = go ? 0 : 1.05, aside = relK;
@@ -2204,7 +2223,7 @@ function drawCrew(cr, now, slot) {
   ROLES.forEach(([role, k], i) => {
     const corner = role==="gun" || role==="off" || role==="on";
     if (corner && !changeWheel(cr,k)) return;
-    const P0 = crewPose(role, k, corner ? workTime(cr,k) : s, D, rel, lift);
+    const P0 = crewPose(role, k, corner ? workTime(cr,k) : s, D, rel, lift,cr.jackSwing||0);
     let f = P0.fig, dx = 0, dz = 0;
     // walking out of the garage before the car arrives, and back in afterwards
     const spawn = V(f.x * 0.55 + (i % 3 - 1) * 0.6, 0, 4.6 + (i % 2) * 0.8);
@@ -2226,6 +2245,16 @@ function drawCrew(cr, now, slot) {
       f.lean=0.08;
       f.hands=null;
     }
+    if(service) {
+      // A wheel operator braces one boot ahead and turns to see the car
+      // coming into the box. Keep both hands on the tool through the turn.
+      const offset=(cr.id||0)*0.73+i*3.81, breath=Math.sin(offset+now*0.0027);
+      const waiting=cr.relT<0 && s<=0 && !cr.serving && w===1;
+      f.stagger=Math.sin(offset)*0.087;
+      f.lean=(f.lean||0)+0.029*Math.sin(offset)+0.016*breath;
+      f.glance=waiting && corner ? Math.sign(f.z)*(0.25+0.091*breath) : 0.045*breath;
+      f.chin=0.028*Math.sin(offset*1.39)+0.015*breath+(waiting&&corner ? 0.105 : 0);
+    }
     const man = men[slot * ROLES.length + i];
     const hands = poseMan(man, f, suit);
     const mid = hands[0].clone().add(hands[1]).multiplyScalar(0.5);
@@ -2239,7 +2268,7 @@ function drawCrew(cr, now, slot) {
       limb(back, fl, 0.022, _tc.set(0x111111)); limb(fl, V(p.x + 0.4, 0.03, 4.2), 0.022, _tc.set(0x111111));
     }
     if (P0.jack && w >= 1 && !cr.serving) {
-      const j = P0.jack, q = _Q.setFromUnitVectors(V(1, 0, 0), j.dir.clone().normalize());
+      const j=P0.jack, q=_Q.setFromEuler(new THREE.Euler(0,Math.atan2(-j.dir.z,j.dir.x),Math.asin(j.dir.y),"YZX"));
       put(crewGfx.jack, new THREE.Matrix4().compose(j.p, q, new THREE.Vector3(1, 1, 1)), suit);
     }
     if (P0.pole && service) {
@@ -2259,7 +2288,8 @@ function drawCrew(cr, now, slot) {
       if (service) {
         const transform=new THREE.Matrix4().makeScale(1,1,k<2 ? 0.86 : 1.13).setPosition(p);
         put(fullKit?crewGfx.wheel:crewGfx.wheelWide,transform,_tc.setHex(TYRE_HEX[comp] || 0xffd21f));
-        at(V(p.x,0.038,p.z),0,crewGfx.footprint);
+        const clearance=THREE.MathUtils.clamp((p.y-0.36)*2.9,0,1);
+        crewContact(p.x,p.z,0,0.68+clearance,0.62+0.45*clearance,0.79-0.47*clearance);
         continue;
       }
       at(p, 0, crewGfx.tyre);
@@ -2306,7 +2336,11 @@ function updateCrews(cars, dt, now, clock) {
     }
     seen.add(c.id);
     cr.color = c.color || cr.color;
-    cr.outT += dt;
+    // A skipped interval in a replay (or a restored background tab) can
+    // carry a car all the way from the pit entry to the jacks. Never start
+    // a wheel change with the operators still walking through the vehicle.
+    cr.outT += Math.max(dt,clock-(cr.lastTime??clock));
+    cr.lastTime=clock;
     const held = gridHold;
     const stopped = inPit && v < 0.4 && d < 2.5;
     if (cr.relT < 0 && cr.backT < 0) {
@@ -2315,6 +2349,8 @@ function updateCrews(cars, dt, now, clock) {
         director.events.push({ kind: "stop", id: c.id, at: now, prio: 4, text: `${dname(c)} · PIT STOP${c.pen > 0.05 && S.race.phase === "race" ? ` · ${Math.round(c.pen)}s PENALTY TO SERVE` : ""}` });
       }
       if (stopped) {
+        cr.outT=Math.max(cr.outT,WALK_T+ROLES.length*0.045);
+        if(service) cr.jackSwing=Math.max(cr.jackSwing||0,service.jackSwing(c,cars));
         cr.frame.x = c.x; cr.frame.y = c.y; cr.frame.h = c.h;   // lock exactly onto where the car stopped
         if (cr.stopT === 0) { cr.oldTyre = c.tyre; cr.newTyre = TYRE_HEX[c.next] ? c.next : "medium"; cr.dur = 2.4 + 6 * (c.dmg || 0); }
         const plan = stopPlans.get(c.id);

@@ -22,7 +22,7 @@ import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
 import { decodeReplay } from "../pit-replay.js";
-import { equipment, stopPlan } from "./pit-crew.js";
+import { equipment, jackSwing, stopPlan } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
@@ -441,7 +441,8 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
 assert.ok(front.fov>46 && front.fov<49);
-assert.ok(front.want.z<0 && Math.abs(back.want.z)<1e-6);
+assert.ok(front.want.z<=-0.09 && Math.abs(back.want.z)<1e-6);
+assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
 const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);
 assert.ok(narrow.fov>front.fov && narrow.fov<=84 && narrow.want.equals(front.want));
@@ -591,6 +592,15 @@ for (const samples of rideSamples.slice(1))
 
 // Small and large meshes must agree on the local pose and stay finite.
 const kit=equipment((geometry,material,count)=>({geometry,material,count,userData:{}}),4,68);
+for(const h of [0,Math.PI/2,2.1,-2.95]) {
+  const boxed={x:33,y:7,h,slot:2,st:"boxed"};
+  const queue=(gap,slot=2)=>[boxed,{x:33-gap*Math.cos(h),y:7-gap*Math.sin(h),st:"pit_in",slot}];
+  assert.ok(1.6*Math.sin(jackSwing(boxed,queue(6)))>1.24);
+  assert.ok(jackSwing(boxed,queue(10))>0 && jackSwing(boxed,queue(10))<1);
+  for (const group of [queue(6,5),queue(-6),queue(18),[boxed]])
+    assert.equal(jackSwing(boxed,group),0);
+}
+assert.equal(kit.footprint.count,68*3+4*8);
 for (const part of ["wheel","helmet"]) {
   const full=kit[part], proxy=kit[part+"Wide"];
   assert.equal(full.count,proxy.count);

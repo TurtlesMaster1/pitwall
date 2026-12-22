@@ -3,6 +3,21 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export { stopPlan } from "../pit-service.js";
 
+// The game can double-stack two team-mates six metres apart. A straight
+// rear jack would put the operator above the following car's front wing.
+// Swing the handle towards the garage, retaining the central pickup point.
+export function jackSwing(car,cars) {
+  const co=Math.cos(car.h), si=Math.sin(car.h);
+  for(const other of cars) {
+    if(other===car || other.slot!==car.slot || other.st!=="pit_in") continue;
+    const x=other.x-car.x, y=other.y-car.y;
+    const gap=-x*co-y*si;
+    if(gap<0 || gap>13 || Math.abs(x*si-y*co)>2.5) continue;
+    return 1.01*(1-THREE.MathUtils.smoothstep(gap,7.8,13));
+  }
+  return 0;
+}
+
 // The suit coordinates are from the mechanic's unskinned bind pose. The
 // pattern, stitched seams and printed chest/back marks follow every joint.
 export function raceSuit(material) {
@@ -135,13 +150,17 @@ function gun(add) {
   add(box(0.039,0.038,0.188),ink,0.2,0.02,0);
 }
 export function equipment(mk,crews,men) {
-  const shadow=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,color:0x030304});
+  // The apron is itself offset over the pit road. Keep its footprint in
+  // front of both layers while respecting the depth of boots and tyres.
+  const shadow=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,color:0x030304,
+    polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-12});
   shadow.onBeforeCompile=sh=>{
-    sh.vertexShader="varying vec2 offset;\n"+sh.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\n offset=uv-0.5;");
-    sh.fragmentShader="varying vec2 offset;\n"+sh.fragmentShader.replace("#include <color_fragment>",
-      "diffuseColor.a=0.77*pow(max(0.,1.-4.*dot(offset,offset)),2.);");
+    sh.vertexShader="varying vec3 patchUV;\n"+sh.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n patchUV=vec3(uv-0.5,instanceColor.r);");
+    sh.fragmentShader="varying vec3 patchUV;\n"+sh.fragmentShader.replace("#include <color_fragment>",
+      "diffuseColor.a=patchUV.z*pow(max(0.,1.-4.*dot(patchUV.xy,patchUV.xy)),2.);");
   };
-  const footprint=mk(new THREE.PlaneGeometry(1.39,0.99).rotateX(-Math.PI/2),shadow,men+crews*8,false);
+  const footprint=mk(new THREE.PlaneGeometry().rotateX(-Math.PI/2),shadow,men*3+crews*8,false);
   footprint.renderOrder=1;
   footprint.userData.noAO=true;
   return {

@@ -10,6 +10,7 @@
 //   "lock"     the camera lock changed (car id or null)
 //   "conn"     connection status changed (S.conn)
 //   "quality"  the live feed quality changed (S.quality: "high" | "low"; js/quality.js)
+//   "follow"   the 2D map's Follow toggle changed (S.opts.follow; js/map2d.js)
 import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
@@ -27,7 +28,7 @@ export const S = {
   latest: null,                  // newest frame (full state merged with positions)
   selected: null, selBy: null,   // car id, and who picked it ("user" | "director" | "drive")
   locked: null,                  // car id the camera stays on (the viewer picked it); null = the director chooses
-  opts: { lidar: true, hitbox: false, labels: false },
+  opts: { lidar: true, hitbox: false, labels: false, follow: false },
   clock: { offset: 0, rate: 1, init: false },
   race: { at: 0, skew: 0, phase: "race", quali: {}, names: [] },
   auth: { token: null, user: null, admin: false },

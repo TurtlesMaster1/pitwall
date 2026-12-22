@@ -493,6 +493,7 @@ export function audience(scene, random, time, rain, mobile) {
 
   function batch(matrix, standing=false, official=false) {
     const instances = [], data=[], colours=[];
+    let colors;
     const local = pick(teams);
     let family = local;
     return {
@@ -508,11 +509,17 @@ export function audience(scene, random, time, rain, mobile) {
         instances.push(new THREE.Matrix4().compose(p.set(x,y,z),facing,size).premultiply(basis));
         const mood=uniform!=null ? 0.16+0.32*random() : random();
         data.push(random(),occupied ? mood : -1,depth,official ? -0.39 : standing ? 0.39 : 0);
+        return instances.length-1;
+      },
+      uniform(index,color) {
+        // Shared by every level of detail, including the reflected seats.
+        colors.setXYZ(index,color.r,color.g,color.b);
+        colors.needsUpdate=true;
       },
       build() {
         if (!instances.length) return;
         const info=new THREE.InstancedBufferAttribute(new Float32Array(data),4);
-        const colors=new THREE.InstancedBufferAttribute(new Float32Array(colours),3);
+        colors=new THREE.InstancedBufferAttribute(new Float32Array(colours),3);
         let placement;
         function make(detailed,distant=false,compact=false) {
           const key = (standing ? 4 : 0)+(detailed ? 1 : compact ? 3 : distant ? 2 : 0);

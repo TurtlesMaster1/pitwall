@@ -5,23 +5,29 @@ import { ingest, setTrack } from "./store.js";
 
 export function decodeReplay(data) {
   // Cut on recorded arrivals. Stay onboard until the box enters the shot.
-  const first = data.stops.find(e => e.car === 1);
-  const second = data.stops.find(e => e.car === 15);
+  const first = data.stops?.find(e => e.car === 1 && e.kind==="pit");
+  const second = data.stops?.find(e => e.car === 15 && e.kind==="pit");
+  const timeline = data.events || data.stops || [];
   let event = 0;
   return data.frames.map(({ t, wx, c }) => {
     const events = [];
-    while (data.stops[event]?.t <= t) events.push(data.stops[event++]);
+    while (timeline[event]?.t <= t) events.push(timeline[event++]);
     const cars = c.map(row => {
       const car = { ...data.cars[row[0]] };
       data.fields.forEach((key,i) => { car[key] = row[i]; });
       return car;
     });
-    const stop = t < first.t + 3.5 ? first : second;
-    const elapsed = t - stop.t;
-    const shot = elapsed < -1.5 ? "tcam" : elapsed > 4.7 ? "rear" : stop === first ? "pitcam" : "pitwide";
-    return { t, cars, events, pitReplay: {id:stop.car, shot}, track_id: data.track.id,
-      track_name:data.track.name, race: { phase:"race", race_id:data.race, type:data.track.type }, cars_per_player:2,
+    // Archive clips without the pit sequence run the normal race director.
+    const snapshot={ t, cars, events, track_id: data.track.id, track_name:data.track.name,
+      race: { phase:"race", race_id:data.race, type:data.track.type }, cars_per_player:2,
       weather:{rain:wx[0], wetness:wx[1]}, _full:Math.floor(t*2) };
+    if(first && second) {
+      const stop = t < first.t + 3.5 ? first : second;
+      const elapsed = t - stop.t;
+      const shot = elapsed < -1.5 ? "tcam" : elapsed > 4.7 ? "rear" : stop === first ? "pitcam" : "pitwide";
+      snapshot.pitReplay = {id:stop.car, shot};
+    } else snapshot.race.lap=1+Math.max(...cars.map(car=>car.laps||0));
+    return snapshot;
   });
 }
 

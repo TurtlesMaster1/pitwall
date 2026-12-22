@@ -12,7 +12,7 @@ export function bayWidth(boxes,i) {
   return THREE.MathUtils.clamp(pitch,8.5,16);
 }
 
-function garageSigns(scene,boxes,frames) {
+function garageSigns(scene,boxes,frames,bays) {
   const canvas=document.createElement("canvas");
   const rows=boxes.length;
   const row=Math.min(80,Math.floor(4096/rows));
@@ -22,7 +22,9 @@ function garageSigns(scene,boxes,frames) {
   map.colorSpace=THREE.SRGBColorSpace;
   map.anisotropy=8;
   const signs=new THREE.PlaneGeometry(1,1).rotateY(Math.PI);
-  signs.setAttribute("bay",new THREE.InstancedBufferAttribute(Float32Array.from(boxes,(_,i)=>i),1));
+  // Repeat each team's live sign on the rear and side walls without
+  // another draw or an extra livery texture.
+  signs.setAttribute("bay",new THREE.InstancedBufferAttribute(Float32Array.from({length:rows*3},(_,i)=>i%rows),1));
   const paint=new THREE.MeshStandardMaterial({map,roughness:0.57,emissiveMap:map,emissive:0xaaaaaa,emissiveIntensity:0.46});
   paint.onBeforeCompile=sh=>{
     sh.uniforms.rows={value:rows};
@@ -31,11 +33,14 @@ function garageSigns(scene,boxes,frames) {
         vMapUv.y=1.0-(bay+0.95-uv.y*0.9)/rows;
         vEmissiveMapUv=vMapUv;`);
   };
-  const fascia=new THREE.InstancedMesh(signs,paint,rows);
+  const fascia=new THREE.InstancedMesh(signs,paint,rows*3);
   fascia.name="Team identifiers";
   frames.forEach((m,i)=>{
     const width=bayWidth(boxes,i)-0.3;
     fascia.setMatrixAt(i,new THREE.Matrix4().makeScale(width,0.91,1).setPosition(0,5.13,2.86).premultiply(m));
+    fascia.setMatrixAt(i+rows,new THREE.Matrix4().makeScale(5.44,0.478,1).setPosition(0,2.87,10.53).premultiply(m));
+    fascia.setMatrixAt(i+rows*2,new THREE.Matrix4().makeRotationY(-Math.PI/2)
+      .scale(new THREE.Vector3(3.84,0.36,1)).setPosition(-3.78,1.88,6.51).premultiply(m));
   });
   scene.add(fascia);
   const seen=[];
@@ -52,6 +57,18 @@ function garageSigns(scene,boxes,frames) {
       const code=name+"|"+color;
       if(seen[i]===code) return;
       seen[i]=code;
+      // Cabinet paint and workwear follow the same slot as the timing feed.
+      // Repaint only on a change of roster, not for every camera or frame.
+      const bay=bays[i];
+      if(car?.color) bay.tint.set(color);
+      else bay.tint.setHex(bay.fallback);
+      const enamel=bay.tint.clone().multiplyScalar(0.71);
+      for(const [mesh,id] of bay.fittings) {
+        mesh.setColorAt(id,enamel);
+        mesh.instanceColor.needsUpdate=true;
+      }
+      const polo=bay.tint.clone().multiplyScalar(0.47);
+      for(const [group,id] of bay.staff) group.uniform(id,polo);
       ctx.save();
       ctx.translate(0,i*row);
       ctx.scale(canvas.width/896,row/80);
@@ -130,6 +147,32 @@ function serviceFloor(wet,noise) {
   return mat;
 }
 
+// Match the overhead strips and the occlusion along the cabinet toe kick.
+function garageFloor(noise) {
+  const mat=new THREE.MeshStandardMaterial({roughness:0.56});
+  mat.onBeforeCompile=sh=>{
+    sh.vertexShader="varying vec3 localFloor;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+      localFloor=vec3(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz)+9.55,
+        fract(dot(instanceMatrix[3].xz,vec2(0.1513,0.0933))));`);
+    sh.fragmentShader=noise+"varying vec3 localFloor;\n"+sh.fragmentShader
+      .replace("#include <color_fragment>",`#include <color_fragment>
+        vec2 p=localFloor.xy;
+        float along=abs(p.x), contact=min(3.84-along,9.60-p.y);
+        float wear=vn(p*vec2(14.0,29.0)+localFloor.z);
+        float grime=vn(p*5.2+wear*0.21+localFloor.z);
+        float line=min(abs(fract(p.y/1.26)-0.5),abs(fract(p.x/1.35)-0.5));
+        float seams=1.0-smoothstep(0.001,0.009,line);
+        float spill=abs(fract((p.y-4.08)/1.99+0.5)-0.5);
+        float walk=smoothstep(0.71,1.48,along)*(1.0-smoothstep(1.48,1.58,along));
+        vec3 epoxy=mix(vec3(0.27,0.288,0.295),vec3(0.085,0.097,0.11),0.45*walk);
+        vec3 deck=epoxy*(0.80+0.12*grime+0.064*wear-0.14*seams+0.24*exp(-9.8*spill*spill));
+        diffuseColor.rgb*=deck*(0.26+0.74*smoothstep(-0.12,0.93,contact));`)
+      .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
+        roughnessFactor+=0.089*seams+0.17*(grime-0.5);`);
+  };
+  return mat;
+}
+
 export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   const boxes=pit.boxes;
   const frames=boxes.map(b=>new THREE.Matrix4().makeRotationY(b.heading).setPosition(b.x,0,-b.y));
@@ -139,13 +182,25 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   const windows=new THREE.MeshStandardMaterial({roughness:0.15,metalness:0.71,envMapIntensity:1.43});
   const lamps=new THREE.MeshBasicMaterial();
   const rubber=new THREE.MeshStandardMaterial({roughness:0.94});
-  const apron=serviceFloor(wet,noise);
+  const apron=serviceFloor(wet,noise), epoxy=garageFloor(noise);
   const box=new THREE.BoxGeometry();
   const floor=new THREE.PlaneGeometry().rotateX(-Math.PI/2);
   const tyre=new THREE.CylinderGeometry(0.5,0.5,1,20);
   const white=new THREE.Color(2.56,2.79,3.1), amber=new THREE.Color(2.67,1.62,0.73);
   const iron=0x62676e, dark=0x20262c, pale=0xb7bdc0, chalk=0xdadbd7;
   const paint=[0xb01a26,0x174d7f,0x184a45,0x484c52,0xac5315,0x253e60];
+  const bays=boxes.map((_,i)=>{
+    const fallback=paint[i%paint.length];
+    return {fallback,tint:new THREE.Color(fallback),fittings:[],staff:[]};
+  });
+  const finishes=new Map(bays.map(bay=>[bay.tint,bay]));
+  const contact=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,color:0x05070a});
+  contact.onBeforeCompile=sh=>{
+    sh.vertexShader="varying vec2 spot;\n"+sh.vertexShader
+      .replace("#include <begin_vertex>","#include <begin_vertex>\nspot=uv-0.5;");
+    sh.fragmentShader="varying vec2 spot;\n"+sh.fragmentShader
+      .replace("#include <color_fragment>","diffuseColor.a=0.61*pow(max(0.,1.-4.*dot(spot,spot)),2.);");
+  };
   const groups=new Map();
   const tint=new THREE.Color(), size=new THREE.Vector3();
   let frame, section, people;
@@ -178,11 +233,11 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     }
   }
   function workshop(i,width) {
-    const half=width/2, hue=paint[i%paint.length];
+    const half=width/2, hue=bays[i].tint;
     // The apron meets the 16 m pit road at the slow lane. Keep all fixed
     // equipment behind the active tyre crew and the path to the fast lane.
     add(floor,apron,0xffffff,0,0.022,0.55,width,1,6.65);
-    block(0x777b7c,0,0.027,9.55,width,0.06,12.3);
+    add(box,epoxy,0xffffff,0,0.027,9.55,width,0.06,12.3);
     block(0x313842,0,2.47,13.3,width,4.92,4.75);
     block(0xa7acaf,0,5.22,9.28,width,1.13,12.72);
     block(0x2b2e34,0,5.13,2.94,width-0.25,0.94,0.13);
@@ -207,10 +262,18 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     block(hue,0,2.87,10.62,8,0.51,0.15);
     block(0x383c45,0,0.64,10.11,7.9,1.19,1.05);
     metal(pale,0,1.25,10.08,7.95,0.077,1.19);
-    for(let j=-2;j<=2;j++) consoleAt(j*1.36,1.88,9.83,-1);
+    for(let j=-2;j<=2;j++) {
+      const x=j*(1.18+0.094*(i%3));
+      consoleAt(x,1.87+0.037*((j+i+2)%2),9.83,-1);
+      block(0x1e2027,x,1.308,9.76,0.44,0.038,0.154);
+      block(0x2d3239,x+0.29,1.31,9.76,0.052,0.05,0.091);
+    }
+    metal(iron,0,3.42,10.52,7.48,0.084,0.18);
+    light(white,0,3.356,10.42,6.44,0.035,0.055);
     for(const side of [-1,1]) {
       const x=side*(2.87+0.25*random()),z=5.85+3.1*random();
       block(hue,x,0.68,z,1.40,1.07,0.75);
+      add(floor,contact,0xffffff,x,0.067,z,2.7,1,1.49);
       metal(0xafafb2,x,1.26,z,1.48,0.106,0.89);
       for(let j=0;j<5;j++) metal(0x23292b,x,1.1-0.17*j,z-0.382,1.28,0.038,0.03);
       for(const dx of [-0.58,0.58]) block(0x151719,x+dx,0.13,z,0.12,0.16,0.53);
@@ -218,6 +281,14 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
       if(random()<0.62) tyreStack(3.37*side,5.02,2);
       block(0xcc2427,side*4.27,0.43,3.25,0.19,0.72,0.25);
       metal(dark,side*4.27,0.85,3.25,0.09,0.15,0.13);
+      for(const dy of [0.28,0.67]) metal(iron,side*4.27,dy,3.25,0.22,0.038,0.27);
+      const rail=3.76*side;
+      metal(iron,rail,2.71,7.43,0.095,0.112,6.38);
+      block(dark,rail,1.23,9.19,0.32,2.31,0.72);
+      for(let j=0;j<5;j++) {
+        metal(iron,rail-side*0.14,0.47+0.37*j,8.816,0.42,0.031,0.052);
+        light(j%3 ? 0x71add0 : 0x55bd94,rail-side*0.19,0.54+0.37*j,8.806,0.13,0.038,0.051);
+      }
     }
     // An overhead boom, hose reel and work light extend into the box.
     // Drop one air line per corner, keeping the apron clear of hoses.
@@ -317,8 +388,10 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     const staff=mobile ? 2 : 2+Math.floor(5*random());
     for(let j=0;j<staff;j++) {
       const x=(j%3-1)*1.47+random()*0.74-0.37;
-      people.add(x,0.08,6.36+1.58*(j%2)+0.95*random(),0.93,true,
-        j%2 ? 0 : Math.PI-x*0.65,frame,paint[i%paint.length]);
+      const z=6.36+1.58*(j%2)+0.95*random();
+      const id=people.add(x,0.057,z,0.93,true,j%2 ? 0 : Math.PI-x*0.65,frame,bays[i].fallback);
+      bays[i].staff.push([people,id]);
+      add(floor,contact,0xffffff,x,0.068,z,1.05,1,0.89);
     }
     if(i%7===6 || i===frames.length-1) people.build();
   });
@@ -326,13 +399,15 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     const mesh=new THREE.InstancedMesh(geo,mat,parts.length);
     mesh.name="Pit building";
     mesh.castShadow=mat===walls;
-    mesh.receiveShadow=mat!==lamps;
-    if(mat===walls || mat===apron) mesh.userData.cover=true;
+    mesh.receiveShadow=mat!==lamps && mat!==contact;
+    if(mat===contact) mesh.userData.noAO=true;
+    if(mat===walls || mat===apron || mat===epoxy) mesh.userData.cover=true;
     parts.forEach(([m,c],j)=>{
       mesh.setMatrixAt(j,m);
       mesh.setColorAt(j,tint.set(c));
+      finishes.get(c)?.fittings.push([mesh,j]);
     });
     scene.add(mesh);
   }
-  return garageSigns(scene,boxes,frames);
+  return garageSigns(scene,boxes,frames,bays);
 }

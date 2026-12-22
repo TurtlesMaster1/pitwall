@@ -568,16 +568,23 @@ export function rainStreaks(scene, intensity, time, mobile) {
 
 // Resolve on the presentation grid after tone mapping, outside temporal history.
 export const lens = `
-  uniform float sensorTime, glassWet;
+  uniform float sensorTime, glassWet, barrel;
   uniform sampler2D visor;
   uniform vec2 sourcePixel;
   float grain(vec2 p) {
     return fract(52.982 * fract(dot(p,vec2(0.06711,0.00584))));
   }
-  vec3 sharpen(vec3 rgb) {
+  // Inverse radial distortion for compact on-car lenses. Hold the four
+  // corners inside the sensor and use the same coordinates for all taps.
+  vec2 opticalUv(vec2 uv) {
+    vec2 p=uv-0.5;
+    vec2 image=2.0*p*normalize(vec2(aspect,1.0));
+    return 0.5+p*(1.0-barrel*(1.0-dot(image,image)));
+  }
+  vec3 sharpen(vec3 rgb, vec2 imageUv) {
     vec2 p=vec2(sourcePixel.x,0.0), q=vec2(0.0,sourcePixel.y);
-    vec3 a=texture2D(tDiffuse,vUv-p).rgb, b=texture2D(tDiffuse,vUv+p).rgb;
-    vec3 c=texture2D(tDiffuse,vUv-q).rgb, d=texture2D(tDiffuse,vUv+q).rgb;
+    vec3 a=texture2D(tDiffuse,imageUv-p).rgb, b=texture2D(tDiffuse,imageUv+p).rgb;
+    vec3 c=texture2D(tDiffuse,imageUv-q).rgb, d=texture2D(tDiffuse,imageUv+q).rgb;
     vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
     float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
     vec3 detail=rgb-0.25*(a+b+c+d);
@@ -588,7 +595,7 @@ export const lens = `
     rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
     return clamp(rgb+detail*(0.43-0.61*smoothstep(0.10,0.63,contrast)),0.0,1.0);
   }
-  vec3 throughGlass(vec3 scene) {
+  vec3 throughGlass(vec3 scene, vec2 imageUv) {
     if (glassWet>0.001) {
       float h=texture2D(visor,vUv).r;
       if(h>0.001) {
@@ -596,8 +603,8 @@ export const lens = `
         vec2 n=vec2(texture2D(visor,vUv-px).r-texture2D(visor,vUv+px).r,
                     texture2D(visor,vUv-py).r-texture2D(visor,vUv+py).r);
         vec2 bend=n*vec2(0.068/aspect,0.068);
-        vec3 light=texture2D(tDiffuse,vUv-bend).rgb*0.44;
-        light+=0.28*(texture2D(tDiffuse,vUv-0.78*bend).rgb+texture2D(tDiffuse,vUv-1.21*bend).rgb);
+        vec3 light=texture2D(tDiffuse,imageUv-bend).rgb*0.44;
+        light+=0.28*(texture2D(tDiffuse,imageUv-0.78*bend).rgb+texture2D(tDiffuse,imageUv-1.21*bend).rgb);
         float rim=smoothstep(0.06,0.46,length(n));
         float glint=pow(max(0.0,dot(normalize(vec3(n,0.15)),vec3(-0.42,0.82,0.38))),8.0);
         light=light*(1.0-0.27*rim)+vec3(0.78,0.88,1.0)*(glint*0.47+0.046*rim);

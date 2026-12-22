@@ -364,7 +364,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -412,7 +412,7 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
         const sy = kind ? s * 1.55 : s * 0.92, sxz = kind ? s * 0.78 : s * (0.9 + R() * 0.25);
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
-          m4.compose(ps.set(x, 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+          m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
         } else m4.compose(ps.set(x, trunkH * (kind ? 0.5 : 0.75), -y), q, sc.set(sxz, sy, sxz));
         hi.setMatrixAt(i, m4); lo.setMatrixAt(i, m4);
         if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
@@ -436,7 +436,8 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
           const [x,y]=arr[Math.floor(i*arr.length/count)];
           const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
           q.setFromAxisAngle(up,undergrowth()*6.28);
-          m4.compose(ps.set(x+undergrowth()*7-3.5,-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          const ground=elevation?.(x,y) || 0;
+          m4.compose(ps.set(x+undergrowth()*7-3.5,ground-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
           shrubs.setMatrixAt(i,m4);
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }

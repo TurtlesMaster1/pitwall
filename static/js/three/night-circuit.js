@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
+export { terrain } from "./terrain.js";
 export { catchFence } from "./catch-fence.js";
 export { circuitWear, edgePaint } from "./racing-surface.js";
 export { planVenues, sitePoint } from "./venues.js";

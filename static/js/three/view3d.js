@@ -696,7 +696,8 @@ function buildCircuit() {
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
-    v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+    const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed);
+    v3.trees = PH.buildTrees({ groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
   } else {
     const lump = (r, ox, oy, oz) => {
@@ -991,7 +992,7 @@ function build() {
   }
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
-    uniforms: { ...(broadcast ? { glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
+    uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
       sat: { value: hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
@@ -999,15 +1000,16 @@ function build() {
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
       ${broadcast?.lens || ""}
       void main(){
-        vec4 c = texture2D(tDiffuse, vUv);
-        ${broadcast ? "c.rgb=sharpen(c.rgb);" : ""}
+        vec2 imageUv = ${broadcast ? "opticalUv(vUv)" : "vUv"};
+        vec4 c = texture2D(tDiffuse, imageUv);
+        ${broadcast ? "c.rgb=sharpen(c.rgb,imageUv);" : ""}
         if (blur > 0.0) {   // radial motion blur toward the edges at speed (onboard/chase)
           vec2 dir = vUv - 0.5; float m = smoothstep(0.12, 0.62, length(dir));
           vec3 acc = c.rgb; for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * blur * float(i)).rgb;
           c.rgb = mix(c.rgb, acc / 7.0, m);
         }
         if (sunVis > 0.0) {   // low sun: soft glare + a faint horizontal streak
-          vec2 q = (vUv - sunUv) * vec2(aspect, 1.0); float r = length(q);
+          vec2 q = (imageUv - sunUv) * vec2(aspect, 1.0); float r = length(q);
           c.rgb += vec3(1.0, 0.78, 0.5) * sunVis * glare * (0.12 * exp(-r * 10.0) + 0.025 * exp(-r * 2.5) + 0.03 * exp(-abs(q.y) * 110.0) * exp(-abs(q.x) * 3.0));
         }
         float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -1015,7 +1017,7 @@ function build() {
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
         vec2 d = vUv - 0.5; c.rgb *= mix(1.0 - vig, 1.0, smoothstep(0.85, 0.3, length(d * vec2(1.0, 0.8))));
-        gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb)" : "c.rgb"}, 1.0); }`,
+        gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
   }));
   if (PHOTO && !v3.mb && PQ.get("mb") === "1") {   // camera motion blur (?mb=1): reads a depth pre-pass, see renderMotionBlur()
     mbDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -1056,7 +1058,12 @@ function renderMotionBlur(sel, dt) {
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
-  u.strength.value = broadcast && cut ? 0 : Math.min(1.5, mb.shutter / Math.max(0.004, dt || 0.0167));   // displacement is per frame; scale it to the shutter time
+  // Longer integration under the lights. Work in seconds to keep the
+  // same exposure when the browser changes presentation rate.
+  const shutter = broadcast && !PQ.has("mblur")
+    ? mb.shutter * (1.0 + 0.43*v3.sun.lamps + (curShot()==="tcam" ? 0.17 : 0))
+    : mb.shutter;
+  u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
@@ -2782,6 +2789,7 @@ function loop(now) {
     if (broadcast) {
       const heat=shot === "tv" ? v3.sun.direct*(1-WX.cover.value)*(1-WX.wet) : 0;
       v3.motion.uniforms.heat.value.set(heat,TIME.value);
+      u.barrel.value = shot==="tcam" ? 0.046 : shot==="rear" ? 0.028 : shot==="cockpit" ? 0.055 : 0;
       u.sensorTime.value = TIME.value;
       u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
       u.visor.value = v3.visor.texture;

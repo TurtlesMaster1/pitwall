@@ -7,19 +7,23 @@ import { bodyDesign } from "./bodywork.js";
 
 const pod = new THREE.Vector3(-0.628,1.198,0);
 const lensOffset = 0.111;
+// The forward barrel occupies the left half of the transverse pod. Aim
+// it back towards the centreline about five metres beyond the airbox.
+const lensZ = reverse => reverse ? 0 : -0.049;
 const yAxis = new THREE.Vector3(0,1,0);
 
 export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   const direction=reverse ? -1 : 1;
   const eye=pod.clone();
   eye.x+=direction*lensOffset;
+  eye.z=lensZ(reverse);
   // Frame the helmet crown and both mirrors at 16:9. Preserve most of
   // the horizontal field on a narrower screen, limiting edge stretch.
-  const halfAngle = (reverse ? 55 : 46) * Math.PI/360;
+  const halfAngle = (reverse ? 56 : 48) * Math.PI/360;
   const expand = Math.max(1,1.62/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -2.35 : -5.25,0), fov);
+    new THREE.Vector3(20*direction,reverse ? -2.35 : -5.10,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
@@ -87,11 +91,11 @@ function components(yellow,design) {
   part(roundedBox(0.194,0.058,0.314,0.014),black,pod.x,pod.y-0.016,0);
   part(roundedBox(0.196,0.046,0.318,0.016),cap,pod.x,pod.y+0.027,0);
   for(const s of [-1,1]) {
-    const end=pod.x+s*lensOffset;
+    const end=pod.x+s*lensOffset, z=lensZ(s<0);
     part(new THREE.CylinderGeometry(0.034,0.036,0.026,16).rotateZ(Math.PI/2),
-      black,end-s*0.011,pod.y,0);
+      black,end-s*0.011,pod.y,z);
     part(new THREE.CylinderGeometry(0.023,0.023,0.006,16).rotateZ(Math.PI/2),
-      glass,end+s*0.004,pod.y,0);
+      glass,end+s*0.004,pod.y,z);
     part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.158*s);
     for(const dx of [-0.062,0.062]) {
       part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);

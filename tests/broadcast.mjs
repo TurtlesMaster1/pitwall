@@ -1,6 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { terrain } from "./terrain.js";
 import { catchFence } from "./catch-fence.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
@@ -42,6 +43,16 @@ for (let t=0;t<1200;t++) {
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
 {
   const track=archive.track;
+  const surround=new Scene();
+  const x=track.centerline.map(p=>p[0]),y=track.centerline.map(p=>p[1]);
+  const minx=Math.min(...x), maxx=Math.max(...x), miny=Math.min(...y), maxy=Math.max(...y);
+  const cx=(minx+maxx)/2, cy=(miny+maxy)/2;
+  const ground=terrain(surround,{cx,cy,minx,maxx,miny,maxy},track.scenery_seed);
+  assert.ok(track.centerline.every(([u,v])=>ground(u,v)===0));
+  assert.equal(ground(maxx+121,maxy+121),0);
+  assert.ok(ground(maxx+520,cy)>5);
+  const slopes=surround.children[0].geometry.attributes.normal;
+  for(let i=0;i<slopes.count;i++) assert.ok(slopes.getY(i)>0);
   const fence=new Scene();
   catchFence(fence,[[track.wall_left,true,1],[track.wall_right.slice(10,53),false,-1]]);
   assert.equal(fence.children.length,3);
@@ -317,13 +328,15 @@ assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
 assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>44 && front.fov<49);
+assert.ok(front.fov>46 && front.fov<49);
+assert.ok(front.want.z<0 && Math.abs(back.want.z)<1e-6);
+assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
 const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);
 assert.ok(narrow.fov>front.fov && narrow.fov<=84 && narrow.want.equals(front.want));
 chassis.position.y=0.04;
 chassis.rotation.x=0.12;
 const moved=onCar(chassis,Math.PI/2,false,new Vector3(6,0,-5),up);
-assert.ok(Math.abs(moved.want.y-(0.04+front.want.y*Math.cos(0.12)))<1e-6);
+assert.ok(Math.abs(moved.want.y-(0.04+front.want.y*Math.cos(0.12)-front.want.z*Math.sin(0.12)))<1e-6);
 assert.ok(moved.target.z<moved.want.z);
 assert.ok(Math.abs(up.x)>0.1);
 

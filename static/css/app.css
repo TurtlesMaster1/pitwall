@@ -880,7 +880,8 @@ body.hud-off [data-layout] { display: none; }
   }
   .bc__tower :is(.trow--sel,.trow--own) .trow__n em { color: white; }
   .bc__tower .trow__n:has(.trow__pen) { letter-spacing: 0; }
-  .bc__tower .tower__slot:nth-child(even) .trow:not(:hover,.trow--sel,.trow--own) { background: #ffffff06; }
+  .bc__tower .tower__slot--alt:not(.is-moving) .trow:not(:hover,.trow--sel,.trow--own) { background: #ffffff06; }
+  .tower__list--reflow .tower__slot { transition: none; }
   .bc__tower .trow .tick { height: 72%; transform: skewX(-8deg); }
   .bc__tower .seg { background: transparent; padding: 0; }
   .bc__tower .tower__head:not(.tower__head--sc) { background: #20222d; }

@@ -421,7 +421,7 @@ export async function mount(el) {
         r._moveUntil = now + 450; r._up = i < was;
       }
       r._i = i;
-      r.className = "tower__slot" + (r._moveUntil > now ? " is-moving" + (r._up ? " is-up" : "") : "");
+      r.className = "tower__slot" + (slot%2 ? " tower__slot--alt" : "") + (r._moveUntil > now ? " is-moving" + (r._up ? " is-up" : "") : "");
     });
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     // team points (v1 style, live): only when players run several cars
@@ -446,7 +446,7 @@ export async function mount(el) {
       const ty = `translateY(${i * rowHeight}px)`;
       if (el2.style.transform !== ty) { const was = el2._i ?? i; el2.style.transform = ty; el2._moveUntil = now + 450; el2._up = i < was; }
       el2._i = i;
-      el2.className = "tower__slot" + (el2._moveUntil > now ? " is-moving" + (el2._up ? " is-up" : "") : "");
+      el2.className = "tower__slot" + (i%2 ? " tower__slot--alt" : "") + (el2._moveUntil > now ? " is-moving" + (el2._up ? " is-up" : "") : "");
     });
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     const foot = gridFoot() || `<div class="tower__foot"><span>Grid from qualifying${racing ? " · ▲▼ places since the start" : ""}</span></div>`;
@@ -924,9 +924,20 @@ export async function mount(el) {
   const resetPanels = e => {
     if (!e.isTrusted) return; // The renderer also signals a resize when enabling 3D.
     closeView(); closeSoundPanel(); closeGfxPanel();
+    // A paused race may not send another snapshot for half a second.
+    // Reflow the timing slots on resize, without animating a false pass.
+    twl.classList.add("tower__list--reflow");
+    t1 = 0;
+    tick();
+    cancelAnimationFrame(reflow);
+    reflow = requestAnimationFrame(() => {
+      reflow = requestAnimationFrame(() => twl.classList.remove("tower__list--reflow"));
+    });
   };
+  let reflow;
   window.addEventListener("resize", resetPanels);
   subs.push(() => {
+    cancelAnimationFrame(reflow);
     document.removeEventListener("pointerdown", dismissView);
     window.removeEventListener("resize", resetPanels);
   });
@@ -1005,10 +1016,10 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
-    if (traceTrack !== S.track || traceRace !== S.latest?.race?.id) {
+    if (traceTrack !== S.track || traceRace !== S.latest?.race?.race_id) {
       traces.clear();
       traceTrack = S.track;
-      traceRace = S.latest?.race?.id;
+      traceRace = S.latest?.race?.race_id;
     }
     recordSpeeds(traces, S.latest?.cars, demo?.distance || S.track?.length, !!demo);
     if (openRequested && S.auth.user && S.latest) openMyDecisions();

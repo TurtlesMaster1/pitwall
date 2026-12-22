@@ -537,13 +537,19 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
         vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
         float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
         vec3 g = mix(ga, gb, blendStone);
-        vec3 rb = ${rubber ? "texture2D(rubber, vUvR).rgb" : "vec3(0.0)"};
+        vec4 rb = ${rubber ? "texture2D(rubber, vUvR)" : "vec4(0.0)"};
         ${albedo}
         diffuseColor.rgb *= g;`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + rough)
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + post)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-        { vec3 nm = texture2D(nrmTex, p1).xyz * 2.0 - 1.0;
+        { // The height and colour maps must sample exactly the same stones.
+          // A canvas has its origin at the top. Rotate the second gradient
+          // back into world XZ before blending the two sets of slopes.
+          vec2 nm = (texture2D(nrmTex, fineUv).xy * 2.0 - 1.0)*vec2(1.0,-1.0);
+          ${rubber?.isDataTexture ? `
+          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0)*vec2(1.0,-1.0);
+          nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
           vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
@@ -586,14 +592,24 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
   float meadow = smoothstep(0.38, 0.71, vn(wp * 0.014) + 0.18 * (vn(wp * 0.091) - 0.5));
   g *= mix(vec3(1.0), mix(vec3(0.72, 0.87, 0.92), vec3(1.38, 1.06, 0.78), meadow), 1.0 - tk.z);
   #ifdef GRASS_CLUMPS
-    // Use the same soaked patches and wheel tracks on blades and ground.
-    float sod = vn(wp*0.16+0.46*vn(wp*1.9)) + 0.27*vn(wp*3.8);
-    float worn = smoothstep(0.56,1.13,sod);
-    g *= mix(vec3(0.90,0.94,0.99),vec3(0.65,0.55,0.43),worn);
-    g *= 1.0+0.12*tk.x;
-    return mix(g,vec3(0.77,0.48,0.68)*g,tk.y);
+    // Connected patches of damp and sun-bleached grass continue under
+    // the blades, across the mowing passes and into the distant field.
+    float sod=vn(wp*0.058+0.25*vn(wp*0.23))+0.21*(vn(wp*0.49)-0.5);
+    float dry=smoothstep(0.42,0.88,sod);
+    g*=mix(vec3(0.69,0.849,0.94),vec3(1.09,0.866,0.646),dry);
+    g*=1.0+0.084*tk.x;
+    return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
+  #endif
+}
+float tussocks(vec2 wp, float dcam) {
+  #ifdef GRASS_CLUMPS
+    float nd=1.0-smoothstep(11.0,86.0,dcam);
+    return 1.0+nd*((vn(wp*8.0+3.0)-0.5)*0.231+(vn(wp*2.6+7.0)-0.5)*0.25);
+  #else
+    float nd=1.0-smoothstep(25.0,140.0,dcam);
+    return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
   #endif
 }
 vec3 grassMacro(vec2 wp, float dcam) {
@@ -601,9 +617,7 @@ vec3 grassMacro(vec2 wp, float dcam) {
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
-  float nd = 1.0 - smoothstep(25.0, 140.0, dcam);
-  float t1 = vn(wp * 26.0), t2 = vn(wp * 8.0 + 3.0), t3 = vn(wp * 2.6 + 7.0);
-  g *= 1.0 + nd * ((t1 - 0.5) * 0.46 + (t2 - 0.5) * 0.5 + (t3 - 0.5) * 0.4);
+  g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
@@ -613,8 +627,7 @@ float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += 
 vec3 grassMacroLite(vec2 wp, float dcam) {
   vec3 g = vec3(1.0);
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
-  float nd = 1.0 - smoothstep(25.0, 140.0, dcam);
-  g *= 1.0 + nd * ((vn(wp * 26.0) - 0.5) * 0.46 + (vn(wp * 8.0 + 3.0) - 0.5) * 0.5 + (vn(wp * 2.6 + 7.0) - 0.5) * 0.4);
+  g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x;
@@ -653,7 +666,7 @@ export function grassMaterial(night = false) {
   const { map, normal, mean } = grassTextures();
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: 1.1, bumpFar: 0.0,
+    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
       g *= grassMacro(wp, dcam);
@@ -663,7 +676,11 @@ export function grassMaterial(night = false) {
       float tufts = vn(wp*1.27)*0.64+vn(wp*5.67)*0.36;
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
-      g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;`,
+      #ifdef GRASS_CLUMPS
+        g *= 0.907 + (tufts-0.5)*0.193 + detail*(wisps-0.5)*0.257;
+      #else
+        g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
+      #endif`,
   });
   if (night) m.defines.GRASS_CLUMPS = 1;
   m.userData.mean = mean; m.userData.tfU = tfU;
@@ -736,8 +753,10 @@ export function puddleAt(x, z, wet, offLine = 0.5, matchShader = false) {
 export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 1024, reflection } = {}) {
   const { map, normal } = asphaltTextures(size);
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
+  const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex, bumpScale: "(1.0 - 0.7 * puddle)", tile2: 1.37,   // the second, rotated layer of the anti-tiling blend: nearly the same scale, so stones stay stones (grass can afford a coarse one)
+    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
+    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
     uniforms: { uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
@@ -746,18 +765,32 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       // Mottling between the size of individual stones and whole paving
       // passes remains readable under a short shutter at racing speed.
       float mixGrade = vn(wp*2.75+vn(wp*0.81));
+      ${paving ? `
+      // Fresh binder hides the chips. Traffic polishes the wheel tracks
+      // while the edges retain more pale aggregate and an open texture.
+      float age=rb.a;
+      float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
+      float aggregate=clamp(0.48+0.37*age-0.36*polish+0.17*(mixGrade-0.5),0.22,0.94);
+      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
+      ` : ""}
       g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
-      float lf = (lat + 7.5) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));                    // four paving passes, each a touch different
+      float wander=vn(vec2(sTr*0.14,2.5))-0.5;
+      float lf = (lat + 7.5 + 0.055*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
       g *= 1.0 + (lh - 0.5) * 0.07;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
       seam = 1.0 - smoothstep(0.0, max(0.02, fwidth(lat) * 1.2), jd);
-      float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;   // cross joints, staggered pass to pass
+      ${paving ? `
+      float lay=vn(vec2(sTr*0.012,lat*1.64+0.19*wander));
+      float streak=vn(vec2(sTr*0.075,lat*6.41+0.32*wander));
+      g*=1.0+0.105*(lay-0.5)+0.071*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      ` : `
+      float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.08;
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);`}
       float sec = floor(sTr / 70.0);                                                              // a repair patch in about one 70 m section in five
       if (h21(vec2(sec, 9.1)) > 0.8) {
         float pc = mix(-5.5, 5.5, h21(vec2(sec, 2.2))), pa = mix(0.7, 2.2, h21(vec2(sec, 4.4)));
@@ -768,11 +801,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       }
       g *= 1.0 - 0.17 * rpatch;
       edgeZ = smoothstep(5.2, 7.2, abs(lat));                                                     // dust blown to the edges
-      // resurfacing: the lap was relaid a section at a time over the years, so it changes tone (newer = darker and
-      // bluer, older = paler and browner) at a joint straight across the track every few hundred metres
+      ${paving ? `
+      g*=mix(0.82,1.14,age)*mix(vec3(0.95,0.975,1.08),vec3(1.058,1.0,0.927),age);
+      ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
       g *= mix(0.86, 1.13, age) * mix(vec3(0.96, 0.98, 1.04), vec3(1.04, 1.0, 0.94), age);
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);`}
       ` : `
       g *= mix(0.84, 1.1, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
       g = mix(g, g * vec3(1.1, 1.04, 0.92), 0.5 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
@@ -808,7 +842,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
         * smoothstep(0.08, 0.35, uWetA);
       g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
     rough: `roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);`,
+      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);
+      ${paving ? "roughnessFactor*=mix(0.80,1.056,age)*(1.0-0.11*polish-0.145*seam+0.07*(lay-0.5));" : ""}`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
@@ -898,8 +933,8 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // Mown verges have short blades, scattered clumps and the
         // occasional uncut stalk. Taper the strip closest to the paint.
         float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
-        bh *= (0.62+0.61*patchHeight+0.46*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
-        bw *= 0.94+0.39*hD;
+        bh *= (0.68+0.44*patchHeight+0.29*uncut)*(1.0-0.35*smoothstep(0.045,0.36,cov));
+        bw *= 0.82+0.27*hD;
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
@@ -1075,14 +1110,18 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <common>", "#include <common>\n" + BLADE_FRAG_DEFS)
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
-            vec3 c = vGcol * mix(vec3(0.6, 0.66, 0.52), vec3(1.06, 1.08, 0.9), tt) * (0.86 + 0.28 * vRnd);   // dark in the thatch, sunlit at the tip
+            #ifdef GRASS_CLUMPS
+              vec3 c=vGcol*mix(vec3(0.778,0.801,0.745),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+            #else
+              vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
+            #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
           vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + 0.35 * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
-          reflectedLight.indirectDiffuse *= mix(0.45, 1.0, smoothstep(0.0, 0.7, vBH));   // sky light barely reaches the base of the sward
+          reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
           #if NUM_DIR_LIGHTS > 0
           { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
             float sh = 1.0;

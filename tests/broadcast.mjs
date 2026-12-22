@@ -75,6 +75,18 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   assert.ok(Math.max(...line)>4 && Math.min(...line)<-4);
   const map=circuitWear(track,true), repeat=circuitWear(track,true);
   assert.deepEqual(map.image.data,repeat.image.data);
+  const high=circuitWear(track), ages=new Set();
+  const age=(texture,x,y)=>texture.image.data[4*(x+y*texture.image.width)+3];
+  for(let row=12;row<map.image.height;row+=24) {
+    assert.equal(age(map,0,row),age(map,map.image.width-1,row),"paving wraps across the finish");
+    for(let x=0;x<map.image.width;x++) {
+      const v=age(map,x,row);
+      ages.add(v);
+      assert.ok(v===age(high,x*2,row*2) || v===age(high,x*2+1,row*2),"same repair on both tiers");
+    }
+  }
+  assert.ok(ages.size>10);
+  high.dispose();
   const peaks=[0,0,0];
   const pixels=map.image.data;
   for(let i=0;i<pixels.length;i+=4) for(let channel=0;channel<3;channel++)

@@ -37,7 +37,27 @@ export function racingLine(track) {
   return path;
 }
 
-// R: polished racing line, G: braking and lateral scrub, B: fluid stains.
+// Stagger adjacent paver runs, with occasional newer strips across a section
+// that was already open. Build the plan in metres before sampling it so every
+// graphics tier sees the same joints. The first section spans the timing line.
+function pavingPlan(length,seed) {
+  const sample=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const count=Math.max(2,Math.round(length/202));
+  const plan=[];
+  for(let i=0;i<count;i++) {
+    const dist=(i+0.27+0.46*sample())*length/count;
+    const age=0.16+0.74*sample(), repair=sample()<0.3 ? Math.floor(sample()*4) : -1;
+    const stagger=Math.min(6,length/(count*8));
+    const runs=Array.from({length:4},(_,pass)=>({
+      start:dist+(sample()-0.5)*stagger,
+      value:Math.round(255*(pass===repair ? 0.065+0.15*sample() : age+(sample()-0.5)*0.123)),
+    }));
+    plan.push(runs);
+  }
+  return plan;
+}
+
+// R: polished line, G: lateral scrub, B: fluid stains, A: surface age.
 // One filtered texture replaces the fixed circuit bake. The datums are at
 // texel centres. U wraps at the timing line and V spans -10..10 metres.
 export function circuitWear(track,low=false) {
@@ -47,6 +67,7 @@ export function circuitWear(track,low=false) {
   const pixels=new Uint8Array(w*h*4);
   const lane=new Float32Array(w), load=new Float32Array(w);
   let seed=(track.scenery_seed ?? track.seed ?? 1327)>>>0;
+  const paving=pavingPlan(length,seed^0x63a71519);
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const index=(i,j)=>4*(i+j*w);
   for(let i=0,k=0;i<w;i++) {
@@ -125,7 +146,16 @@ export function circuitWear(track,low=false) {
       }
     }
   }
-  for(let i=3;i<pixels.length;i+=4) pixels[i]=255;
+  for(let j=0;j<h;j++) {
+    const lat=(j+0.5)*20/h-10;
+    const pass=Math.min(3,Math.max(0,Math.floor((lat+7.5)/3.75)));
+    let value=paving.at(-1)[pass].value, next=0;
+    for(let i=0;i<w;i++) {
+      if(next<paving.length && (i+0.5)*length/w>=paving[next][pass].start)
+        value=paving[next++][pass].value;
+      pixels[index(i,j)+3]=value;
+    }
+  }
   const texture=new THREE.DataTexture(pixels,w,h,THREE.RGBAFormat);
   texture.wrapS=THREE.RepeatWrapping;
   texture.generateMipmaps=true;

@@ -9,6 +9,8 @@ const port=Number(arg("port",8195)), width=Number(arg("width",1536)), height=Mat
 const level=arg("level","high"), count=Number(arg("frames",1)), fps=Number(arg("fps",30));
 const depth=process.argv.includes("--depth");
 const directory=path.resolve(arg("out","captures"));
+const baseline=arg("match","");
+if(baseline)assert.notEqual(path.resolve(baseline),directory,"Keep the baseline in a separate directory");
 const replay=path.resolve(arg("replay",path.join(__dirname,"../static/fixtures/pit-replay.json")));
 const data=JSON.parse(fs.readFileSync(replay,"utf8"));
 const grid=data.frames[0].c.every(row=>row[data.fields.indexOf("v")]===0);
@@ -37,6 +39,23 @@ for(const name of shots){
   assert.ok(angles[name][3]+(count-1)/fps<=duration,"Clip would run beyond the replay");
 }
 fs.mkdirSync(directory,{recursive:true});
+
+// Framing may change between renderers. Never let changes to the actual
+// race, timing, resolution or driver selection masquerade as a visual win.
+function validateMatch(name,current) {
+  const previous=JSON.parse(fs.readFileSync(path.join(baseline,name+".json"),"utf8"));
+  for(const key of ["race","chunk","track","level","fps","options"])
+    assert.deepEqual(current[key],previous[key],name+" changed "+key);
+  assert.equal(current.frames.length,previous.frames.length,name+" changed frame count");
+  current.frames.forEach((frame,i)=>{
+    const ref=previous.frames[i], where=name+" frame "+i;
+    for(const key of ["id","shot","cars","internal","output"])
+      assert.deepEqual(frame[key],ref[key],where+" changed "+key);
+    assert.ok(Math.abs(frame.time-ref.time)<1e-6,where+" changed simulation time");
+    assert.ok(Math.abs(frame.speed-ref.speed)<0.01,where+" changed speed");
+    assert.ok(frame.target.every((v,k)=>Math.abs(v-ref.target[k])<0.01),where+" changed car position");
+  });
+}
 
 async function capture(browser) {
   const page=await browser.newPage({viewport:{width,height}});
@@ -172,9 +191,9 @@ async function capture(browser) {
       frames.push(meta);
     }
     console.log(name,frames[0].shot,frames[0].id,frames[0].speed,frames[0].internal,frames[0].output);
-    fs.writeFileSync(path.join(directory,name+".json"),JSON.stringify({
-      race:data.race,chunk:data.chunk,track:data.track.name,level,fps,options,frames,
-    },null,2)+"\n");
+    const result={race:data.race,chunk:data.chunk,track:data.track.name,level,fps,options,frames};
+    if(baseline)validateMatch(name,result);
+    fs.writeFileSync(path.join(directory,name+".json"),JSON.stringify(result,null,2)+"\n");
   }
   assert.deepEqual(errors.slice(0,5),[]);
 }

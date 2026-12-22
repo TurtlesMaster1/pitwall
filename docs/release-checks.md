@@ -33,4 +33,6 @@ See the [Garage guide](../GARAGE.md) for browser dependencies and the local sign
 
 ## Mobile broadcast
 
+Use the [Broadcast evaluation guide](broadcast-evaluation.md) to compare the same race on two builds and measure real-time frame pacing before testing the live HUD.
+
 Open `/?fixtures` and dismiss the guest invitation. Open the Car tab before selecting a driver, then select a standings row and check the driver card. Rotate the display and verify that the timing panel, camera controls and navigation remain reachable. Repeat with `/?fixtures&phase=quali` to check qualifying order.

@@ -917,7 +917,7 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   // Fine shoots between the larger blades in the foreground of onboard shots.
   { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
   { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
-  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202 },
+  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
   // Single-triangle tufts carry the silhouette beyond the detailed blades.
   { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
 ];
@@ -1019,7 +1019,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
     if (clumps) mat.defines.GRASS_CLUMPS = 1;
-    const tuft=clumps && r.seed===202;
+    const tuft=clumps && r.tuft;
     if(tuft)mat.defines.GRASS_TUFTS=1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });

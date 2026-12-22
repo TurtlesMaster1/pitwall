@@ -557,7 +557,7 @@ function buildCircuit() {
     scene.add(pitRoad);
     const bx = T.pit.boxes;
     if (bx?.length && nightCircuit) {
-      v3.paddock=nightCircuit.paddock({scene,pit:T.pit,addPt,audience,noise:GLSL_NOISE,wet:WX.roadWet,
+      v3.paddock=nightCircuit.paddock({scene,pit:T.pit,course:cl,addPt,audience,noise:GLSL_NOISE,wet:WX.roadWet,
         random:PH.rng((T.scenery_seed||11)+79),mobile:MOBILE});
     } else if (bx?.length) {
       // garages: one pit building, every part instanced (a handful of draw calls for all boxes)

@@ -22,6 +22,7 @@ import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { barrierPlan } from "./barriers.js";
 import { carDatum } from "./ride.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
@@ -483,16 +484,20 @@ function buildCircuit() {
     const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
+    v3.gravel = nightCircuit?.gravelBed();
     for (const sd of [1, -1]) {
       if (tarm) scene.add(Object.assign(new THREE.Mesh(strip(cl, T.s, L, sd * (hw + kerb), sd * (hw + kerb + 2.2), 0.012, 0.012, { su: 1 / 9, sv: 1 / 9 }), tarm), { receiveShadow: true }));
       const mask = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (T.curvature[i] * sd < -0.004) for (let k = -10; k <= 30; k++) mask[(i + k + n) % n] = 1;
       const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask });
+      v3.gravel?.add(gg);
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
   }
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
+  const nearPit = pitNear(T);
+  const { walls, stacks } = barrierPlan(T, nearPit);
   // barriers with PITWALL boards + catch fence
   {
     const banner = nightCircuit?.signs() || new THREE.TextureLoader().load("/assets/banner.png");
@@ -513,12 +518,12 @@ function buildCircuit() {
     // The chain mesh falls below pixel size at speed. Horizontal tension
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
-    const posts = [], nearPit = pitNear(T);
-    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
+    const posts = [];
+    v3.fenceRuns = walls.flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
     for (const [w, closed] of v3.fenceRuns) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
-      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       if (nightCircuit) continue;
+      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
       if (hyper) {
@@ -789,29 +794,23 @@ function buildCircuit() {
   }
   // tyre walls on the outside of corners, in front of the barrier
   {
-    const tyreTex = canvasTex(32, 128, (x, w, h) => {
+    const tyreTex = canvasTex(128, 128, (x, w, h) => {
       for (let i = 0; i < 4; i++) {
         const g = x.createLinearGradient(0, i * h / 4, 0, (i + 1) * h / 4);
-        g.addColorStop(0, "#050505"); g.addColorStop(0.5, "#2a2a2a"); g.addColorStop(1, "#050505");
+        g.addColorStop(0, "#0d0e0f"); g.addColorStop(0.12, "#373739"); g.addColorStop(0.52, "#333437");
+        g.addColorStop(0.85, "#2e2f30"); g.addColorStop(1, "#08090a");
         x.fillStyle = g; x.fillRect(0, i * h / 4, w, h / 4);
       }
-    }, false);
-    const stack = new THREE.CylinderGeometry(0.34, 0.34, 1.0, 10, 1, false); stack.translate(0, 0.5, 0);
-    const pts = [], nearPit = pitNear(T);
-    for (const [w, sd] of [[T.wall_left, 1], [T.wall_right, -1]]) {
-      for (let i = 0; i < n; i++) {
-        if (nearPit(w[i]) || nearPit(w[(i + 1) % n])) continue;   // no tyres across the pit entry/exit
-        let outside = false;
-        for (let k = -4; k <= 8 && !outside; k++) if (T.curvature[(i + k + n) % n] * sd < -0.0085) outside = true;
-        if (!outside) continue;
-        const a = w[i], b = w[(i + 1) % n], c0 = cl[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const toC = Math.hypot(c0[0] - a[0], c0[1] - a[1]) || 1, ix = (c0[0] - a[0]) / toC * 0.45, iy = (c0[1] - a[1]) / toC * 0.45;
-        for (let t = 0; t < len; t += 0.68) pts.push([a[0] + (b[0] - a[0]) * t / len + ix, a[1] + (b[1] - a[1]) * t / len + iy]);
+      // Twin straps bind the used tyres to one another.
+      for (const u of [0.064, 0.434, 0.564, 0.934]) {
+        x.fillStyle = "#111215"; x.fillRect(w*u-1, 2, 4, h-4);
+        x.fillStyle = "#454649"; x.fillRect(w*u, 2, 2, h-4);
       }
-    }
+    }, false);
+    const stack = nightCircuit?.tyreStack() || new THREE.CylinderGeometry(0.34, 0.34, 1.0, 10, 1, false).translate(0, 0.5, 0);
     // Keep one bend's stacks from pulling the entire circuit into both camera and shadow draws.
     const chunks = new Map();
-    for (const pt of pts) {
+    for (const pt of stacks) {
       const key = Math.floor(pt[0] / 100) + "," + Math.floor(pt[1] / 100);
       if (!chunks.has(key)) chunks.set(key, []);
       chunks.get(key).push(pt);
@@ -819,7 +818,11 @@ function buildCircuit() {
     const tyreMat = std({ map: tyreTex, roughness: 0.9 });
     for (const pts of chunks.values()) {
       const tw = new THREE.InstancedMesh(stack, tyreMat, pts.length), m4 = new THREE.Matrix4();
-      pts.forEach(([x, y], i) => tw.setMatrixAt(i, m4.makeTranslation(x, 0, -y)));
+      pts.forEach(([x, y, heading], i) => {
+        tw.setMatrixAt(i, m4.makeRotationY(heading).setPosition(x, 0, -y));
+        const shade = 0.68 + 0.52 * (0.5 + 0.5 * Math.sin(x*8.5+y*1.7));
+        tw.setColorAt(i, new THREE.Color(shade, shade * 0.969, shade * 0.938));
+      });
       tw.castShadow = tw.receiveShadow = true; tw.computeBoundingSphere(); scene.add(tw);
     }
   }
@@ -1226,6 +1229,11 @@ function updateWeather() {
 function buildFx() {
   const spark = pointsPool(700, "gl_FragColor = vec4(vec3(6.0, 3.4, 1.2) * vA, vA * (1.0 - r * 2.0));", THREE.AdditiveBlending);
   const smoke = pointsPool(900, `
+    if (vKind > 1.5) {
+      vec3 stone = mix(vec3(0.07,0.052,0.034),vec3(0.44,0.36,0.28),vSeed);
+      gl_FragColor = vec4(stone * (0.31+0.72*sunlight), vA);
+      return;
+    }
     vec2 p = (gl_PointCoord - 0.5) * 2.0;
     vec2 flow = p * 2.1 + vec2(vSeed * 19.0, -vSeed * 13.0) + vec2(time * 0.08, -time * 0.06);
     float fine = vn(flow * 6.0 + 2.4), broad = vn(flow * 2.7);
@@ -1237,9 +1245,14 @@ function buildFx() {
     float density = clamp(body * (0.45 + 0.55 * fine) + core * 0.16, 0.0, 1.0);
     float light = clamp(0.82 + fine * 0.22 - radius * 0.1, 0.0, 1.0);
     vec3 tint = mix(vec3(0.39, 0.41, 0.44), vec3(0.78, 0.8, 0.82), light);
+    if (vKind > 0.5) {
+      tint = vec3(0.71,0.542,0.371) * (0.26+0.76*sunlight) * (0.58+0.44*light);
+      density *= 0.56 + 0.79*broad;
+    }
     gl_FragColor = vec4(tint, density * vA);`,
-    THREE.NormalBlending, `uniform float time; ${GLSL_NOISE}`);
+    THREE.NormalBlending, `uniform float time; uniform float sunlight; ${GLSL_NOISE}`);
   smoke.pts.material.uniforms.time = TIME;
+  smoke.pts.material.uniforms.sunlight = WX.daylight;
   const sprayCap = MOBILE ? 900 : BALANCED ? 2200 : 4800;
   const spray = {
     pts: hyper ? hyper.sprayMist(sprayCap, GLSL_NOISE) : new THREE.InstancedMesh(
@@ -1267,11 +1280,13 @@ function buildFx() {
   const { sheets } = sheetState;
   scene.add(spark.pts, smoke.pts, spray.pts, sheets);
   const SK = 4000, skidG = new THREE.PlaneGeometry(1, 0.26); skidG.rotateX(-Math.PI / 2);
-  const skid = new THREE.InstancedMesh(skidG, layer(new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.42, depthWrite: false }), 5), SK);
+  const skid = new THREE.InstancedMesh(skidG, layer(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.42, depthWrite: false }), 5), SK);
+  const rubber = new THREE.Color(0x0a0a0a), rut = new THREE.Color(0x897359);
+  skid.setColorAt(0,rubber);
   skid.count = 0; skid.frustumCulled = false; skid.userData.noAO = true; scene.add(skid);
   return {
     spark, smoke, spray, ...sheetState,
-    skid, skidN: 0, SK, lastSnap: null, rear: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
+    skid, rubber, rut, skidN: 0, SK, lastSnap: null, rear: new Map(), gravelEmit: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
   };
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -1392,6 +1407,10 @@ function updateFx(cars, dt) {
     const v = c.v || 0, ch = Math.cos(c.h), sh = Math.sin(c.h), brake = c.brk || 0;
     activeEmitters.add(c.id);
     const sliding = c.slide && v > 6;
+    const gravel = v3.gravel?.wheels(c,PIV,ch,sh) || 0;
+    const nearbyDrops = !broadcast || c.id===S.selected ||
+      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
+    if (gravel && nearbyDrops) nightCircuit.disturbGravel(fx,c,gravel,PIV,ch,sh,dt,WX.wet);
     const driftSmoke = sliding ? Math.min(1, 0.3 + (v - 6) / 35) : 0;
     const lockSmoke = brake > 0.92 && v > 35 ? Math.min(1, (brake - 0.9) * 10) * Math.min(1, (v - 25) / 25) : 0;
     const smokePower = Math.max(driftSmoke, lockSmoke) * (1 - WX.wet);
@@ -1402,6 +1421,7 @@ function updateFx(cars, dt) {
         ? [[PIV.F, 0], [PIV.F, 1], [PIV.R, 2], [PIV.R, 3]]
         : [[PIV.R, 2], [PIV.R, 3]];
       for (const [axle, index] of wheels) {
+        if (gravel & (1<<index)) continue;
         emit[index] += dt * 13 * smokePower;
         if (fx.smoke.list.length >= fx.smoke.cap) {
           emit[index] = Math.min(emit[index], 1);
@@ -1430,8 +1450,6 @@ function updateFx(cars, dt) {
     }
     // Wet tyres throw an outward splash fan and a trail of smaller airborne drops.
     const sprayPower = WX.wet * Math.min(1, v / 60);
-    const nearbyDrops = !broadcast || c.id===S.selected ||
-      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
     const nearTrail = focus && (c.x-focus.x)**2+(c.y-focus.y)**2 < 110*110;
     if (sprayPower > 0.12 && v > 12 && (nearbyDrops || nearTrail)) {
       const emit = fx.sprayEmit.get(c.id) || [0, 0, 0, 0];
@@ -1558,14 +1576,19 @@ function updateFx(cars, dt) {
     const rx = c.x + ch * PIV.R[0], ry = c.y + sh * PIV.R[0], prev = fx.rear.get(c.id);
     if (prev) {
       const d = Math.hypot(rx - prev.x, ry - prev.y);
-      if ((sliding || (c.brk || 0) > 0.95) && d > 0.25 && d < 6) {
+      const rubberMark = sliding || brake > 0.95;
+      if ((rubberMark || (gravel & 12)) && d > 0.25 && d < 6) {
         for (const sd of [1, -1]) {
+          const loose = gravel & (sd > 0 ? 4 : 8);
+          if (!loose && !rubberMark) continue;
           const ox = -sh * PIV.R[2] * sd, oy = ch * PIV.R[2] * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
           _q.setFromAxisAngle(_up, Math.atan2(ry - prev.y, rx - prev.x));
-          fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, 1)));
+          fx.skid.setColorAt(fx.skidN % fx.SK, loose ? fx.rut : fx.rubber);
+          fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, loose ? 1.28 : 1)));
           fx.skidN++;
         }
         fx.skid.count = Math.min(fx.SK, fx.skidN); fx.skid.instanceMatrix.needsUpdate = true;
+        fx.skid.instanceColor.needsUpdate = true;
       }
       if (d > 0.25) fx.rear.set(c.id, { x: rx, y: ry });
     } else fx.rear.set(c.id, { x: rx, y: ry });
@@ -1573,8 +1596,10 @@ function updateFx(cars, dt) {
   if (hyper) fx.sheets.advance(dt, windX, windZ, waves, fx.spray);
   else updateLegacySheets(dt);
   for (const id of fx.smokeEmit.keys()) if (!activeEmitters.has(id)) fx.smokeEmit.delete(id);
+  for (const id of fx.gravelEmit.keys()) if (!activeEmitters.has(id)) fx.gravelEmit.delete(id);
   for (const id of fx.sprayEmit.keys()) if (!activeEmitters.has(id)) fx.sprayEmit.delete(id);
   for (const id of fx.puddleEmit.keys()) if (!activeEmitters.has(id)) fx.puddleEmit.delete(id);
+  const lensScale = canvas.height*camera.projectionMatrix.elements[5]/1400;
   const step = (pool, grav, drag, grow, fade) => {
     if (pool === fx.smoke || pool === fx.spray) {
       const cp = camera.position;
@@ -1653,21 +1678,29 @@ function updateFx(cars, dt) {
     let n = 0;
     for (const p of pool.list) {
       p.life -= dt; if (p.life <= 0) continue;
-      p.vy -= grav * dt;
-      const damping = Math.pow(drag, dt * 60);
+      const stone = p.kind === 2, dust = p.kind === 1;
+      p.vy -= (stone ? 9.81 : dust ? -0.16 : grav) * dt;
+      const damping = Math.pow(stone ? 0.997 : dust ? 0.973 : drag, dt * 60);
       p.vx *= damping; p.vy *= damping; p.vz *= damping;
-      if (pool === fx.smoke) {
+      if (pool === fx.smoke && !stone) {
         const age = p.max - p.life, phase = p.seed * Math.PI * 2;
         p.vx += Math.sin(age * 2.7 + phase) * 0.32 * dt;
         p.vz += Math.cos(age * 2.1 + phase) * 0.27 * dt;
+        if (dust) { p.vx += windX*dt; p.vz += windZ*dt; }
       }
       p.x += p.vx * dt;
       const nextY = p.y + p.vy * dt;
+      if (stone && nextY < 0.05) {
+        if (p.vy > -1.35) continue;
+        p.vy *= -0.31; p.vx *= 0.55; p.vz *= 0.55;
+      }
       p.y = Math.max(0.05, nextY);
       p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
       const k = p.life / p.max;
       P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
-      A[n] = fade(k) * (p.intensity ?? 1); S[n] = p.s; Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
+      A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1);
+      S[n] = p.s * (p.kind ? lensScale : 1);
+      Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
     }
     pool.list.length = n;
     pool.pts.geometry.setDrawRange(0, n);

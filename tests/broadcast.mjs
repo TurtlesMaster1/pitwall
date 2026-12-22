@@ -7,7 +7,9 @@ import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-l
 import { terrain } from "./terrain.js";
 import { crownGeometry } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
-import { catchFence } from "./catch-fence.js";
+import { catchFence, tyreStack } from "./catch-fence.js";
+import { barrierPlan } from "./barriers.js";
+import { gravelBed, disturbGravel } from "./gravel.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
@@ -64,6 +66,47 @@ for (let t=0;t<1200;t++) {
 }
 
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
+{
+  const line = y => Array.from({length:32},(_,i)=>[i*4,y]);
+  const track = {centerline:line(0),wall_left:line(22),wall_right:line(-22),
+    curvature:line(0).map((_,i)=>i===15 ? -0.02 : 0)};
+  const {walls,stacks} = barrierPlan(track,([x])=>x===56);
+  assert.deepEqual(walls[1],track.wall_right);
+  assert.deepEqual(track.wall_left,line(22),"collision polyline remains unmodified");
+  assert.equal(walls[0][15][1],22.71);
+  assert.equal(walls[0][14][1],22);
+  const stack = tyreStack();
+  stack.computeBoundingBox();
+  assert.ok(stacks.length>40);
+  for (let i = 0; i < stacks.length; i++) {
+    const [x,y] = stacks[i];
+    assert.ok(x<52 || x>=60,"no stacks across the pit");
+    assert.ok(y+stack.boundingBox.min.z>=22 && y+stack.boundingBox.max.z<22.71);
+    if (i) assert.ok(x-stacks[i-1][0]>0.65,"no duplicate stacks at wall joins");
+  }
+  const trap = new BufferGeometry();
+  trap.setAttribute("position",new Float32BufferAttribute([-8,0,-22,8,0,-22,8,0,-11,-8,0,-11],3));
+  trap.setIndex([0,2,1,0,3,2]);
+  const bed = gravelBed();
+  bed.add(trap);
+  const car = {id:5,x:0,y:11,v:36,st:"track"};
+  const axles = {F:[1.7,0,0.84],R:[-1.7,0,0.87]};
+  assert.equal(bed.wheels(car,axles,1,0),5,"both left wheels entered first");
+  assert.equal(bed.wheels({...car,st:"pit"},axles,1,0),0);
+  assert.equal(bed.wheels({...car,y:13},axles,1,0),15);
+  assert.equal(bed.wheels({...car,y:21.9},axles,1,0),10);
+  assert.equal(bed.wheels({...car,y:8},axles,1,0),0);
+  assert.equal(bed.wheels(car,axles,0,1),3,"front axle enters first");
+  function eject(hz,wetness) {
+    const fx = {gravelEmit:new Map(),smoke:{list:[],cap:700}};
+    for(let i=0;i<hz;i++) disturbGravel(fx,car,5,axles,1,0,1/hz,wetness);
+    assert.ok(fx.smoke.list.every(p=>p.z<-11 && Number.isFinite(p.vy)));
+    return fx.smoke.list;
+  }
+  assert.equal(eject(30,0).length,eject(60,0).length);
+  assert.ok(eject(30,0).some(p=>p.kind===1));
+  assert.ok(eject(30,1).every(p=>p.kind===2),"no suspended dust from wet gravel");
+}
 {
   const track=archive.track;
   const surround=new Scene();

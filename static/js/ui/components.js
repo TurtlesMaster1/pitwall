@@ -63,7 +63,7 @@ export function towerRow(r) {
   const cls = (r.cls || "").split(/\s+/).filter(Boolean).map((c) => " trow--" + c).join("");
   return `<div class="trow${cls}" data-id="${esc(r.id)}" style="${teamStyle(r.color)}" role="button" tabindex="-1">`
     + `<span class="trow__p">${r.pos ?? "–"}</span><i class="tick"></i>`
-    + `<span class="trow__n"><span>${esc(r.owner)}</span>${r.num ? `<em>${esc(r.num)}</em>` : ""}`
+    + `<span class="trow__n" title="${esc(r.owner)}${r.num ? " "+esc(r.num) : ""}"><span>${esc(r.owner)}</span>${r.num ? `<em>${esc(r.num)}</em>` : ""}`
     + (r.pen > 0 ? `<b class="trow__pen" title="Time penalties">+${esc(Math.round(r.pen))}s</b>` : "") + "</span>"
     + `<span class="trow__g">${r.gapHTML ?? ""}</span>${r.tyre ? tyre(r.tyre) : "<span></span>"}${bat(r.soc, r.deploying)}${drsDot(r.drs)}</div>`;
 }
@@ -133,7 +133,7 @@ export function banner(b, extra = "") {
   const body = b.html ?? esc(b.text || "");
   return `<div class="banner glass${variant ? " banner--" + variant : ""}${extra ? " " + extra : ""}" style="${teamStyle(b.color)}" role="status">`
     + `<div class="banner__k"${variant === "team" && b.color ? ` style="color:${inkFor(b.color)}"` : ""}>${esc(b.key || key)}</div>`
-    + `<div class="banner__t">${variant === "team" && b.color ? tick(b.color, true) : ""}<span class="banner__msg">${body}</span>${b.sub ? `<span class="muted">${esc(b.sub)}</span>` : ""}</div></div>`;
+    + `<div class="banner__t">${variant === "team" && b.color ? tick(b.color, true) : ""}<span class="banner__msg"${b.detail || b.text ? ` title="${esc(b.detail || b.text)}"` : ""}>${body}</span>${b.sub ? `<span class="muted">${esc(b.sub)}</span>` : ""}</div></div>`;
 }
 
 /** Shows one banner at a time: 320 ms in, holds, 200 ms out. Higher priority jumps the queue. */

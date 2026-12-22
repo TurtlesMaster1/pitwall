@@ -9,6 +9,7 @@ import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { penaltyHeadline, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
@@ -524,7 +525,8 @@ export async function mount(el) {
     if (MOBILE.matches) paintSheet(); else paintCard();
   }
   cardEl.addEventListener("click", decisionClick);
-  const trace = { id: null, lap: null, pts: [], prev: [] };
+  const traces = new Map();
+  let traceTrack, traceRace;
   const heatHost = el.querySelector(".bc");
   function paintCard(force = false) {
     const c = selectedCar();
@@ -532,16 +534,13 @@ export async function mount(el) {
     cardEl.hidden = MOBILE.matches;
     if (!force && cardEl.matches(":active")) return;
     const [o, n] = driverParts(c);
-    const L = demo?.distance || S.track?.length || 4734;
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
     const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
-    // speed trace for this lap (vs the last one), sampled by lap distance
-    if (trace.id !== c.id) { trace.id = c.id; trace.gear = 0; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
-    if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
-    const progress = c.s / L;
-    if (demo && trace.pts.at(-1)?.[0] > progress) { trace.prev = trace.pts; trace.pts = []; }
-    if (c.s != null && (!demo || trace.pts.at(-1)?.[0] !== progress)) trace.pts.push([progress, c.v || 0]);
-    if (trace.pts.length > 900) trace.pts.splice(0, 300);
+    const trace = traces.get(c.id) || { pts: [], prev: [], gear: 0, top: c.v || 0 };
+    const sectors = demo ? [] : (S.track?.sectors || []);
+    const sector = Number.isFinite(c.s) ? sectors.filter(start => c.s >= start).length : 0;
+    const source = S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1);
+    const subtitle = [sector && "Sector "+sector, source].filter(Boolean).join(" · ");
     const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar : c;
     const transmission = gearbox(live.v, live === c ? trace.gear : v3.cars.get(c.id)?.gear ?? trace.gear);
     trace.gear = transmission.gear;
@@ -555,8 +554,7 @@ export async function mount(el) {
     cardEl.style.setProperty("--team", c.color || "");
     cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
-    let top = 0;
-    for (const point of trace.pts) top = Math.max(top, point[1]);
+    const top = trace.top;
     let position = c.pos;
     let ahead = c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
     if (inQ) {
@@ -574,7 +572,7 @@ export async function mount(el) {
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
-    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${position ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · ${S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
+    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${position ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm" title="${esc(c.name || c.owner || o)}"><div><span>${esc(o)}</span>${multiCar() && n ? `<b>${esc(n)}</b>` : ""}</div><small>${esc(subtitle)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
         <div class="cc__spd"><div><div class="cc__v">${speed(live.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
           <div class="cc__gear" aria-label="Gear ${gear}">${gear}</div>
@@ -592,15 +590,17 @@ export async function mount(el) {
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
         ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
         ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${temp(c.battery_temp)} ${tempUnit()}${boostLimit}</span></div>` : ""}
-        <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
+        <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} lap${c.age===1?"":"s"}` : ""}</span></div>
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${wheelTemperatures(c, heatHost)}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
-        <div class="cc__tel"><div class="cc__telh"><span>Speed · this ${demo ? "run" : "lap"} vs last</span><span>${speed(top)} ${speedUnit()} top</span></div>
+        <div class="cc__tel"><div class="cc__telh"><span class="cc__legend"><b>This ${demo ? "run" : "lap"}</b>${trace.prev.length ? "<span>Last</span>" : ""}</span><span>Peak <b>${speed(top)} ${speedUnit()}</b></span></div>
           <svg viewBox="0 0 300 58" preserveAspectRatio="none" role="img" aria-label="Speed trace for the current ${demo ? "run" : "lap"}">
             <line x1="0" y1="14" x2="300" y2="14" class="grid"/><line x1="0" y1="34" x2="300" y2="34" class="grid"/>
-            <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
+            ${sectors.slice(1).map(s => `<line class="cc__sector" x1="${s / S.track.length * 300}" x2="${s / S.track.length * 300}" y1="3" y2="56"/>`).join("")}
+            <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/>
+            ${trace.pts.length ? `<circle cx="${trace.pts.at(-1)[0] * 300}" cy="${56 - Math.min(1,trace.pts.at(-1)[1] / 95) * 50}" r="2.4"/>` : ""}</svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
     if (scroll) cardEl.querySelector(".cc__bd").scrollTop = scroll;
@@ -680,7 +680,7 @@ export async function mount(el) {
     if (k === "deploy" || k === "attack") return { kind: "deploy", text: t, color, prio: 3 };
     if (k === "crash" || k === "contact") return { kind: "contact", text: t, prio: 4 };
     if (k === "retired" || k === "dnf") return { kind: "retired", text: t, prio: 4 };
-    if (k === "penalty") return { kind: "penalty", text: t.replace(/^PENALTY:?\s*/i, ""), prio: 3 };
+    if (k === "penalty") return penaltyHeadline(t);
     if (k === "start") return { kind: "start", text: t, prio: 5 };
     if (k === "flag" || /CHEQUERED/i.test(t)) return { kind: "flag", text: t.replace(/^CHEQUERED FLAG:?\s*/i, "").replace(/\s*\(laps already started still count\)/i, " · last laps count"), prio: 5 };
     if (k === "results") return { kind: "results", text: t.replace(/^RESULTS\s+[\d-]+:\s*/i, ""), prio: 4 };
@@ -1005,6 +1005,12 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
+    if (traceTrack !== S.track || traceRace !== S.latest?.race?.id) {
+      traces.clear();
+      traceTrack = S.track;
+      traceRace = S.latest?.race?.id;
+    }
+    recordSpeeds(traces, S.latest?.cars, demo?.distance || S.track?.length, !!demo);
     if (openRequested && S.auth.user && S.latest) openMyDecisions();
     if (MOBILE.matches) { paintPreview(); updateWatch(); }
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();

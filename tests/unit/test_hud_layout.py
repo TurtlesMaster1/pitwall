@@ -77,3 +77,34 @@ for (let i = 0; i < 22; i++) {
   if (i < 21) assert(rows.includes(i + 1));
 }
 """], cwd=tmp_path, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_broadcast_telemetry_and_race_control(tmp_path):
+    source = Path(__file__).resolve().parents[2] / "static/js/ui/race-data.js"
+    shutil.copy(source, tmp_path / "race-data.mjs")
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { recordSpeeds, penaltyHeadline } from "./race-data.mjs";
+
+const field = new Map();
+for(let s=0;s<4000;s++) {
+  recordSpeeds(field,[{id:1,s,v:47,laps:3},{id:2,s,v:s===123?81:72,laps:7}],4000);
+}
+assert.equal(field.size,2);
+assert.equal(field.get(2).top,81);
+assert.equal(field.get(1).pts.length,600);
+recordSpeeds(field,[{id:1,s:3,v:74,laps:4},{id:2,s:1,v:53,laps:0}],4000);
+assert.equal(field.get(1).prev.length,600);
+assert.equal(field.get(1).pts.length,1);
+assert.equal(field.get(1).top,74);
+assert.equal(field.get(2).prev.length,0);
+recordSpeeds(field,[{id:2,s:0,v:0,laps:0}],4000);
+assert.ok(!field.has(1));
+const text="long_name#2: track limits, all four wheels off at 1711 m, +5 s, to serve at the next stop";
+const event=penaltyHeadline(text);
+assert.equal(event.detail,text);
+assert.equal(event.key,"+5 s penalty");
+assert.equal(event.text,"long_name 2 · Track limits · Next stop");
+assert.equal(penaltyHeadline("PENALTY: Other decision").text,"Other decision");
+"""], cwd=tmp_path, check=True)

@@ -2,10 +2,10 @@
 import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
 export { bakeHorizon, locateProbe } from "./local-light.js";
-import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
+import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
-import { fitAero } from "./aero.js";
+import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 import { applyRide, supportBody } from "./ride.js";
@@ -266,7 +266,15 @@ export function suspension(m, car, dt, exposure) {
   updateWear(m,car,dt,exposure);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
-  if (m.fittings) for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
+  if (m.fittings) {
+    for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
+    const pressure=m.load.value.x;
+    if (m.lod>=0 && m.lod<2) {
+      m.fittings[0].morphTargetInfluences[0]=pressure;
+      for(const piece of m.lodMeshes[m.lod]) if(piece.morphTargetInfluences)
+        piece.morphTargetInfluences[0]=pressure;
+    }
+  }
   // Look into the bend, then ease back to centre as the driver unwinds
   // the wheel. Pitch with braking independently of the sprung camera.
   if (m.lod===0) {
@@ -491,7 +499,7 @@ const unlitPanels = {
 export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const mats = m.mats;
   const design=bodyDesign(car);
-  m.shape=geometry=>bodyGeometry(geometry,design);
+  m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
@@ -502,6 +510,8 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
   m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
   m.tyreMotion = {value:0};
+  m.load = {value:new THREE.Vector3()};
+  m.casing = tyreCasing;
   m.sweep = {value:0};
   m.airSpeed = {value:0};
   m.tread = {value:0};

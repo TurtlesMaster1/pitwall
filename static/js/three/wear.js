@@ -269,6 +269,17 @@ export function updateWear(m,c,dt=0,shutter=0.004) {
   m.stint.value.y = clamp(c.dmg || 0,0,1);
   m.stint.value.z = wear;
   const speed=c.v || 0;
+  if (m.load) {
+    const load=m.load.value;
+    // Approximate lateral acceleration from the road-wheel angle. Limit
+    // the estimate at low speed and at steering lock while sliding.
+    const pressure=clamp((speed/85)**2,0,1);
+    const turn=Math.tanh((c.str || 0)*speed*speed/500)*(c.slide ? 0.4 : 1);
+    const response=-Math.expm1(-dt*17);
+    load.x+=response*(pressure-load.x);
+    load.y+=response*((c.brk || 0)*clamp(speed/20,0,1)-load.y);
+    load.z+=response*(turn-load.z);
+  }
   const radians=(m.angularSpeed ?? speed/0.36)*shutter;
   m.tyreMotion.value=clamp(1.5*radians,0,1);
   m.sweep.value=clamp(radians/(2*Math.PI),0,1);
@@ -306,6 +317,37 @@ function tyrePrint() {
   return lettering;
 }
 
+const casings=new Map();
+// Turn the bead, shoulder and crown about the actual spin pivot. Preserve
+// the two rim widths and the 360 mm rolling radius on both detail levels.
+export function tyreCasing(wheel,lod) {
+  const key=wheel+lod;
+  if(casings.has(key))return casings.get(key);
+  const front=wheel[0]==="F", right=wheel[1]==="R";
+  const width=front ? 0.153 : 0.203;
+  const edge=lod===0 ?
+    [[0.235,0.016],[0.244,0.009],[0.251,0.006],[0.254,0.006],[0.256,0.004],
+      [0.265,0.002],[0.286,0],[0.305,0.0006],[0.322,0.003],[0.332,0.006],
+      [0.343,0.01],[0.351,0.018],[0.356,0.026],[0.358,0.036],[0.3592,0.05]] :
+    [[0.235,0.016],[0.255,0.004],[0.291,0],[0.331,0.005],[0.352,0.019],[0.359,0.05]];
+  const section=edge.map(([r,d])=>new THREE.Vector2(r,d-width));
+  const back=section.map(p=>new THREE.Vector2(p.x,-p.y)).reverse();
+  const shape=new THREE.LatheGeometry([...section,new THREE.Vector2(0.36,0),...back],
+    lod===0 ? 112 : 48).rotateX(Math.PI/2);
+  const {position}=shape.attributes;
+  const access=new Uint8Array(position.count),axle=new Int8Array(position.count*2);
+  for(let i=0;i<position.count;i++) {
+    const z=position.getZ(i)*(right ? 1 : -1);
+    access[i]=Math.round(244-130*THREE.MathUtils.smoothstep(-z,0.066,width));
+    axle[2*i]=front ? 1 : -1;
+    axle[2*i+1]=right ? 1 : -1;
+  }
+  shape.setAttribute("skyAccess",new THREE.BufferAttribute(access,1,true));
+  shape.setAttribute("axle",new THREE.BufferAttribute(axle,2));
+  casings.set(key,shape);
+  return shape;
+}
+
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
     name:"Race rubber",color:0x313134,roughness:0.74,envMapIntensity:0.86,
@@ -314,17 +356,22 @@ export function tyreMaterial(m, wet) {
     Object.assign(shader.uniforms,{
       wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion, treadDepth:m.tread, wheelSweep:m.sweep,
       ink:{value:tyrePrint()}, transfer:{value:transferMap()},
-      compound:{value:m.mats.stripe.color},
+      compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
     });
-    shader.vertexShader = "varying vec3 tyrePos;\n"+shader.vertexShader
+    shader.vertexShader = "attribute vec2 axle; uniform vec3 wheelLoad; varying vec3 tyrePos;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         tyrePos = position;
         // Match the contact patch in world space as the wheel spins.
         vec3 localUp = vec3(modelMatrix[0].y,modelMatrix[1].y,modelMatrix[2].y);
         float y = modelMatrix[3].y + dot(localUp,transformed);
-        float squash = 1.0-smoothstep(0.0,0.13,y);
-        transformed.z *= 1.0 + 0.042*squash;
-        transformed -= localUp*min(y-0.0148,0.009*squash);
+        float belt=smoothstep(0.245,0.315,length(position.xy));
+        float squash = (1.0-smoothstep(0.008,0.145,y))*belt;
+        float pressure=clamp(0.37+0.38*wheelLoad.x+0.23*wheelLoad.y*axle.x+
+          0.21*wheelLoad.z*axle.y,0.12,1.0);
+        // Widen the contact patch and shear the casing without dragging
+        // the bead off the rim or letting the contact plane follow spin.
+        transformed.z += squash*((0.026+0.044*pressure)*position.z+0.006*wheelLoad.z);
+        transformed -= localUp*min(y-0.0148,(0.006+0.011*pressure)*squash);
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;
@@ -373,6 +420,10 @@ export function tyreMaterial(m, wet) {
         diffuseColor.rgb += (compound*0.86+0.031)*rub*paint/9.0;
       }
       float seam = abs(r-0.331);
+      float aa=max(0.0006,0.65*fwidth(r));
+      float band=1.0-smoothstep(0.0045-aa,0.0045+aa,abs(r-0.276));
+      float border=1.0-smoothstep(0.001-aa,0.001+aa,abs(r-0.338));
+      float printWear=1.0-0.38*stint.z-0.53*grit.r*(1.0-spin);
       float lip = 1.0-smoothstep(0.001,0.002+fwidth(r),seam);
       float mould = 1.0-smoothstep(0.0004,0.0014+fwidth(r),min(abs(r-0.258),abs(r-0.341)));
       float breakup = 0.26*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
@@ -380,6 +431,8 @@ export function tyreMaterial(m, wet) {
       float rib=0.5+0.5*sin(r*784.0+stint.w);
       float sidewall=(0.63+0.115*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.54+1.18*polish,tread)*(1.0-wetRoad*0.26+breakup);
+      diffuseColor.rgb += compound*(0.7-0.22*spin)*printWear*
+        (band+0.44*border)*smoothstep(0.117,0.145,abs(z));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);

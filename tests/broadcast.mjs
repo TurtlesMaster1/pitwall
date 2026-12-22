@@ -12,11 +12,11 @@ import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, 
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
-import { updateWear } from "./wear.js";
+import { tyreCasing, updateWear } from "./wear.js";
 import { bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
-import { fitAero } from "./aero.js";
+import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { shadowGeometry } from "./shadow-geometry.js";
@@ -509,6 +509,42 @@ surface.setAttribute("normal",new Float32BufferAttribute(samples.flatMap(()=>[0,
 surface.setAttribute("skyAccess",new Float32BufferAttribute(new Array(xyz.length/3).fill(0.75),1));
 surface.setIndex([0,1,2]);
 const designs = new Set(Array.from({length:100},(_,i)=>bodyDesign({owner:"Team "+i})));
+for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
+  const casing=tyreCasing(wheel,lod);
+  assert.equal(casing,tyreCasing(wheel,lod));
+  const {position,axle,normal,skyAccess}=casing.attributes;
+  assert.equal(axle.count,position.count);
+  assert.equal(skyAccess.count,position.count);
+  assert.equal(axle.getX(0),wheel[0]==="F" ? 1 : -1);
+  assert.equal(axle.getY(0),wheel[1]==="R" ? 1 : -1);
+  casing.computeBoundingBox();
+  assert.ok(Math.abs(casing.boundingBox.max.z-(wheel[0]==="F"?0.153:0.203))<0.00001);
+  assert.ok(Math.abs(casing.boundingBox.max.y-0.36)<0.00001);
+  for(let i=0;i<position.count;i++)if(Math.abs(position.getZ(i))<0.05)
+    assert.ok(position.getX(i)*normal.getX(i)+position.getY(i)*normal.getY(i)>0.345);
+}
+{
+  const loads={...rig,load:{value:new Vector3()}};
+  updateWear(loads,{v:85,str:0.14,brk:1},1);
+  assert.ok(loads.load.value.x>0.999 && loads.load.value.y>0.999 && loads.load.value.z>0.94);
+  updateWear(loads,{v:0,str:0.4,brk:1},1);
+  assert.ok(loads.load.value.length()<0.0001);
+}
+{
+  // Adjacent airfoils can have nearly coincident vertices while remaining
+  // topologically distinct. Move the trailing element without welding them.
+  const wing=new BufferGeometry();
+  wing.setAttribute("position",new Float32BufferAttribute([2.77,0.09,0.73,2.51,0.11,0.73,2.58,0.09,0.8,
+    2.51,0.11,0.73,2.34,0.164,0.73,2.4,0.12,0.8],3));
+  wing.setAttribute("normal",new Float32BufferAttribute(Array(6).fill([0,1,0]).flat(),3));
+  wing.setIndex([0,1,2,3,4,5]);
+  const g=aeroSurface(wing,"LIVW_F1_Carbon",bodyDesign({owner:"Test"}),0);
+  assert.ok(g.attributes.position.getY(3)>g.attributes.position.getY(1)+0.008);
+  assert.equal(wing.attributes.position.getY(1),wing.attributes.position.getY(3));
+  assert.equal(g.morphTargetsRelative,true);
+  assert.equal(g.morphAttributes.position[0].getY(3),g.morphAttributes.position[0].getY(1));
+  assert.equal(wing.morphAttributes.position,undefined);
+}
 assert.equal(designs.size,4);
 assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
 function aeroRig(design) {
@@ -538,6 +574,13 @@ for (const design of designs) {
   assert.ok(Math.abs(mirrors.getY(0)-0.746-mirrorLift)<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  const flex=body.geometry.morphAttributes.position[0];
+  for(let i=0;i<flex.count;i++) {
+    const p=body.geometry.attributes.position;
+    assert.ok(Math.abs(flex.getY(i))<0.0111);
+    assert.ok(p.getY(i)+flex.getY(i)>0.025);
+    if(p.getX(i)<2.06)assert.equal(flex.getY(i),0);
+  }
   assert.equal(body.geometry,aeroRig(design)[0].geometry);
   assert.ok(Math.abs(left.geometry.boundingBox.max.z+right.geometry.boundingBox.min.z)<0.0001);
   assert.ok(body.geometry.boundingBox.max.z<=1.001);

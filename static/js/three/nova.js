@@ -312,10 +312,13 @@ export function buildNova(m, color, liv, detailRig) {
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
   for (const part of PARTS) for (const { geo, name, src, hub } of P[part] || []) {
+    // On the detailed rigs the compound ink travels with the rubber.
+    if (m.casing && name === "F1_TyreStripe" && part.startsWith("spin_")) continue;
     const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
     const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
-    const shape = m.shape && (part === "body" || part === "tub") ? m.shape(geo) : geo;
-    const mesh = new THREE.Mesh(shape, geo.attributes.skyAccess ? PAINT.shade(material) : material);
+    const shape = slick && m.casing ? m.casing(part.slice(5),i) :
+      m.shape && (part === "body" || part === "tub") ? m.shape(geo,name,i) : geo;
+    const mesh = new THREE.Mesh(shape, shape.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     // Keep the hands on the wheel in the driver's view.
     if (name.startsWith("HLM_")) mesh.userData.helmet = true;

@@ -1,5 +1,6 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
 import { surfaceMaps, weathering } from "./surfaces.js";
+import { layeredTrees } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
@@ -265,6 +266,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
+  const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
@@ -331,7 +333,11 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         stem.castShadow=stem.receiveShadow=true;
         scene.add(stem);
       }
-      near.push({ hi, lo, tr, stem, shrubs, model, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+      // Keep a mix of fully modelled branches and layered groves. The
+      // original meshes also provide a complete fallback during download.
+      const layers=specimens && species()<(kind?0.82:0.71) ? specimens(hi,kind) : null;
+      if(layers)scene.add(layers);
+      near.push({ hi, lo, tr, stem, shrubs, model, layers, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });
   }
   const secondary = active=>{
@@ -339,9 +345,11 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
     for(const t of near) {
       const high=t.close && !active;
       const visible=!active || t.distance<horizon;
-      t.hi.visible=high;
-      t.lo.visible=!high && visible;
-      t.tr.visible=t.stem?high:visible;
+      const layered=!!t.layers?.material.map.image && visible;
+      if(t.layers)t.layers.visible=layered;
+      t.hi.visible=high && !layered;
+      t.lo.visible=!high && visible && !layered;
+      t.tr.visible=(t.stem?high:visible) && !layered;
       if(t.stem) t.stem.visible=t.lo.visible;
       const proxy=t.model?.reflected;
       if(proxy) {
@@ -781,12 +789,18 @@ uniform float uRingS; uniform vec2 uFadeIn; uniform vec2 uFadeOut; uniform vec2 
 uniform sampler2D uMask; uniform vec3 uMaskC;
 uniform vec2 uWindDir; uniform float uWind; uniform vec3 uMean; uniform vec2 uGain;
 varying float vBH; varying vec3 vGcol; varying vec3 vBladeN; varying float vRnd;
+#ifdef GRASS_TUFTS
+  varying vec2 vTuft;
+#endif
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 `;
 const BLADE_VERTEX = `
 vec3 transformed = vec3(0.0, -500.0, 0.0);   // culled unless the checks below pass
 vec3 bladeMid = vec3(0.0, -500.0, 0.0);
 vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
+#ifdef GRASS_TUFTS
+  vTuft=vec2(0.0);
+#endif
 {
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
   vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
@@ -824,6 +838,15 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         lean += 0.72*(hE-0.5)+0.22*(1.0-mown);
         ang += 2.0*mown;
       #endif
+      #ifdef GRASS_TUFTS
+        // Small patches of Bermuda grass grow through coarser stalks.
+        // Select one of eight clumps in world space, keeping enough of
+        // the ground colour to merge into the mown surface at speed.
+        vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
+        vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
+        bw*=2.8+0.95*cell.y;
+        bh*=1.03+0.18*cell.y;
+      #endif
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
       vec3 lp = vec3(position.x * bw * (1.0 - 0.1 * t), t * bh * (1.0 - 0.3 * curve * t), fwdOff);
@@ -851,8 +874,16 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
 `;
 const BLADE_FRAG_DEFS = `
 varying float vBH; varying vec3 vGcol; varying vec3 vBladeN; varying float vRnd; uniform float uWet;
+#ifdef GRASS_TUFTS
+  varying vec2 vTuft;
+  uniform sampler2D verge;
+#endif
 `;
 function bladeShape(seg) {
+  if(seg===0)return {
+    pos:new THREE.Float32BufferAttribute([-0.5,0,0,0.5,0,0,-0.5,1,0,0.5,1,0],3),
+    index:new THREE.Uint16BufferAttribute([0,1,2,2,1,3],1),
+  };
   const pos = new Float32Array((seg * 2 + 1) * 3);
   for (let i = 0; i < seg; i++) { const t = i / seg, w = 0.5 * Math.pow(1 - t, 1.2); pos.set([-w, t, 0], i * 6); pos.set([w, t, 0], i * 6 + 3); }
   pos.set([0, 1, 0], seg * 6);
@@ -979,10 +1010,17 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
   const group = new THREE.Group(); group.name = "grass"; group.userData.noAO = true;
   const paved=pavedArea(roads);
   const TILES=roads ? 8 : 4;
+  if(clumps) {
+    const texture=new THREE.TextureLoader().load(new URL("../../assets/surfaces/verges.webp",import.meta.url).href);
+    texture.anisotropy=4;
+    U.verge={value:texture};
+  }
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
     if (clumps) mat.defines.GRASS_CLUMPS = 1;
+    const tuft=clumps && r.seed===202;
+    if(tuft)mat.defines.GRASS_TUFTS=1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
@@ -1002,6 +1040,11 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
             #endif
+            #ifdef GRASS_TUFTS
+              vec4 leaf=texture2D(verge,vTuft);
+              if(leaf.a<0.19)discard;
+              c*=mix(vec3(1.0),clamp(leaf.rgb*vec3(2.6,2.3,3.1),0.46,1.55),0.41);
+            #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
@@ -1018,7 +1061,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed, TILES)) {
+    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, tuft ? 16 : r.rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -1054,6 +1097,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     }
   }
   function dispose() {
+    U.verge?.value.dispose();
     rtA.dispose(); rtB.dispose(); blurMat.dispose(); maskMat.dispose(); quad.dispose();
     for (const mesh of maskScene.children) if (mesh.isInstancedMesh) mesh.dispose();
     ground.userData.tfU.uTF.value?.dispose();

@@ -5,6 +5,7 @@ import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
+import { crownGeometry } from "./canopy.js";
 import { catchFence } from "./catch-fence.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
@@ -74,6 +75,27 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   assert.ok(ground(maxx+520,cy)>5);
   const slopes=surround.children[0].geometry.attributes.normal;
   for(let i=0;i<slopes.count;i++) assert.ok(slopes.getY(i)>0);
+  // Test points in both faces of each terrain cell. Check in metres at
+  // off-centre positions, where re-evaluating the ridge was unreliable.
+  const land=surround.children[0].geometry;
+  const sample=new Vector3(),point=new Vector3();
+  for(let i=0;i<land.index.count;i+=337*3) {
+    sample.set(0,0,0);
+    for(let j=0;j<3;j++)sample.addScaledVector(
+      point.fromBufferAttribute(land.attributes.position,land.index.getX(i+j)),[0.32,0.17,0.51][j]);
+    assert.ok(Math.abs(ground(sample.x,-sample.z)-Math.max(0,sample.y))<0.002);
+  }
+  for(const pine of [true,false]) {
+    const tree=crownGeometry(pine);
+    assert.equal(tree.index.count,6*4*6);
+    const {position,normal,uv}=tree.attributes;
+    assert.equal(normal.count,position.count);
+    for(let i=0;i<uv.count;i++){
+      assert.ok(uv.getX(i)>=0 && uv.getX(i)+(pine ? 0.1875 : 0.3125)<=1);
+      assert.ok(uv.getY(i)>=0 && uv.getY(i)<=1);
+      assert.ok(Math.abs(point.fromBufferAttribute(normal,i).length()-1)<0.00001);
+    }
+  }
   const fence=new Scene();
   catchFence(fence,[[track.wall_left,true,1],[track.wall_right.slice(10,53),false,-1]]);
   assert.equal(fence.children.length,3);

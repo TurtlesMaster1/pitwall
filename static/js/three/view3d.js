@@ -768,7 +768,7 @@ function buildCircuit() {
     }
   }
   // horizon: two rings of distant tree-line silhouettes and hills, softened by the haze
-  {
+  if(!broadcast) {
     const sil = (seedOff, hills) => canvasTex(2048, 256, (x, w, h) => {
       x.clearRect(0, 0, w, h);
       const base = (u) => h * (hills ? 0.55 - 0.28 * (Math.sin(u * 0.004 + seedOff) * 0.5 + Math.sin(u * 0.011 + seedOff * 2) * 0.3 + 0.4) : 0.62);
@@ -2718,7 +2718,7 @@ function place(c, dt, cars) {
   }
   // depth precision: near plane scales with how far away we're looking (onboard shots keep it tight)
   if (broadcast) {
-    const far = Math.max(430+1020*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
+    const far = Math.max(430+1890*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
     if (Math.abs(camera.far - far) > 40) { camera.far = far; camera.updateProjectionMatrix(); }
   }
   const near = ["cockpit", "tcam", "rear", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));

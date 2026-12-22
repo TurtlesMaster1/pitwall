@@ -15,7 +15,19 @@ Only diffuse is needed for the last three sources.
 | [Aerial Asphalt 01](https://polyhaven.com/a/aerial_asphalt_01) | Rob Tuytel | Macroscopic resurfacing |
 | [Concrete Floor Painted](https://polyhaven.com/a/concrete_floor_painted) | Rob Tuytel | Paint erosion |
 | [Brushed Concrete 2](https://polyhaven.com/a/brushed_concrete_2) | Dimitrios Savva and Dario Barresi | Barriers and apron |
+| [Tree Small 02](https://polyhaven.com/a/tree_small_02) | Rico Cilliers | Broadleaf woodland |
+| [Jacaranda Tree](https://polyhaven.com/a/jacaranda_tree) | Rico Cilliers and Rob Tuytel | Wide canopy |
+| [Fir Tree 01](https://polyhaven.com/a/fir_tree_01) | Rico Cilliers and Rob Tuytel | Two conifer silhouettes |
+| [Grass Bermuda 01](https://polyhaven.com/a/grass_bermuda_01) | Rico Cilliers | Short verge clusters |
+| [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) | Rico Cilliers | Uncut verge clusters |
 
 Each base tile uses sRGB. Its matching surface tile stores horizontal slopes in RG
 and a roughness residual in B. The weathering tile packs scalar measurements at
 three different real-world scales. All are filtered with mipmaps.
+
+For the last five sources, download the 1K glTF packages to
+`SOURCE/<asset ID>/<asset ID>.gltf` with their associated buffers and textures.
+Run `node tools_web/bake_canopy.cjs SOURCE` with Chrome, Playwright and cwebp
+available. The top three rows in the canopy atlas are depth slices along Z.
+The next three are slices along X. In each direction the middle slice
+contains the trunk. The browser uses the two WebP atlases only.

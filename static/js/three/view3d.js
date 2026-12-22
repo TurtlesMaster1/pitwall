@@ -603,6 +603,7 @@ function buildCircuit() {
   }
   const flagSpots = [];
   const venues=nightCircuit.planVenues(T,clearOf,addPt);
+  v3.spectatorSections=venues.flatMap(site=>site.bays);
   // Covered pedestrian crossing on a secondary straight. Put the stair towers
   // outside both fences and reserve their footprints before planting trees.
   if (T.id?.startsWith("gen-")) {
@@ -2470,6 +2471,7 @@ function place(c, dt, cars) {
     frame = v3.trackside(c, cars, pos, camera.aspect, dt);
     if (!frame) shot = "tcam";
   }
+  v3.audioShot=shot;
   switch (shot) {
     case "parade": {
       const angle = 0.52 * Math.sin(performance.now() / 5400);

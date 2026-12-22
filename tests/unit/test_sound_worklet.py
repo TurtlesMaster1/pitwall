@@ -122,3 +122,46 @@ def test_where_the_car_is_from_the_listener(pack):
 
 def test_cars_that_leave_give_their_slots_back(pack):
     assert pack["freed"] == 4 and pack["left"] == 0
+
+
+def test_camera_mics_weather_and_cuts():
+    """Real-time and compatibility paths use the same voice renderer."""
+    from pathlib import Path
+    js = r"""
+import assert from "node:assert/strict";
+const { packField, makeFieldState, FIELDS } = await import(process.argv[1]);
+const { RaceMix } = await import(new URL("./engine.js", process.argv[1]));
+const car = {id:2, h:0, x:1.2, y:0, v:72, thr:1, brk:0, lat:0, st:"track"};
+const L = {x:0,y:1,z:0,fx:1,fy:0,fz:0,ux:0,uy:1,uz:0,cut:true,halfWidth:7.5,kerb:1.4};
+function frame(mount,wet,c=car) {
+  return {t:"f",...packField(makeFieldState(),[c],{...L,mount,wet},1/30,0,c.id)};
+}
+const field=(m,name)=>m.a[FIELDS.indexOf(name)];
+const cockpit=frame(2,0);
+assert.equal(field(cockpit,"pan"),0);
+assert.equal(field(cockpit,"pitch"),1);
+assert.equal(field(cockpit,"vr"),0);
+assert.ok(field(frame(0,0),"pitch")<1);
+assert.equal(field(frame(1,0,{...car,lat:-7}),"surf"),1);
+assert.equal(field(frame(1,0,{...car,lat:10}),"surf"),2);
+assert.equal(field(frame(1,0,{...car,lat:42,st:"pit_in"}),"surf"),0);
+for(const sr of [44100,48000,96000]) {
+  const sample=m=>{
+    const mix=new RaceMix(sr), left=new Float32Array(4096), right=new Float32Array(4096);
+    mix.receive(m,0);
+    mix.render(left,right,null,0);
+    assert.ok(left.every(Number.isFinite) && right.every(Number.isFinite));
+    const tail=new Float32Array(8192);
+    mix.receive({t:"mute"},0.12);
+    mix.render(tail,new Float32Array(8192),null,0.12);
+    assert.ok(tail.slice(-128).every(v=>Math.abs(v)<0.002));
+    return left;
+  };
+  const a=sample(cockpit);
+  assert.ok(a.some(v=>Math.abs(v)>0.08));
+  assert.notDeepEqual(a,sample(frame(2,0.95)));
+  assert.notDeepEqual(a,sample(frame(3,0)));
+}
+console.log(JSON.stringify(true));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())

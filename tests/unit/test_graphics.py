@@ -74,7 +74,7 @@ def test_broadcast(tmp_path):
     rendering.mkdir()
     (tmp_path / "sound").mkdir()
     shutil.copy(static / "js/sound/model.js", tmp_path / "sound")
-    for module in ("pit-replay", "store", "pace", "fmt"):
+    for module in ("pit-replay", "pit-service", "store", "pace", "fmt"):
         shutil.copy(static / "js" / (module + ".js"), tmp_path)
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
     for module in ("broadcast", "frame-budget", "cycle", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",

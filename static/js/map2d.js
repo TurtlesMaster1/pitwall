@@ -1,5 +1,6 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
+import { plankSparks } from "./road-contact.js";
 import { S, on, interpCars, renderTime, select, local } from "./store.js";
 import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
@@ -357,6 +358,10 @@ function renderScene(ctx, z, cars, now, dt, focus, real) {
   // draw boxed/pit cars first, then track cars, S.selected on top
   const order = cars.slice().sort((a, b) => (a.id === S.selected) - (b.id === S.selected) || (a.st === "track") - (b.st === "track"));
   for (const c of order) drawCar(ctx, c, k, c.id === S.selected);
+  for (const c of cars) {
+    if (sparks.length >= 400) break;
+    plankSparks(c, dt, (x, y, vx, vy, life) => sparks.push({ x, y, vx, vy, life, max: life }));
+  }
   drawSparks(ctx, dt);
   if (S.opts.hitbox) for (const c of cars) drawHitbox(ctx, c, z);
   if (decision) drawMapReadout(ctx, sel, decision);

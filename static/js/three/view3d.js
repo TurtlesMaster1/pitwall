@@ -5,6 +5,7 @@
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
 // The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
+import { plankSparks } from "../road-contact.js";
 import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -50,6 +51,7 @@ const [PH, hyper, broadcast, finish, nightCircuit, fans, service, visor] = await
 ]);
 const pnum = (k, d) => { const v = parseFloat(PQ.get(k)); return Number.isFinite(v) ? v : d; };
 const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(), orbit: { yaw: 0.8, pitch: 0.55, dist: 40 } };
+v3.puddles = new Map();
 window.v3 = v3;
 v3.setCam = (k) => setCam(k); v3.set3d = (on) => set3d(on);
 let renderer, composer, scene, camera, sky, sunLight, carProto = null, tvCams = [], gantryLights = [];
@@ -1402,6 +1404,7 @@ function updateFx(cars, dt) {
   }
   fx.wavesActive = !!waves;
   if (hyper) WX.drops.updateRain(camera, dt, windX, windZ, waves);
+  v3.puddles.clear();
   // collision sparks queued from every snapshot (none are missed if frames drop)
   {
     const queued = pendingSparks.splice(0);
@@ -1417,6 +1420,14 @@ function updateFx(cars, dt) {
     const gravel = v3.gravel?.wheels(c,PIV,ch,sh) || 0;
     const nearbyDrops = !broadcast || c.id===S.selected ||
       (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
+    // Keep space in the pool for collision bursts. Plank sparks never
+    // enter the incident queue or cut the director to a false collision.
+    if (nearbyDrops && !gravel && fx.spark.list.length < fx.spark.cap - 100) {
+      plankSparks(c, dt, (x, y, vx, vy, life) => {
+        fx.spark.list.push({ x, y: 0.06, z: -y, vx, vy: 0.55 + Math.random() * 2.35,
+          vz: -vy, life, max: life, s: 0.045 + Math.random() * 0.052 });
+      });
+    }
     if (gravel && nearbyDrops) nightCircuit.disturbGravel(fx,c,gravel,PIV,ch,sh,dt,WX.wet);
     const driftSmoke = sliding ? Math.min(1, 0.3 + (v - 6) / 35) : 0;
     const lockSmoke = brake > 0.92 && v > 35 ? Math.min(1, (brake - 0.9) * 10) * Math.min(1, (v - 25) / 25) : 0;
@@ -1499,6 +1510,7 @@ function updateFx(cars, dt) {
         }
         const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
         if (puddleStrength > 0.22) {
+          v3.puddles.set(c.id, Math.max(v3.puddles.get(c.id) || 0, puddleStrength));
           if (!puddleEmit.inside[index]) puddleEmit.phase[index] = 1;
           puddleEmit.inside[index] = true;
           puddleEmit.phase[index] += dt * (3 + 3 * puddleStrength);

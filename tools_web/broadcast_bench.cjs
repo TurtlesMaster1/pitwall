@@ -89,6 +89,10 @@ async function benchmark(browser) {
       let windowStart=0,slowest=Infinity;
       const stamps=[start], pit=[], shots={};
       const info=v3.gfx.renderer.info, reset=info.autoReset;
+      // An isolated stall can be invisible even at p99. Keep enough
+      // context to locate its shot, replay timestamp and shader changes.
+      let previousShot=v3.audioShot, programs=info.programs.length;
+      let worst=null, longest=0;
       info.autoReset=false;
       info.reset();
       try {
@@ -108,6 +112,13 @@ async function benchmark(browser) {
           if(S.latest.cars.some(c=>c.st==="boxed")) pit.push(t-last);
           const shot=v3.audioShot;
           shots[shot]=(shots[shot]||0)+1;
+          if(t-last>longest) {
+            longest=t-last;
+            worst={ms:+longest.toFixed(1),at:+((t-start)/1000).toFixed(2),replay:S.latest.t,
+              shots:[previousShot,shot],programDelta:info.programs.length-programs,
+              calls:info.render.calls,triangles:info.render.triangles};
+          }
+          previousShot=shot; programs=info.programs.length;
           minCars=Math.min(minCars,v3.cars.size);
           calls+=info.render.calls; tris+=info.render.triangles; info.reset();
           const focus=v3.frameCar;
@@ -133,7 +144,7 @@ async function benchmark(browser) {
         maxDisplacementM:Math.round(maxDisplacement),minCars,lost,
         slowestSecond:Number.isFinite(slowest)?+slowest.toFixed(1):null,
         calls:Math.round(calls/intervals.length),triangles:Math.round(tris/intervals.length),
-        pit:timing(pit),shots };
+        pit:timing(pit),shots,worst };
     },seconds);
     console.log(cam, JSON.stringify(sample));
     if (sample.fps < 30) errors.push(cam+" averaged below 30 fps");

@@ -9,7 +9,7 @@ import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
-import { penaltyHeadline, recordSpeeds } from "./race-data.js";
+import { penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
@@ -296,8 +296,8 @@ export async function mount(el) {
   function gridRows(s) {
     const byName = new Map(s.cars.map((c) => [c.name, c]));
     const times = (qg.data && qg.data.times) || s.quali || {};
-    let grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
-      : Object.keys(times).sort((a, b) => times[a] - times[b]);
+    const grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
+      : provisionalGrid(s.cars, times);
     const out = grid.map((name, i) => ({ car: byName.get(name), name, gpos: i + 1, time: times[name] }));
     const seen = new Set(grid);
     for (const c of s.cars.filter((c) => c.pos != null && !seen.has(c.name)).sort((a, b) => a.pos - b.pos)) out.push({ car: c, name: c.name, gpos: null, time: null });
@@ -356,14 +356,15 @@ export async function mount(el) {
     loadGrid(s);
     if (MOBILE.matches) return;   // The sheet owns timing on narrow screens.
     if (twl.matches(":active")) return;
-    const pitch = timingPitch(innerHeight, s.cars.length);
+    const gridOk = hasGrid(s);
+    if (towerMode === "grid" && !gridOk) towerMode = "int";
+    const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
+    const grid = mode === "grid" && !collapsed ? gridRows(s) : null;
+    const pitch = timingPitch(innerHeight, grid?.length ?? s.cars.length);
     if (rowHeight !== pitch) {
       rowHeight = pitch;
       towerEl.style.setProperty("--row-height", pitch + "px");
     }
-    const gridOk = hasGrid(s);
-    if (towerMode === "grid" && !gridOk) towerMode = "int";
-    const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
     const rows = runningOrder(s, inQ);
     const pair = battlePair(rows);
     const mine = new Set(myCars().map((c) => c.id));
@@ -393,9 +394,9 @@ export async function mount(el) {
           <span>All ${rows.length}${C.icon.chevronD}</span></button>`
       : PR || demo ? `<span class="label">${demo ? "SPRINT" : "BEST LAPS"}</span>${collapseBtn}` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div>${collapseBtn}`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
-    if (mode === "grid" && !collapsed) {
+    if (grid) {
       twl.classList.remove("tower__list--split");
-      return paintGridTower(s, mine);
+      return paintGridTower(s, mine, grid);
     }
     paintBattle(pair);
     const indices = timingRows(rows.length, rows.findIndex(c => c.id === S.selected), collapsed);
@@ -432,8 +433,8 @@ export async function mount(el) {
     if (twt._h !== foot) { twt.innerHTML = foot; twt._h = foot; }
   }
 
-  function paintGridTower(s, mine) {
-    const g = gridRows(s), pole = g[0] && g[0].time, racing = phase(s) === "race" || phase(s) === "results";
+  function paintGridTower(s, mine, g) {
+    const pole = g[0] && g[0].time, racing = phase(s) === "race" || phase(s) === "results";
     twl.style.height = g.length * rowHeight + "px";
     const seen = new Set(), now = performance.now();
     g.forEach((r, i) => {

@@ -85,7 +85,18 @@ def test_broadcast_telemetry_and_race_control(tmp_path):
     shutil.copy(source, tmp_path / "race-data.mjs")
     subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
-import { recordSpeeds, penaltyHeadline } from "./race-data.mjs";
+import { recordSpeeds, penaltyHeadline, provisionalGrid } from "./race-data.mjs";
+
+const cars = ["red", "noLap", "tie", "anotherNoLap", "blue"].flatMap((owner,slot) =>
+  [2,1].map(num => ({ owner, num, slot, name:owner+"#"+num })));
+const times = {"elsewhere#1":48,"blue#1":56,"tie#1":57,"red#1":57};
+assert.deepEqual(provisionalGrid(cars,times), [
+  "blue#1","blue#2","tie#1","tie#2","red#1","red#2",
+  "noLap#1","noLap#2","anotherNoLap#1","anotherNoLap#2",
+]);
+assert.equal(cars[0].name,"red#2");
+assert.deepEqual(provisionalGrid([],times),[]);
+assert.deepEqual(provisionalGrid([{name:"red#2"},{name:"red#1"}],times),["red#1","red#2"]);
 
 const field = new Map();
 for(let s=0;s<4000;s++) {

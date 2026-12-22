@@ -413,8 +413,10 @@ const shutter = `
     return vUv+strength*vec2(0.00021*sin(p.y+heat.y*4.0),0.00105*wave);
   }
   vec3 expose(vec2 origin, vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
-    vec2 pixels = vec2(textureSize(tDiffuse, 0));
+    ivec2 size = textureSize(tDiffuse, 0);
+    vec2 pixels = vec2(size);
     float span = length(velocity * pixels);
+    bool pan = tripod && !car && span > 1.5;
     float radius = disk.y * pixels.y;
     float taps = clamp(ceil(span * 0.76 + radius * 3.0), 6.0, float(MAX_EXPOSURE_TAPS));
     vec2 seed = gl_FragCoord.xy + fract(jitter * 7.0) * 17.0;
@@ -431,7 +433,13 @@ const shutter = `
       // golden angle, without calling sin/cos on every texture sample.
       q += disk * blade * sqrt(fract(at + 0.5 * float(i)));
       blade = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * blade;
-      vec4 tap = texture2D(tDiffuse, q);
+      // A bilinear tap straddling the silhouette can have positive
+      // background depth but pick up the bright red LED next to it.
+      // On a pan integrate discrete background texels, so depth sign
+      // and radiance come from the same surface at every shutter time.
+      vec4 tap = pan
+        ? texelFetch(tDiffuse, clamp(ivec2(q*pixels), ivec2(0), size-ivec2(1)), 0)
+        : texture2D(tDiffuse, q);
       if ((tap.a < 0.0) != car) continue;
       if (!tripod && abs(tap.a) < depth * 0.92 - 0.5) continue;
       sum += tap.rgb;

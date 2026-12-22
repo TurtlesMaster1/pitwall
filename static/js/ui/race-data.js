@@ -1,3 +1,26 @@
+// Mirror race/director.py form_grid while the saved grid is loading.
+// Qualifying can include the other divisions. Only the current field
+// belongs here, in team blocks ordered by the first driver's lap.
+export function provisionalGrid(cars, times) {
+  const first = new Map(Object.keys(times).map((name, i) => [name, i]));
+  const teams = new Map();
+  for (const car of cars) {
+    const owner = car.owner || car.name.split("#")[0];
+    if (!teams.has(owner)) teams.set(owner, []);
+    teams.get(owner).push(car);
+  }
+  const number = c => c.num ?? Number(c.name.split("#")[1] || 1);
+  for (const team of teams.values()) team.sort((a,b) => number(a)-number(b));
+  const timed = c => Number.isFinite(times[c.name]) && times[c.name]>0;
+  const time = c => timed(c) ? times[c.name] : Infinity;
+  const setAt = c => timed(c) ? first.get(c.name) : Infinity;
+  return [...teams.values()].sort(([a],[b]) =>
+    time(a)-time(b) ||
+    setAt(a)-setAt(b) ||
+    (a.slot ?? 0)-(b.slot ?? 0)
+  ).flatMap(team => team.map(c => c.name));
+}
+
 // Keep samples for the field. A director cut should never erase the lap
 // history. At most one point per half-pixel on the 300-unit speed trace.
 export function recordSpeeds(traces,cars,length,demo=false) {

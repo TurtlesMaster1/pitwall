@@ -1,11 +1,11 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
-export { bakeHorizon, locateProbe } from "./local-light.js";
-import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
+export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
+import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
-import { fitAero } from "./aero.js";
+import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 import { applyRide, supportBody } from "./ride.js";
@@ -111,6 +111,14 @@ export function raceTrim(car) {
   for (const side of [-1,1]) {
     ctx.save();
     ctx.scale(1,side);
+    // The inner sill moves inboard towards the front of the cockpit.
+    // Keep the print on the top of the laminate and the isolators clear.
+    panel(ink,[[-46,44],[57,44],[96,18],[118,18],[133,24],[94,54],[29,68],[-56,64]]);
+    panel(line,[[-53,65],[22,68],[70,59],[97,50],[66,63],[11,71]]);
+    panel(alloy,[[6,45],[62,42],[90,24],[65,46],[24,47]]);
+    panel(ink,[[98,19],[106,17],[118,26],[113,55],[98,50]]);
+    panel(ink,[[57,80],[86,84],[92,135],[62,139]]);
+    panel(line,[[68,90],[72,90],[73,117],[70,127]]);
     panel(ink,[[-273,113],[-153,126],[-70,124],[67,125],[17,149],[-236,157]]);
     panel(line,[[-159,129],[-15,127],[49,125],[-9,132]]);
     panel(ink,[[102,54],[237,36],[339,21],[375,28],[210,47]]);
@@ -121,6 +129,8 @@ export function raceTrim(car) {
     // running over a hole in the surface.
     ctx.fillStyle=ink;ctx.fillRect(-149,89,68,32);
     ctx.restore();
+    label(partner,107,side*33,9.5,24,white,0,Math.PI/2);
+    label(name,44,side*56,8.4,36,white,0.4,side<0 ? 0 : Math.PI);
     label("PITWALL",-9,side*103,19,95,white,1.3,side<0 ? Math.PI : 0);
     label("NOVA",-192,side*104,15,60,white,1.05,side<0 ? Math.PI : 0);
   }
@@ -244,9 +254,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       slope=clamp(slope,vec3(-0.26),vec3(0.26));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.24+0.16*streaks+0.21*dirt+0.098*layup
+      material.clearcoatRoughness = clamp(0.166-0.065*carbon+0.11*streaks+0.25*dirt+0.113*layup
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.09+0.07*layup+0.39*paintWet)*(1.0-0.77*dirt)*(1.0-gap);
+      material.clearcoat = (0.21+0.31*carbon+0.13*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -266,7 +276,15 @@ export function suspension(m, car, dt, exposure) {
   updateWear(m,car,dt,exposure);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
-  if (m.fittings) for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
+  if (m.fittings) {
+    for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
+    const pressure=m.load.value.x;
+    if (m.lod>=0 && m.lod<2) {
+      m.fittings[0].morphTargetInfluences[0]=pressure;
+      for(const piece of m.lodMeshes[m.lod]) if(piece.morphTargetInfluences)
+        piece.morphTargetInfluences[0]=pressure;
+    }
+  }
   // Look into the bend, then ease back to centre as the driver unwinds
   // the wheel. Pitch with braking independently of the sprung camera.
   if (m.lod===0) {
@@ -491,7 +509,7 @@ const unlitPanels = {
 export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const mats = m.mats;
   const design=bodyDesign(car);
-  m.shape=geometry=>bodyGeometry(geometry,design);
+  m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
@@ -502,6 +520,8 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
   m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
   m.tyreMotion = {value:0};
+  m.load = {value:new THREE.Vector3()};
+  m.casing = tyreCasing;
   m.sweep = {value:0};
   m.airSpeed = {value:0};
   m.tread = {value:0};

@@ -2,6 +2,7 @@
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
 import { moveClouds } from "./circuit-light.js";
+export { lightCircuit } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
@@ -125,15 +126,18 @@ export function lighting(renderer, scene) {
     sun.y=Math.max(0.035,sun.y);
     sun.normalize();
     key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
-    key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover);
+    // Direct normal irradiance relative to the diffuse dome. Near noon
+    // a sunlit 18% card should read about 2 stops above open shade.
+    const clear=direct*(1-cover)*smooth(y,0.08,0.54);
+    key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover)+2.52*clear;
     hemi.color.setRGB(0.62+0.13*day,0.74,1.0).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
-    hemi.intensity=0.44+day*(0.67+0.56*cover);
+    hemi.intensity=0.44+day*(0.67+0.56*cover)-0.31*clear;
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(1+1.65*cover),0.0037*cover);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
-    renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover);
+    renderer.toneMappingExposure=0.94-day*(0.05+0.085*cover)-0.122*clear;
     reflections.update(state,cover);
     world.environmentIntensity=1-day*0.09;
     return state;
@@ -508,6 +512,8 @@ export function trackside(track, offset, runs) {
   }
   const center=new THREE.Vector3(), aim=new THREE.Vector3(), last=new THREE.Vector3();
   const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
+  const velocity=new THREE.Vector3(), prediction=new THREE.Vector3(), bias=new THREE.Vector3();
+  const error=new THREE.Vector3(), residual=new THREE.Vector3();
   let active=null, subject=null, partner=null, zoom=0;
   return (car,cars,pos,aspect,dt,reset=false) => {
     if(reset) active=null;
@@ -540,22 +546,27 @@ export function trackside(track, offset, runs) {
     const span=2*Math.abs(framing.x*nx+framing.z*nz)/Math.max(1,distance);
     const across=Math.abs(vx*nx+vz*nz)/Math.max(1,distance);
     const lead=Math.min(0.59,speed*0.008)*(0.73+0.27*across);
-    // Integrate the first-order pan exactly for a target moving linearly
-    // between frames. Compensate for the tracking lag on a steady pass.
-    // A late brake or a change of direction then causes a small natural
-    // correction without a time-based wobble or a frame-rate dependency.
-    const response=0.039, anticipate=speed*response;
+    // The operator anticipates the car's motion, then a slightly
+    // underdamped fluid head corrects for a brake, slide or changing pair.
+    // Solve the second-order response to a moving target analytically so
+    // a steady pass has the same framing at 30 and 60 Hz.
+    prediction.set(vx*speed,0,vz*speed);
     center.copy(pos).add(framing).setY(0.71+0.13*smooth(distance,25,130));
-    center.x+=vx*(lead+anticipate);
-    center.z+=vz*(lead+anticipate);
+    center.x+=vx*lead;
+    center.z+=vz*lead;
     delta.copy(center).sub(last);
-    if(cut || delta.lengthSq()>225) {
+    if(cut || delta.lengthSq()>225 || dt>0.18) {
       aim.copy(center);
-      aim.x-=vx*anticipate;
-      aim.z-=vz*anticipate;
+      velocity.copy(prediction);
     } else if(dt>0) {
-      const k=dt/response, gain=-Math.expm1(-k);
-      aim.lerp(center,gain).addScaledVector(delta,1-gain-gain/k);
+      const decay=18, angular=15, square=decay*decay+angular*angular;
+      const k=Math.exp(-dt*decay), cos=k*Math.cos(angular*dt), sin=k*Math.sin(angular*dt)/angular;
+      delta.multiplyScalar(1/dt);
+      bias.copy(prediction).sub(delta).multiplyScalar(2*decay/square);
+      error.copy(aim).sub(last).sub(bias);
+      residual.copy(velocity).sub(delta);
+      aim.copy(center).add(bias).addScaledVector(error,cos+decay*sin).addScaledVector(residual,sin);
+      velocity.copy(delta).addScaledVector(residual,cos-decay*sin).addScaledVector(error,-square*sin);
     }
     last.copy(center);
     // Bound corrections when telemetry pauses, a battle breaks up or the
@@ -564,8 +575,14 @@ export function trackside(track, offset, runs) {
     if(delta.lengthSq()>1.21) aim.addScaledVector(delta,1.1/delta.length()-1);
     const halfHeight=Math.max(2.48,(4.39+0.39*across+0.55*span)/Math.max(aspect,0.2));
     const size=halfHeight*(0.925+0.39*smooth(distance,23,101));
-    const desired=clamp(2*Math.atan2(size,distance)*180/Math.PI,1.5,85);
-    zoom=cut ? desired : THREE.MathUtils.lerp(zoom,desired,-Math.expm1(-dt*7.6));
+    const radial=((pos.x-station.x)*vx+(pos.z-station.z)*vz)*speed/Math.max(1,distance);
+    const ahead=distance+clamp(radial*0.072,-0.14*distance,0.12*distance);
+    // Zoom motors move through a ratio of focal lengths. Begin opening
+    // a fraction early before a close pass so the car stays in frame.
+    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/240),Math.tan(85*Math.PI/360));
+    const lens=Math.tan(zoom*Math.PI/360);
+    const ratio=cut ? desired : lens*Math.exp(Math.log(desired/lens)*-Math.expm1(-dt*8.7));
+    zoom=Math.atan(ratio)*360/Math.PI;
     const minimum=2*Math.atan2((4.23+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
     return {station,target:aim,fov:zoom,cut};
@@ -652,7 +669,11 @@ export const lens = `
     vec2 field=2.0*vUv-1.0;
     vec3 slope=(b-a)*field.x+(d-c)*field.y;
     rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
-    return clamp(rgb+detail*(0.43-0.61*smoothstep(0.10,0.63,contrast)),0.0,1.0);
+    // Preserve local luminance while rolling off colour detail above
+    // the chroma sampling frequency, particularly on fine sponsor print.
+    vec3 luma=vec3(dot(detail,vec3(0.2126,0.7152,0.0722)));
+    float sharp=0.35-0.58*smoothstep(0.14,0.71,contrast);
+    return clamp(rgb+sharp*luma-0.46*(detail-luma),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
     if (glassWet>0.001) {
@@ -671,10 +692,10 @@ export const lens = `
       }
       scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
-    // Preserve shadow detail under the halo and roll off bright sources.
-    scene+=0.014*exp(-max(scene,vec3(0.0))*7.0);
-    vec3 headroom=max(scene-0.86,vec3(0.0));
-    scene-=headroom*headroom/(0.30+headroom);
+    // Very small output noise, independent of temporal accumulation.
+    scene+=vec3(0.012,0.014,0.019)*exp(-max(scene,vec3(0.0))*7.0);
+    vec3 headroom=max(scene-0.938,vec3(0.0));
+    scene-=headroom*headroom/(0.33+headroom);
     float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
     return scene+noise*mix(0.019,0.007,smoothstep(0.0,0.7,scene.g));
   }`;

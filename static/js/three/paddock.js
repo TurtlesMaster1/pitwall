@@ -2,6 +2,7 @@
 // Use that same coordinate frame for the workshop, pit marks and pit wall.
 // Local X follows traffic. Positive Z goes into the garage.
 import * as THREE from "three";
+import { weathering } from "./surfaces.js";
 
 export function bayWidth(boxes,i) {
   const here=boxes[i];
@@ -21,7 +22,81 @@ export function loadingSide(boxes,i) {
   return Math.abs(dx)>4 ? Math.sign(dx) : 0;
 }
 
-function garageSigns(scene,boxes,frames,bays) {
+// The camera can only see into a bay through the open front, even with
+// the longest TV lens. Keep a margin for the doorway, a second margin
+// for hysteresis and measure detail in projected pixels per metre.
+export function bayDetail(frame,eye,focal,previous=false) {
+  const e=frame.elements;
+  const dx=eye.x-e[12],dz=eye.z-e[14];
+  const along=dx*e[0]+dz*e[2], inside=dx*e[8]+dz*e[10];
+  if(inside>10.9 || Math.abs(along)>10+Math.max(0,5.1-inside)*2.8)return false;
+  const range2=along*along+(inside-5.5)**2+(eye.y-1.1)**2;
+  const limit=focal/(previous ? 9 : 12);
+  return range2<limit*limit;
+}
+
+// One atlas for every workstation in the pit lane. Two timing pages,
+// the actual course with car positions and a wear comparison. Update at
+// the same cadence as the garage signs, only in view of the pit complex.
+function raceScreens(course) {
+  const canvas=document.createElement("canvas");
+  canvas.width=512; canvas.height=256;
+  const ctx=canvas.getContext("2d");
+  const map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.SRGBColorSpace;
+  const material=new THREE.MeshBasicMaterial({map});
+  material.onBeforeCompile=sh=>{
+    sh.vertexShader=sh.vertexShader.replace("#include <uv_vertex>",`#include <uv_vertex>
+      int tile=gl_InstanceID%4;
+      vMapUv=(vec2(float(tile%2),float(tile/2))+0.018+0.964*uv)*0.5;`);
+  };
+  const bounds=new THREE.Box2().setFromPoints(course.map(([x,y])=>new THREE.Vector2(x,y)));
+  const centre=bounds.getCenter(new THREE.Vector2()), extent=bounds.getSize(new THREE.Vector2());
+  const scale=Math.min(238/Math.max(1,extent.x),102/Math.max(1,extent.y));
+  const px=x=>128+(x-centre.x)*scale, py=y=>70-(y-centre.y)*scale;
+  let visible=true;
+  function update(cars) {
+    if(!visible) return;
+    visible=false;
+    const order=cars.slice().sort((a,b)=>(a.pos??99)-(b.pos??99));
+    ctx.font="bold 9px monospace";
+    for(let k=0;k<4;k++) {
+      ctx.save();
+      ctx.translate(k%2*256,k<2?128:0);
+      ctx.fillStyle="#101927"; ctx.fillRect(0,0,256,128);
+      ctx.fillStyle=k===2?"#30518a":"#324553"; ctx.fillRect(0,0,256,13);
+      ctx.fillStyle="#e8f0ff";
+      ctx.fillText(k===3?"TYRE WEAR":k===2?"TRACK POSITION":"POS  DRIVER                 KM/H    LAST LAP",6,10);
+      if(k===2) {
+        ctx.beginPath();
+        for(const [x,y] of course)ctx.lineTo(px(x),py(y));
+        ctx.closePath();
+        ctx.lineWidth=3; ctx.strokeStyle="#bed2d6";ctx.stroke();
+      }
+      order.slice(k===1?11:0,k<2?(k+1)*11:22).forEach((c,j)=>{
+        const y=23+10*j;
+        if(k===2) {
+          ctx.fillStyle=c.color||"#e88352";ctx.fillRect(px(c.x)-3,py(c.y)-3,6,6);
+        } else if(k===3) {
+          const h=99*THREE.MathUtils.clamp(c.wear??0,0,1);
+          ctx.fillStyle=c.color||"#65ceb4";ctx.fillRect(8+j*11,124-h,8,h);
+        } else {
+          ctx.fillStyle=j%2?"#1b2a3b":"#122133";ctx.fillRect(3,y-8,250,10);
+          ctx.fillStyle=c.color||"#bddae4";ctx.fillRect(23,y-8,5,9);
+          ctx.fillStyle="#c3dcea";ctx.fillText(c.pos??"-",6,y);
+          ctx.fillText(c.name||c.owner||"",33,y,109);
+          ctx.fillStyle="#faaf66";ctx.fillText(Math.round(c.v*3.6),159,y);
+          ctx.fillStyle="#64e7b5";ctx.fillText(Number.isFinite(c.last)&&c.last>0?c.last.toFixed(3):"—",204,y);
+        }
+      });
+      ctx.restore();
+    }
+    map.needsUpdate=true;
+  }
+  return {material,update,seen:()=>{visible=true;}};
+}
+
+function garageSigns(scene,boxes,frames,bays,screens) {
   const canvas=document.createElement("canvas");
   const rows=boxes.length;
   const row=Math.min(80,Math.floor(4096/rows));
@@ -57,6 +132,7 @@ function garageSigns(scene,boxes,frames,bays) {
   return function refresh(cars,now) {
     if(now<next && now>next-2) return;
     next=now+1;
+    screens?.update(cars);
     const teams=new Map();
     for(const c of cars) if(c.slot!=null && !teams.has(c.slot)) teams.set(c.slot,c);
     boxes.forEach((box,i)=>{
@@ -105,14 +181,15 @@ function serviceFloor(wet,noise) {
   const mat=new THREE.MeshStandardMaterial({roughness:0.86,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-6});
   mat.onBeforeCompile=sh=>{
     sh.uniforms.pitWet=wet;
+    sh.uniforms.apronScan=weathering();
     sh.vertexShader="varying vec3 slab;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
       slab=vec3(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz),
         fract(dot(instanceMatrix[3].xz,vec2(0.0251,0.0618))));`);
-    sh.fragmentShader=noise+"uniform float pitWet; varying vec3 slab;\n"+sh.fragmentShader
+    sh.fragmentShader=noise+"uniform float pitWet; varying vec3 slab; uniform sampler2D apronScan;\n"+sh.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         vec2 p=slab.xy+vec2(0.0,0.55), seed=p+slab.z*17.9;
         vec2 footprint=fwidth(p);
-        float grain=vn(seed*42.0);
+        float grain=texture2D(apronScan,seed/2.5).b;
         float oil=fbm(seed*vec2(1.9,3.1));
         float scuff=vn(seed*vec2(5.0,43.0));
         // Entry and exit arc toward the fast lane on the same side.
@@ -122,7 +199,7 @@ function serviceFloor(wet,noise) {
         float parked=1.0-smoothstep(0.21,0.68,abs(abs(p.x)-1.80));
         float rubber=tyre*(0.21+0.45*parked)*(0.58+0.58*scuff);
         float joint=abs(fract(p.x/2.5+0.5)-0.5);
-        float panel=(0.21+0.09*oil+0.076*grain)*(0.51+0.49*smoothstep(0.002,0.009,joint));
+        float panel=(0.15+0.09*oil+0.17*grain)*(0.51+0.49*smoothstep(0.002,0.009,joint));
         vec3 tint=vec3(panel)*(1.0-rubber);
         float aa=clamp(0.5*fwidth(p.y),0.004,0.17);
         float stop=max(abs(abs(p.x)-1.80)-0.045,abs(abs(p.y)-1.27)-0.38);
@@ -182,7 +259,7 @@ function garageFloor(noise) {
   return mat;
 }
 
-export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
+export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile}) {
   const boxes=pit.boxes;
   const frames=boxes.map(b=>new THREE.Matrix4().makeRotationY(b.heading).setPosition(b.x,0,-b.y));
   const lane=(pit.box_offset ?? -42)-(pit.lane_offset ?? -36);
@@ -194,7 +271,9 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   const apron=serviceFloor(wet,noise), epoxy=garageFloor(noise);
   const box=new THREE.BoxGeometry();
   const floor=new THREE.PlaneGeometry().rotateX(-Math.PI/2);
-  const tyre=new THREE.CylinderGeometry(0.5,0.5,1,20);
+  const tyre=new THREE.CylinderGeometry(0.5,0.5,1,16);
+  const screens=course?.length&&!mobile ? raceScreens(course) : null;
+  const display=screens && new THREE.PlaneGeometry(1,1).rotateY(Math.PI);
   const white=new THREE.Color(2.56,2.79,3.1), amber=new THREE.Color(2.67,1.62,0.73);
   const iron=0x62676e, dark=0x20262c, pale=0xb7bdc0, chalk=0xdadbd7;
   const paint=[0xb01a26,0x174d7f,0x184a45,0x484c52,0xac5315,0x253e60];
@@ -212,18 +291,20 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   };
   const groups=new Map();
   const tint=new THREE.Color(), size=new THREE.Vector3();
-  let frame, section, people;
+  let frame, section, people, interior=false;
+  const sections=[];
   function add(geo,mat,color,x,y,z,w,h,d,angle=0) {
     const key=section+"-"+mat.id+"-"+geo.id;
     let batch=groups.get(key);
-    if(!batch) groups.set(key,batch={geo,mat,parts:[]});
+    if(!batch) groups.set(key,batch={geo,mat,parts:[],section});
     const m=new THREE.Matrix4().makeRotationZ(angle).scale(size.set(w,h,d)).setPosition(x,y,z).premultiply(frame);
-    batch.parts.push([m,color]);
+    batch.parts.push([m,color,interior]);
   }
   const block=(...a)=>add(box,walls,...a);
   const metal=(...a)=>add(box,steel,...a);
   const light=(...a)=>add(box,lamps,...a);
   function tyreStack(x,z,n,base=0.057) {
+    if(base<0.1)add(floor,contact,0xffffff,x,0.067,z,1.36,1,1.32);
     for(let i=0;i<n;i++) {
       const y=base+0.166+i*0.338;
       add(tyre,rubber,0x212326,x,y,z,0.714,0.332,0.714);
@@ -231,9 +312,67 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
       add(tyre,rubber,0x16181b,x,y+0.178,z,0.52,0.012,0.52);
     }
   }
+  function toolChest(x,z,hue,side,i) {
+    // The back wheels, bumper rails, drawer slides and cylinders share
+    // the workshop's three instance batches. Leave the centre aisle clear.
+    const paint=i%3===1 && side<0 ? 0x32373a : hue;
+    block(0x252c33,x,0.735,z,1.397,1.01,0.744);
+    add(floor,contact,0xffffff,x,0.067,z,2.7,1,1.49);
+    metal(0xafafb2,x,1.26,z,1.48,0.075,0.89);
+    block(0x181b20,x,1.308,z,1.42,0.021,0.84);
+    for(const dx of [-0.62,0.62]) {
+      metal(iron,x+dx,0.74,z-0.38,0.055,0.99,0.045);
+      for(const dz of [-0.281,0.281]) {
+        add(tyre,rubber,0x16191b,x+dx,0.131,z+dz,0.144,0.071,0.144,Math.PI/2);
+        metal(iron,x+dx,0.192,z+dz,0.098,0.106,0.044);
+      }
+    }
+    for(let j=0;j<5;j++) {
+      const height=j===4 ? 0.3 : 0.165, top=1.216-j*0.17;
+      const front=z-0.412-(j===(i+2)%5 && side>0 && i%3===0 ? 0.113 : 0);
+      block(paint,x,top-height/2,front+0.092,1.158,height,0.185);
+      metal(0x838b90,x,top-0.029,front-0.017,1.134,0.027,0.034);
+      if(!mobile)block(chalk,x+side*0.38,top-0.079,front-0.005,0.136,0.033,0.009);
+    }
+    if(mobile)return;
+    // Park a closed flight case or a charge dock on the rubber mat.
+    const u=x+side*0.215;
+    if((i+side+1)%3===0) {
+      block(dark,u,1.49,z,0.74,0.34,0.52);
+      for(const y of [1.343,1.552,1.642])metal(pale,u,y,z,0.753,0.024,0.537);
+      for(const dx of [-0.3,0.3])metal(iron,u+dx,1.526,z-0.27,0.051,0.096,0.031);
+      metal(dark,u,1.462,z-0.274,0.26,0.039,0.039);
+    } else {
+      block(dark,u,1.381,z,0.71,0.126,0.426);
+      for(let k=-1;k<2;k++) {
+        block(k===0 ? paint : iron,u+k*0.206,1.521,z,0.158,0.18,0.317);
+        light(k+(i%3)===1 ? amber : 0x58c394,u+k*0.206,1.396,z-0.22,0.064,0.021,0.018);
+      }
+    }
+    // Roll of tape on the inboard end of the bench.
+    add(tyre,rubber,0xebcd52,x-side*0.403,1.347,z-0.17,0.159,0.055,0.159);
+    add(tyre,rubber,dark,x-side*0.403,1.375,z-0.17,0.094,0.009,0.094);
+  }
+  function safetyBottle(x) {
+    const z=3.226;
+    add(tyre,rubber,0x73181b,x,0.095,z,0.244,0.116,0.244);
+    add(tyre,steel,0xd72028,x,0.444,z,0.238,0.656,0.238);
+    add(tyre,steel,0xb82627,x,0.786,z,0.168,0.063,0.168);
+    add(tyre,steel,iron,x,0.843,z,0.079,0.074,0.079);
+    for(const dy of [0.24,0.68])add(tyre,steel,iron,x,dy,z,0.25,0.038,0.25);
+    metal(dark,x+0.055,0.895,z,0.213,0.036,0.054);
+    block(chalk,x,0.471,z-0.118,0.117,0.227,0.009);
+    metal(dark,x-0.12,0.566,z,0.034,0.559,0.038,-0.11);
+    metal(dark,x-0.057,0.83,z,0.113,0.036,0.038);
+    add(floor,contact,0xffffff,x,0.04,z,0.516,1,0.486);
+  }
   function consoleAt(x,y,z,side) {
     block(0x141719,x,y,z,0.76,0.45,0.09);
     metal(iron,x,y-0.36,z,0.05,0.33,0.06);
+    if(screens) {
+      add(display,screens.material,0xffffff,x,y,z+0.052*side,0.722,0.405,1);
+      return;
+    }
     light(0x203744,x,y,z+0.052*side,0.72,0.41,0.02);
     for(let j=0;j<5;j++) {
       const w=0.13+0.48*random();
@@ -307,6 +446,7 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     block(hue,0,2.87,10.62,8,0.51,0.15);
     block(0x383c45,0,0.64,10.11,7.9,1.19,1.05);
     metal(pale,0,1.25,10.08,7.95,0.077,1.19);
+    interior=true;
     for(let j=-2;j<=2;j++) {
       const x=j*(1.18+0.094*(i%3));
       consoleAt(x,1.87+0.037*((j+i+2)%2),9.83,-1);
@@ -316,17 +456,10 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     metal(iron,0,3.42,10.52,7.48,0.084,0.18);
     light(white,0,3.356,10.42,6.44,0.035,0.055);
     for(const side of [-1,1]) {
-      const x=side*(2.87+0.25*random()),z=5.85+3.1*random();
-      block(hue,x,0.68,z,1.40,1.07,0.75);
-      add(floor,contact,0xffffff,x,0.067,z,2.7,1,1.49);
-      metal(0xafafb2,x,1.26,z,1.48,0.106,0.89);
-      for(let j=0;j<5;j++) metal(0x23292b,x,1.1-0.17*j,z-0.382,1.28,0.038,0.03);
-      for(const dx of [-0.58,0.58]) block(0x151719,x+dx,0.13,z,0.12,0.16,0.53);
+      const x=side*(2.79+0.238*random()),z=5.95+2.36*random();
+      toolChest(x,z,hue,side,i);
       if(!mobile || side>0) tyreStack(3.37*side,4.23,2+Math.floor(3*random()));
       if(random()<0.62) tyreStack(3.37*side,5.02,2);
-      block(0xcc2427,side*4.27,0.43,3.25,0.19,0.72,0.25);
-      metal(dark,side*4.27,0.85,3.25,0.09,0.15,0.13);
-      for(const dy of [0.28,0.67]) metal(iron,side*4.27,dy,3.25,0.22,0.038,0.27);
       const rail=3.76*side;
       metal(iron,rail,2.71,7.43,0.095,0.112,6.38);
       block(dark,rail,1.23,9.19,0.32,2.31,0.72);
@@ -335,6 +468,8 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
         light(j%3 ? 0x71add0 : 0x55bd94,rail-side*0.19,0.54+0.37*j,8.806,0.13,0.038,0.051);
       }
     }
+    interior=false;
+    for(const side of [-1,1])if(side>0 || half>4.7)safetyBottle(side*Math.min(4.34,half-0.21));
     // An overhead boom, hose reel and work light extend into the box.
     // Drop one air line per corner, keeping the apron clear of hoses.
     for(const arm of [-2.30,1.30]) {
@@ -423,6 +558,8 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
   frames.forEach((m,i)=>{
     frame=m;
     section=Math.floor(i/7);
+    const wing=sections[section]??={frames:[],batches:[],visible:true,reflected:true};
+    wing.frames.push(frame);
     if(i%7===0) people=audience.batch(identity,true);
     const width=bayWidth(boxes,i);
     const back=new THREE.Vector3(0,0,13).applyMatrix4(frame);
@@ -441,11 +578,15 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
     }
     if(i%7===6 || i===frames.length-1) people.build();
   });
-  for(const {geo,mat,parts} of groups.values()) {
+  for(const {geo,mat,parts,section} of groups.values()) {
+    // Keep a permanent prefix of external geometry. Reuse the instance
+    // data and team-colour indices in the full view and both reflections.
+    parts.sort((a,b)=>Number(a[2])-Number(b[2]));
     const mesh=new THREE.InstancedMesh(geo,mat,parts.length);
     mesh.name="Pit building";
     mesh.castShadow=mat===walls;
-    mesh.receiveShadow=mat!==lamps && mat!==contact;
+    mesh.receiveShadow=mat!==lamps && mat!==contact && mat!==screens?.material;
+    if(mat===screens?.material)mesh.onBeforeRender=screens.seen;
     if(mat===contact) mesh.userData.noAO=true;
     if(mat===walls || mat===apron || mat===epoxy) mesh.userData.cover=true;
     parts.forEach(([m,c],j)=>{
@@ -453,7 +594,32 @@ export function paddock({scene,pit,addPt,audience,noise,wet,random,mobile}) {
       mesh.setColorAt(j,tint.set(c));
       finishes.get(c)?.fittings.push([mesh,j]);
     });
+    const shell=parts.findIndex(p=>p[2]);
+    if(shell>=0) {
+      mesh.computeBoundingSphere();
+      sections[section].batches.push({mesh,shell,full:parts.length});
+    }
     scene.add(mesh);
   }
-  return garageSigns(scene,boxes,frames,bays);
+  const signs=garageSigns(scene,boxes,frames,bays,screens);
+  function secondary(active) {
+    for(const wing of sections) {
+      const detailed=active ? wing.reflected : wing.visible;
+      for(const {mesh,shell,full} of wing.batches) {
+        mesh.count=detailed ? full : shell;
+        mesh.visible=mesh.count>0;
+      }
+    }
+  }
+  function update(cars,now,camera,height) {
+    const focal=height*camera.projectionMatrix.elements[5]*0.5;
+    for(const wing of sections) {
+      wing.visible=wing.frames.some(m=>bayDetail(m,camera.position,focal,wing.visible));
+      wing.reflected=wing.visible && wing.frames.some(m=>bayDetail(m,camera.position,0.36*focal,wing.reflected));
+    }
+    secondary(false);
+    signs(cars,now);
+  }
+  update.secondary=secondary;
+  return update;
 }

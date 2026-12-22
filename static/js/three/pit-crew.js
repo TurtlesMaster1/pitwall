@@ -3,6 +3,86 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export { stopPlan } from "../pit-service.js";
 
+// All coordinates are in metres in the pit box. A grip is a palm target,
+// including the seven centimetres between the wrist bone and the palm.
+const point=(x,y,z)=>new THREE.Vector3(x,y,z);
+const ramp=THREE.MathUtils.smoothstep;
+export function handOrder(fig) {
+  const [a,b]=fig.hands || [];
+  if(a && b && (b.x-a.x)*Math.sin(fig.yaw)+(b.z-a.z)*Math.cos(fig.yaw)<0)
+    fig.hands=[b,a];
+}
+
+// Alternate planted feet in the fixed box frame. During stance undo
+// the motion of the hips. Only the swinging boot moves to a new mark.
+export function carrierStep(fig,side,foot) {
+  const t=fig.step;
+  const phase=2*t+0.25*side, stride=Math.floor(phase);
+  const swing=ramp(phase-stride,0.25,0.75);
+  const plant=0.5*(stride+swing);
+  const arc=t=>ramp(t,0.18,0.97);
+  foot.x+=fig.travelX*(arc(plant)-arc(t));
+  foot.z+=fig.travelZ*(plant-t);
+  return Math.sin(Math.PI*swing);
+}
+
+export function wheelWork(role,k,hub,height,s,rel,timing) {
+  const [axle,side,end,span]=hub;
+  const release=rel>=0?ramp(rel,0,0.45):0;
+  const halfWidth=k<2?0.153:0.203;
+  if(role==="gun") {
+    // Unseat the socket, clear the top of the outgoing wheel, then
+    // lower it onto the replacement. The socket is 419 mm from the grip.
+    const engage=ramp(s,0,timing.gunA), free=ramp(s,timing.offA-0.055,timing.offA+0.155);
+    const returnToNut=ramp(s,timing.onB-0.18,timing.gunB);
+    const done=ramp(s,timing.gunC,timing.gunC+0.18);
+    const clear=free-returnToNut;
+    const shift=0.135*(1-engage)+0.35*clear+0.29*done;
+    const x=axle+0.23*end*clear*(2*ramp(s,timing.offB-0.11,timing.onA+0.13)-1);
+    const z=side*((k<2 ? 1.838 : 1.824)+0.115*clear+0.44*release);
+    const cover=k<2?0.159:0.205;
+    const pos=point(x,height+0.525*clear+0.214*done,side*(span+cover+0.419+0.004+shift));
+    const wait=point(axle,0.65,z-side*0.3);
+    pos.lerp(wait,release);
+    const support=pos.clone().add(point(-side*0.086,0.022,-side*0.199));
+    const trigger=pos.clone().add(point(0,-0.043,-side*0.045));
+    const signal=ramp(s,timing.gunC+0.055,timing.gunC+0.42);
+    support.lerp(point(axle-0.204*side,1.45,z-side*0.12),signal);
+    const fig={x:axle,z,yaw:side*Math.PI/2,crouch:(1.21-0.31*clear-0.28*done)*(1-release),
+      lean:(0.747-0.42*clear-0.36*done)*(1-release),hands:[support,trigger]};
+    const spin=(s>=timing.gunA && s<timing.offA) || (s>=timing.gunB && s<timing.gunC);
+    return {fig,gun:{p:pos,dir:-side,spin},tyres:[]};
+  }
+  const old=role==="off", approach=old?end:-end;
+  const u=old ? ramp(s,timing.offA,timing.offB) : ramp(s,timing.onA,timing.onB);
+  const back=old?0:Math.max(release,ramp(s,timing.onB,timing.onB+0.42));
+  const away=old?u:1-u;
+  // Pull parallel to the axle before turning. Leave the space directly
+  // in front of the hub to the kneeling gun operator.
+  const turn=ramp(away,0.18,0.97);
+  const travelX=approach*(old?0.83:0.71),travelZ=side*(old?1.16:1.03);
+  const p=point(axle+travelX*turn,THREE.MathUtils.lerp(height,0.624,away),side*span+travelZ*away);
+  const fig={
+    x:p.x+approach*(0.614+back*0.21),z:p.z+side*(0.481+back*0.84),
+    yaw:Math.atan2(side*0.475,-approach*0.513),
+    lean:(0.734-0.144*away)*(1-back),crouch:(0.82-0.245*away)*(1-back),
+    step:away,travelX,travelZ,
+  };
+  // Opposite shoulders of the tyre. Both palms meet the crown, clear
+  // of the disc and spokes. Maintain the holds while the car is raised.
+  if(back<1) {
+    fig.hands=[p.clone().add(point(0.01*approach,0.352,side*(halfWidth-0.039))),
+      p.clone().add(point(0.272*approach,0.231,-side*(halfWidth-0.043)))];
+    handOrder(fig);
+    if(back>0)for(let i=0;i<2;i++){
+      const d=(2*i-1)*0.24;
+      fig.hands[i].lerp(point(fig.x+d*Math.sin(fig.yaw),0.94+0.26*(1-back),fig.z+d*Math.cos(fig.yaw)),back);
+    }
+  }
+  const carried=old?s>=timing.offA:s<timing.onB;
+  return {fig,tyres:carried?[{p,old}]:[]};
+}
+
 // The game can double-stack two team-mates six metres apart. A straight
 // rear jack would put the operator above the following car's front wing.
 // Swing the handle towards the garage, retaining the central pickup point.

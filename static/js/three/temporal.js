@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
+import { ContactLight, resolveLight } from "./contact-light.js";
 
 // Resolve in linear HDR before the lens and bloom passes. Store depth in
 // history alpha so a car revealing the track cannot leave a trail behind it.
 export class TemporalPass extends ShaderPass {
-  constructor(composer, lens, rain, time, spray, motion) {
+  constructor(composer, lens, rain, time, spray, motion, indirect=false) {
     super({
       uniforms: {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
@@ -19,6 +20,7 @@ export class TemporalPass extends ShaderPass {
       vertexShader: CopyShader.vertexShader,
       fragmentShader: `
         ${motion?.glsl || ""}
+        ${indirect ? resolveLight : ""}
         varying vec2 vUv;
         ${spray ? "uniform sampler2D spray;" : ""}
         uniform sampler2D tDiffuse, history, tDepth;
@@ -44,13 +46,18 @@ export class TemporalPass extends ShaderPass {
             vec3 nearColor = texture2D(tDiffuse, vUv + dir * pixel).rgb;
             lo = min(lo, nearColor);
             hi = max(hi, nearColor);
-            // Estimate short-range colour bleed from nearby, brighter surfaces.
+            ${indirect ? "" : `// Lightweight fallback for devices without the indirect pass.
             vec2 uv = vUv + dir * pixel * clamp(240.0 / depth, 3.0, 32.0);
             float dz = depth - meters(texture2D(tDepth, uv).r);
             float weight = smoothstep(0.01,0.18,dz) * (1.0 - smoothstep(0.4,1.8,dz));
-            bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);
+            bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);`}
           }
-          c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));
+          ${indirect ? `
+          if(z<1.0) {
+            vec3 transfer=contactAt(vUv,depth);
+            vec3 albedo=clamp(c,0.0,0.68);
+            c+=min(transfer,0.0)*albedo+max(transfer,0.0)*sqrt(albedo);
+          }` : "c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));"}
           // Integrate a shallow aerosol layer along the reconstructed
           // camera ray. The exponential density falls off with height.
           // The sky already contains its own scattering. Restrict the
@@ -102,6 +109,7 @@ export class TemporalPass extends ShaderPass {
     for (const name of ["invVP", "prevVP", "tDepth", "cameraNear", "cameraFar"]) this.uniforms[name] = lens.uniforms[name];
     Object.assign(this.uniforms, { rain, time }, motion?.uniforms);
     if (spray) this.uniforms.spray = { value: spray };
+    if (indirect) this.contact = new ContactLight(this.uniforms,motion);
     this.composer = composer;
     this.lens = lens;
     this.needsSwap = false;
@@ -114,6 +122,7 @@ export class TemporalPass extends ShaderPass {
   setSize(w, h) {
     this.extra.setSize(w, h);
     this.lens.setSize(w, h);
+    this.contact?.setSize(w,h);
     this.uniforms.pixel.value.set(1 / w, 1 / h);
     this.uniforms.valid.value = false;
   }
@@ -122,6 +131,7 @@ export class TemporalPass extends ShaderPass {
     camera.projectionMatrix.elements[8] += [-0.25, 0.75, -0.75, 0.25][i] * p.x;
     camera.projectionMatrix.elements[9] += [-0.75, -0.25, 0.25, 0.75][i] * p.y;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    this.contact?.prepare(camera,this.frame);
     this.uniforms.eye.value.copy(camera.position);
   }
   render(renderer, write, read) {
@@ -129,6 +139,7 @@ export class TemporalPass extends ShaderPass {
     // Retire the old history as the next scratch buffer instead of copying
     // an entire HDR frame. Bloom and grading cannot overwrite the new history.
     this.uniforms.history.value = this.history.texture;
+    this.contact?.render(renderer,this.sceneInput || read);
     super.render(renderer, write, this.sceneInput || read);
     this.lens.render(renderer, read, write);
     this.composer.writeBuffer = this.history;
@@ -137,6 +148,7 @@ export class TemporalPass extends ShaderPass {
   }
   dispose() {
     this.extra.dispose();
+    this.contact?.dispose();
     this.lens.dispose();
     super.dispose();
   }

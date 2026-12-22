@@ -3,9 +3,11 @@
 import * as THREE from "three";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
+import { weathering } from "./surfaces.js";
 export { terrain } from "./terrain.js";
+export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
-export { catchFence } from "./catch-fence.js";
+export { catchFence, tyreStack } from "./catch-fence.js";
 export { circuitWear, edgePaint } from "./racing-surface.js";
 export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
@@ -35,9 +37,10 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   const mat = new THREE.MeshStandardMaterial({ roughness:0.55 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.kerbWet = wet;
+    shader.uniforms.finishScan = weathering();
     shader.vertexShader = "varying vec2 kerbUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv;");
-    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet;\n"+shader.fragmentShader
+    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec2 q = vec2(kerbUV.x,abs(kerbUV.y));
         float edge = abs(fract(q.x*0.33)-0.5);
@@ -45,14 +48,15 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
         float red = smoothstep(0.25-w,0.25+w,edge);
         float rib = abs(fract(q.x*2.64)-0.5);
         float seam = (1.0-smoothstep(0.01,0.085,rib))*(1.0-smoothstep(0.04,0.21,w));
-        float wear = 0.5*vn(q*vec2(0.68,13.0))+0.3*vn(q*23.0)+0.2*vn(q*98.0);
+        float chips=texture2D(finishScan,q*0.5).g;
+        float wear = 0.43*vn(q*vec2(0.68,13.0))+0.23*vn(q*23.0)+0.34*chips;
         float skid=vn(vec2(q.x*0.23,q.y*7.6+q.x*0.48));
         float fill=smoothstep(0.54,0.9,0.52*skid+0.48*wear);
         float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
         float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
         vec3 paint = mix(vec3(0.69,0.68,0.61),vec3(0.54,0.024,0.022),red);
-        paint*=0.78+0.29*age;
+        paint*=(0.75+0.29*age)*(1.14-0.32*chips);
         paint=mix(paint,vec3(0.124,0.117,0.106),smoothstep(0.68,0.91,wear));
         diffuseColor.rgb = mix(paint,vec3(0.043),fill)*(1.0-0.58*seam)*(1.0-0.69*joint);
       `)
@@ -68,7 +72,8 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
 // Break up the repeating panels with expansion joints, rain streaks,
 // recessed fixings, scuffed concrete and unbranded sections of Armco.
 export function barrier(shader, noise) {
-  shader.fragmentShader = noise+"\n"+shader.fragmentShader.replace("#include <map_fragment>", `
+  shader.uniforms.finishScan=weathering();
+  shader.fragmentShader = noise+"\nuniform sampler2D finishScan;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
     vec2 uv = vMapUv;
     vec2 tc = vec2(uv.x*8.4,uv.y);
     float design = floor(6.0*h21(vec2(floor((uv.x+1.0)/5.0),8.5)));
@@ -77,9 +82,13 @@ export function barrier(shader, noise) {
     float panel = h21(vec2(floor(uv.x/5.0),2.0));
     float dirt = vn(tc*vec2(13.0,1.8))*0.55+vn(tc*vec2(3.2,0.65))*0.45;
     float joint = abs(fract(uv.x*2.0+0.5)-0.5);
-    float slab = 0.24+0.095*vn(tc*40.0)+0.07*panel;
+    vec3 scuff=texture2D(finishScan,tc*0.5).rgb;
+    float slab = 0.18+0.19*scuff.b+0.07*panel;
     float steel = 0.27+0.085*sin(uv.y*44.0)+0.065*cos(uv.y*22.0);
     vec3 surface = panel < 0.15 ? vec3(slab) : panel < 0.32 ? vec3(steel) : ad;
+    float swipe=abs(tc.y-0.43+0.13*vn(tc*vec2(0.37,2.2)));
+    float scar=smoothstep(0.58,0.89,scuff.g+0.12*dirt)*(1.0-smoothstep(0.03,0.22,swipe));
+    surface*=0.88+0.21*scuff.b-0.41*scar;
     surface *= (0.7+0.37*dirt)*(0.47+0.53*smoothstep(0.01,0.47,uv.y+dirt*0.11));
     surface *= 0.44+0.56*smoothstep(0.0,0.007,joint);
     float bolt = length(vec2(joint*4.2-0.07,abs(uv.y-0.5)-0.35));

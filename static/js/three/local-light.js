@@ -84,8 +84,29 @@ export function bakeHorizon(track,runs,sections,trees) {
   return tex;
 }
 
+// Bind the last linear scene only during the main camera render. The
+// composer recycles it as a scratch target after temporal accumulation.
+const screen={
+  paintHistory:{value:null},
+  paintProjection:{value:new THREE.Matrix4()},
+  paintScale:{value:new THREE.Vector2()},
+};
+
+export function reflectionFrame(pass) {
+  const ready=pass?.enabled && pass.uniforms.valid.value;
+  const scale=screen.paintScale.value;
+  screen.paintHistory.value=ready ? pass.history.texture : null;
+  if(!ready) { scale.set(0,0); return; }
+  const matrix=screen.paintProjection.value.copy(pass.uniforms.prevVP.value);
+  // The length of each projected row is focal length in NDC, independent
+  // of the camera's world-space attitude. Convert to texture coordinates.
+  const e=matrix.elements;
+  scale.set(Math.hypot(e[0],e[4],e[8])/2,Math.hypot(e[1],e[5],e[9])/2);
+}
+
 export function lightProbe() {
   return {
+    ...screen,
     trackProbe:{value:null},
     trackBasis:{value:new THREE.Vector4()},
     trackStation:{value:new THREE.Vector4(0,0,0,0)},
@@ -103,7 +124,7 @@ function rival(u,i,car,d2) {
   paint.set(tint.r,tint.g,tint.b,1-THREE.MathUtils.smoothstep(d2,49,144));
 }
 
-export function locateProbe(u,track,map,car,field,enabled) {
+export function locateProbe(u,track,map,car,field,enabled,close=false) {
   const station=u.trackStation.value;
   u.trackProbe.value=map;
   if(!enabled || !map) { station.w=0; return; }
@@ -127,7 +148,7 @@ export function locateProbe(u,track,map,car,field,enabled) {
   const f=Math.min(1,Math.abs(along)/Math.max(0.01,step));
   const angle=heading[k]+f*Math.atan2(Math.sin(heading[j]-heading[k]),Math.cos(heading[j]-heading[k]));
   u.trackBasis.value.set(x+f*(cl[j][0]-x),-y-f*(cl[j][1]-y),Math.cos(angle),-Math.sin(angle));
-  station.set(s[k]+Math.sign(along)*f*step+0.5*length/n,1/length,track.wall,1);
+  station.set(s[k]+Math.sign(along)*f*step+0.5*length/n,1/length,track.wall,close ? 2 : 1);
   let first,second, a=144,b=144;
   for(const other of field) {
     if(other.id===car.id) continue;
@@ -141,12 +162,60 @@ export function locateProbe(u,track,map,car,field,enabled) {
 
 export const nearbyGLSL=`
   uniform sampler2D trackProbe;
+  uniform sampler2D paintHistory;
+  uniform mat4 paintProjection;
+  uniform vec2 paintScale;
   uniform vec4 trackBasis, trackStation, rivalFrame[2], rivalPaint[2];
   uniform vec3 probeLight;
   #ifndef PITWALL_WORK_LINE
     uniform vec4 workLine;
     uniform vec3 workSize;
   #endif
+  // Project rays from the CURRENT body position into the last linear
+  // image. Static surfaces are world locked even at racing speed. Ignore
+  // moving silhouettes (negative depths), including our own body. Rival
+  // cars use their live probe poses below, including behind the camera.
+  vec4 sceneReturn(vec3 origin,vec3 dir,float spread) {
+    if (paintScale.x==0.0 || trackStation.w<1.5 || spread>0.155) return vec4(0.0);
+    vec4 start=paintProjection*vec4(origin,1.0);
+    vec4 slope=paintProjection*vec4(dir,0.0);
+    float previous=0.0, gap=0.0, reach=0.33;
+    for(int i=0;i<12;i++) {
+      vec4 ray=start+slope*reach;
+      if(ray.w<0.16 || any(greaterThan(abs(ray.xy),vec2(ray.w)))) break;
+      vec2 uv=0.5+0.5*ray.xy/ray.w;
+      float delta=textureLod(paintHistory,uv,0.0).a-ray.w;
+      if(delta<=0.0 && gap>0.0 && delta>previous-reach-0.31) {
+        float t=mix(previous,reach,gap/(gap-delta));
+        ray=start+slope*t;
+        uv=0.5+0.5*ray.xy/ray.w;
+        vec4 hit=textureLod(paintHistory,uv,0.0);
+        float thickness=0.095+0.03*t;
+        float certainty=1.0-smoothstep(0.3*thickness,thickness,abs(hit.a-ray.w));
+        if(hit.a<=0.0 || certainty<=0.0) break;
+        // Filter over the physical roughness cone, rejecting disjoint
+        // depths and smoothly handing its edges to the persistent probe.
+        vec2 radius=min(vec2(0.06),paintScale*(spread*t/ray.w))*0.63;
+        vec2 margin=min(uv,1.0-uv)-radius;
+        certainty*=smoothstep(0.0,0.088,min(margin.x,margin.y));
+        certainty*=1.0-smoothstep(0.082,0.155,spread);
+        vec3 sum=hit.rgb*2.0;
+        float weight=2.0;
+        for(int j=0;j<4;j++) {
+          vec2 offset=j<2 ? vec2(j==0 ? 1.0 : -1.0,0.0) : vec2(0.0,j==2 ? 1.0 : -1.0);
+          vec4 tap=textureLod(paintHistory,uv+offset*radius,0.0);
+          float w=1.0-smoothstep(thickness,4.0*thickness,abs(tap.a-hit.a));
+          sum+=tap.rgb*w;
+          weight+=w;
+        }
+        return vec4(min(sum/weight,vec3(3.6)),certainty*(0.36+0.073*weight));
+      }
+      gap=delta;
+      previous=reach;
+      reach=1.48*reach+0.23;
+    }
+    return vec4(0.0);
+  }
   vec4 stripSample(float station,float row,float spread) {
     vec2 uv=vec2(station*trackStation.y,row);
     vec2 stepUV=vec2(spread*trackStation.y,0.0);
@@ -222,6 +291,8 @@ export const nearbyGLSL=`
         }
       }
     }
+    vec4 sampleLight=sceneReturn(p+0.044*normalWS,d,blur);
+    light=mix(light,vec4(sampleLight.rgb,1.0),sampleLight.a);
     for (int i=0;i<2;i++) {
       vec4 paint=rivalPaint[i];
       if(paint.w<=0.0) continue;
@@ -247,7 +318,7 @@ export const nearbyGLSL=`
 export const coatReflection=`
   vec3 bounced;
   vec4 localLight=localRadiance(worldPoint,mirrorDir,spread,normal*mat3(viewMatrix),bounced);
-  float influence=0.81-0.42*dirt;
+  float influence=0.91-0.52*dirt;
   clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a*influence)
     +localLight.rgb*fresnel*influence;
   float baseWeight=influence*(1.0-roughnessFactor*0.79);

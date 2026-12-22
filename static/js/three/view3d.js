@@ -15,12 +15,14 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { SensorPass } from "./sensor.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { barrierPlan } from "./barriers.js";
 import { carDatum } from "./ride.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
@@ -387,7 +389,7 @@ function buildCircuit() {
     g *= mix(0.68, 1.18, meadow) * mix(0.82, 1.16, clump);
     g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
-  if (hyper) grassMat.userData.tint = broadcast ? 0.44 : 0.68;
+  if (hyper) grassMat.userData.tint = broadcast ? 0.59 : 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
   v3.groundMat = broadcast.markTrack(grassMat);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
@@ -434,7 +436,7 @@ function buildCircuit() {
   })();
   const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
-  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, size: hyper && !MOBILE ? 2048 : 1024, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
@@ -482,16 +484,20 @@ function buildCircuit() {
     const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
+    v3.gravel = nightCircuit?.gravelBed();
     for (const sd of [1, -1]) {
       if (tarm) scene.add(Object.assign(new THREE.Mesh(strip(cl, T.s, L, sd * (hw + kerb), sd * (hw + kerb + 2.2), 0.012, 0.012, { su: 1 / 9, sv: 1 / 9 }), tarm), { receiveShadow: true }));
       const mask = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (T.curvature[i] * sd < -0.004) for (let k = -10; k <= 30; k++) mask[(i + k + n) % n] = 1;
       const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask });
+      v3.gravel?.add(gg);
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
   }
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
+  const nearPit = pitNear(T);
+  const { walls, stacks } = barrierPlan(T, nearPit);
   // barriers with PITWALL boards + catch fence
   {
     const banner = nightCircuit?.signs() || new THREE.TextureLoader().load("/assets/banner.png");
@@ -512,12 +518,12 @@ function buildCircuit() {
     // The chain mesh falls below pixel size at speed. Horizontal tension
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
-    const posts = [], nearPit = pitNear(T);
-    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
+    const posts = [];
+    v3.fenceRuns = walls.flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
     for (const [w, closed] of v3.fenceRuns) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
-      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       if (nightCircuit) continue;
+      scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
       if (hyper) {
@@ -556,7 +562,7 @@ function buildCircuit() {
     scene.add(pitRoad);
     const bx = T.pit.boxes;
     if (bx?.length && nightCircuit) {
-      v3.paddock=nightCircuit.paddock({scene,pit:T.pit,addPt,audience,noise:GLSL_NOISE,wet:WX.roadWet,
+      v3.paddock=nightCircuit.paddock({scene,pit:T.pit,course:cl,addPt,audience,noise:GLSL_NOISE,wet:WX.roadWet,
         random:PH.rng((T.scenery_seed||11)+79),mobile:MOBILE});
     } else if (bx?.length) {
       // garages: one pit building, every part instanced (a handful of draw calls for all boxes)
@@ -690,13 +696,13 @@ function buildCircuit() {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
-      clumps: !!broadcast, width: broadcast ? 0.49 : hyper ? 0.58 : 1, height: broadcast ? 0.315 : hyper ? 0.48 : 1 });
+      clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
     for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
     if (hyper) {
-      v3.grass.U.uGain.value.set(1.07, 1.24);
-      v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.44, 0.46, 0.45) : new THREE.Vector3(0.7, 0.84, 0.88));
+      v3.grass.U.uGain.value.set(1.11, 1.22);
+      v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.60, 0.60, 0.55) : new THREE.Vector3(0.7, 0.84, 0.88));
     }
   }
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
@@ -706,7 +712,10 @@ function buildCircuit() {
     const crowns=broadcast ? [] : null;
     v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
-    if (broadcast) v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
+    if (broadcast) {
+      v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
+      broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE);
+    }
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -764,7 +773,7 @@ function buildCircuit() {
     }
   }
   // horizon: two rings of distant tree-line silhouettes and hills, softened by the haze
-  {
+  if(!broadcast) {
     const sil = (seedOff, hills) => canvasTex(2048, 256, (x, w, h) => {
       x.clearRect(0, 0, w, h);
       const base = (u) => h * (hills ? 0.55 - 0.28 * (Math.sin(u * 0.004 + seedOff) * 0.5 + Math.sin(u * 0.011 + seedOff * 2) * 0.3 + 0.4) : 0.62);
@@ -785,29 +794,23 @@ function buildCircuit() {
   }
   // tyre walls on the outside of corners, in front of the barrier
   {
-    const tyreTex = canvasTex(32, 128, (x, w, h) => {
+    const tyreTex = canvasTex(128, 128, (x, w, h) => {
       for (let i = 0; i < 4; i++) {
         const g = x.createLinearGradient(0, i * h / 4, 0, (i + 1) * h / 4);
-        g.addColorStop(0, "#050505"); g.addColorStop(0.5, "#2a2a2a"); g.addColorStop(1, "#050505");
+        g.addColorStop(0, "#0d0e0f"); g.addColorStop(0.12, "#373739"); g.addColorStop(0.52, "#333437");
+        g.addColorStop(0.85, "#2e2f30"); g.addColorStop(1, "#08090a");
         x.fillStyle = g; x.fillRect(0, i * h / 4, w, h / 4);
       }
-    }, false);
-    const stack = new THREE.CylinderGeometry(0.34, 0.34, 1.0, 10, 1, false); stack.translate(0, 0.5, 0);
-    const pts = [], nearPit = pitNear(T);
-    for (const [w, sd] of [[T.wall_left, 1], [T.wall_right, -1]]) {
-      for (let i = 0; i < n; i++) {
-        if (nearPit(w[i]) || nearPit(w[(i + 1) % n])) continue;   // no tyres across the pit entry/exit
-        let outside = false;
-        for (let k = -4; k <= 8 && !outside; k++) if (T.curvature[(i + k + n) % n] * sd < -0.0085) outside = true;
-        if (!outside) continue;
-        const a = w[i], b = w[(i + 1) % n], c0 = cl[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const toC = Math.hypot(c0[0] - a[0], c0[1] - a[1]) || 1, ix = (c0[0] - a[0]) / toC * 0.45, iy = (c0[1] - a[1]) / toC * 0.45;
-        for (let t = 0; t < len; t += 0.68) pts.push([a[0] + (b[0] - a[0]) * t / len + ix, a[1] + (b[1] - a[1]) * t / len + iy]);
+      // Twin straps bind the used tyres to one another.
+      for (const u of [0.064, 0.434, 0.564, 0.934]) {
+        x.fillStyle = "#111215"; x.fillRect(w*u-1, 2, 4, h-4);
+        x.fillStyle = "#454649"; x.fillRect(w*u, 2, 2, h-4);
       }
-    }
+    }, false);
+    const stack = nightCircuit?.tyreStack() || new THREE.CylinderGeometry(0.34, 0.34, 1.0, 10, 1, false).translate(0, 0.5, 0);
     // Keep one bend's stacks from pulling the entire circuit into both camera and shadow draws.
     const chunks = new Map();
-    for (const pt of pts) {
+    for (const pt of stacks) {
       const key = Math.floor(pt[0] / 100) + "," + Math.floor(pt[1] / 100);
       if (!chunks.has(key)) chunks.set(key, []);
       chunks.get(key).push(pt);
@@ -815,7 +818,11 @@ function buildCircuit() {
     const tyreMat = std({ map: tyreTex, roughness: 0.9 });
     for (const pts of chunks.values()) {
       const tw = new THREE.InstancedMesh(stack, tyreMat, pts.length), m4 = new THREE.Matrix4();
-      pts.forEach(([x, y], i) => tw.setMatrixAt(i, m4.makeTranslation(x, 0, -y)));
+      pts.forEach(([x, y, heading], i) => {
+        tw.setMatrixAt(i, m4.makeRotationY(heading).setPosition(x, 0, -y));
+        const shade = 0.68 + 0.52 * (0.5 + 0.5 * Math.sin(x*8.5+y*1.7));
+        tw.setColorAt(i, new THREE.Color(shade, shade * 0.969, shade * 0.938));
+      });
       tw.castShadow = tw.receiveShadow = true; tw.computeBoundingSphere(); scene.add(tw);
     }
   }
@@ -880,6 +887,13 @@ function buildCircuit() {
       poles.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z)); flags.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z));
       flags.setColorAt(i, col.set(fc[i % fc.length]));
     });
+    // Give the cloth its own waving silhouette. Sharing r160's default
+    // depth material with the pit equipment can force a synchronous
+    // program change on the first frame entering the garages.
+    const flagDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+    flagDepth.onBeforeCompile = flagMat.onBeforeCompile;
+    flags.customDepthMaterial = flagDepth;
+    flagMat.addEventListener("dispose", () => flagDepth.dispose());
     flags.castShadow = true; poles.computeBoundingSphere(); flags.computeBoundingSphere(); flags.frustumCulled = false;
     scene.add(poles, flags);
   }
@@ -913,7 +927,9 @@ class RacePass extends RenderPass {
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
-    if (!gfx.ao) return;
+    // Broadcast resolves occlusion and indirect light together from the
+    // original HDR scene before temporal antialiasing.
+    if (!gfx.ao || (broadcast && this.target.depthTexture)) return;
     const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
     // Only the geometry pass needs depth. AO and denoising read it as a texture.
     if (hyper) ao.gtaoRenderTarget.depthBuffer = ao.pdRenderTarget.depthBuffer = false;
@@ -991,19 +1007,20 @@ function build() {
       v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
     }
     if (MOBILE && !broadcast) composer.addPass(v3.mb);
-    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME, v3.mist?.texture, v3.motion));
+    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME,
+      v3.mist?.texture, v3.motion, !!broadcast && gfx.ao));
   }
   if (gfx.bloom) {
     v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),0.18,0.35,1.25);
     hyper.preparePostEffects(v3.bloom);
     composer.addPass(v3.bloom);
   }
-  composer.addPass(new OutputPass());
+  composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight)) : new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
     uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
-      sat: { value: broadcast ? 0.928 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.116 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.156 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
+      sat: { value: broadcast ? 0.96 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.085 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.137 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: broadcast ? 0.42 : PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
       ${broadcast?.lens || ""}
@@ -1024,9 +1041,6 @@ function build() {
         c.rgb = mix(vec3(l), c.rgb, sat);                                    // a touch more colour (less, in photo)
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
-        ${broadcast ? `// Soft shoulder on outlying channels, a small pedestal in shaded carbon.
-        vec3 peak = max(vec3(0.0),c.rgb-0.83);
-        c.rgb += 0.009*(1.0-smoothstep(0.0,0.14,l))-peak+peak/(1.0+1.08*peak);` : ""}
         vec2 d = vUv - 0.5; c.rgb *= 1.0-vig*smoothstep(0.3,0.85,length(d*vec2(1.0,0.8)));
         gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
   }));
@@ -1072,6 +1086,7 @@ function renderMotionBlur(sel, dt) {
   const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
+  v3.sensor?.update(dt,cut);
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
@@ -1221,6 +1236,11 @@ function updateWeather() {
 function buildFx() {
   const spark = pointsPool(700, "gl_FragColor = vec4(vec3(6.0, 3.4, 1.2) * vA, vA * (1.0 - r * 2.0));", THREE.AdditiveBlending);
   const smoke = pointsPool(900, `
+    if (vKind > 1.5) {
+      vec3 stone = mix(vec3(0.07,0.052,0.034),vec3(0.44,0.36,0.28),vSeed);
+      gl_FragColor = vec4(stone * (0.31+0.72*sunlight), vA);
+      return;
+    }
     vec2 p = (gl_PointCoord - 0.5) * 2.0;
     vec2 flow = p * 2.1 + vec2(vSeed * 19.0, -vSeed * 13.0) + vec2(time * 0.08, -time * 0.06);
     float fine = vn(flow * 6.0 + 2.4), broad = vn(flow * 2.7);
@@ -1232,9 +1252,14 @@ function buildFx() {
     float density = clamp(body * (0.45 + 0.55 * fine) + core * 0.16, 0.0, 1.0);
     float light = clamp(0.82 + fine * 0.22 - radius * 0.1, 0.0, 1.0);
     vec3 tint = mix(vec3(0.39, 0.41, 0.44), vec3(0.78, 0.8, 0.82), light);
+    if (vKind > 0.5) {
+      tint = vec3(0.71,0.542,0.371) * (0.26+0.76*sunlight) * (0.58+0.44*light);
+      density *= 0.56 + 0.79*broad;
+    }
     gl_FragColor = vec4(tint, density * vA);`,
-    THREE.NormalBlending, `uniform float time; ${GLSL_NOISE}`);
+    THREE.NormalBlending, `uniform float time; uniform float sunlight; ${GLSL_NOISE}`);
   smoke.pts.material.uniforms.time = TIME;
+  smoke.pts.material.uniforms.sunlight = WX.daylight;
   const sprayCap = MOBILE ? 900 : BALANCED ? 2200 : 4800;
   const spray = {
     pts: hyper ? hyper.sprayMist(sprayCap, GLSL_NOISE) : new THREE.InstancedMesh(
@@ -1262,11 +1287,13 @@ function buildFx() {
   const { sheets } = sheetState;
   scene.add(spark.pts, smoke.pts, spray.pts, sheets);
   const SK = 4000, skidG = new THREE.PlaneGeometry(1, 0.26); skidG.rotateX(-Math.PI / 2);
-  const skid = new THREE.InstancedMesh(skidG, layer(new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.42, depthWrite: false }), 5), SK);
+  const skid = new THREE.InstancedMesh(skidG, layer(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.42, depthWrite: false }), 5), SK);
+  const rubber = new THREE.Color(0x0a0a0a), rut = new THREE.Color(0x897359);
+  skid.setColorAt(0,rubber);
   skid.count = 0; skid.frustumCulled = false; skid.userData.noAO = true; scene.add(skid);
   return {
     spark, smoke, spray, ...sheetState,
-    skid, skidN: 0, SK, lastSnap: null, rear: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
+    skid, rubber, rut, skidN: 0, SK, lastSnap: null, rear: new Map(), gravelEmit: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
   };
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -1387,6 +1414,10 @@ function updateFx(cars, dt) {
     const v = c.v || 0, ch = Math.cos(c.h), sh = Math.sin(c.h), brake = c.brk || 0;
     activeEmitters.add(c.id);
     const sliding = c.slide && v > 6;
+    const gravel = v3.gravel?.wheels(c,PIV,ch,sh) || 0;
+    const nearbyDrops = !broadcast || c.id===S.selected ||
+      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
+    if (gravel && nearbyDrops) nightCircuit.disturbGravel(fx,c,gravel,PIV,ch,sh,dt,WX.wet);
     const driftSmoke = sliding ? Math.min(1, 0.3 + (v - 6) / 35) : 0;
     const lockSmoke = brake > 0.92 && v > 35 ? Math.min(1, (brake - 0.9) * 10) * Math.min(1, (v - 25) / 25) : 0;
     const smokePower = Math.max(driftSmoke, lockSmoke) * (1 - WX.wet);
@@ -1397,6 +1428,7 @@ function updateFx(cars, dt) {
         ? [[PIV.F, 0], [PIV.F, 1], [PIV.R, 2], [PIV.R, 3]]
         : [[PIV.R, 2], [PIV.R, 3]];
       for (const [axle, index] of wheels) {
+        if (gravel & (1<<index)) continue;
         emit[index] += dt * 13 * smokePower;
         if (fx.smoke.list.length >= fx.smoke.cap) {
           emit[index] = Math.min(emit[index], 1);
@@ -1425,8 +1457,6 @@ function updateFx(cars, dt) {
     }
     // Wet tyres throw an outward splash fan and a trail of smaller airborne drops.
     const sprayPower = WX.wet * Math.min(1, v / 60);
-    const nearbyDrops = !broadcast || c.id===S.selected ||
-      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
     const nearTrail = focus && (c.x-focus.x)**2+(c.y-focus.y)**2 < 110*110;
     if (sprayPower > 0.12 && v > 12 && (nearbyDrops || nearTrail)) {
       const emit = fx.sprayEmit.get(c.id) || [0, 0, 0, 0];
@@ -1553,14 +1583,19 @@ function updateFx(cars, dt) {
     const rx = c.x + ch * PIV.R[0], ry = c.y + sh * PIV.R[0], prev = fx.rear.get(c.id);
     if (prev) {
       const d = Math.hypot(rx - prev.x, ry - prev.y);
-      if ((sliding || (c.brk || 0) > 0.95) && d > 0.25 && d < 6) {
+      const rubberMark = sliding || brake > 0.95;
+      if ((rubberMark || (gravel & 12)) && d > 0.25 && d < 6) {
         for (const sd of [1, -1]) {
+          const loose = gravel & (sd > 0 ? 4 : 8);
+          if (!loose && !rubberMark) continue;
           const ox = -sh * PIV.R[2] * sd, oy = ch * PIV.R[2] * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
           _q.setFromAxisAngle(_up, Math.atan2(ry - prev.y, rx - prev.x));
-          fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, 1)));
+          fx.skid.setColorAt(fx.skidN % fx.SK, loose ? fx.rut : fx.rubber);
+          fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, loose ? 1.28 : 1)));
           fx.skidN++;
         }
         fx.skid.count = Math.min(fx.SK, fx.skidN); fx.skid.instanceMatrix.needsUpdate = true;
+        fx.skid.instanceColor.needsUpdate = true;
       }
       if (d > 0.25) fx.rear.set(c.id, { x: rx, y: ry });
     } else fx.rear.set(c.id, { x: rx, y: ry });
@@ -1568,8 +1603,10 @@ function updateFx(cars, dt) {
   if (hyper) fx.sheets.advance(dt, windX, windZ, waves, fx.spray);
   else updateLegacySheets(dt);
   for (const id of fx.smokeEmit.keys()) if (!activeEmitters.has(id)) fx.smokeEmit.delete(id);
+  for (const id of fx.gravelEmit.keys()) if (!activeEmitters.has(id)) fx.gravelEmit.delete(id);
   for (const id of fx.sprayEmit.keys()) if (!activeEmitters.has(id)) fx.sprayEmit.delete(id);
   for (const id of fx.puddleEmit.keys()) if (!activeEmitters.has(id)) fx.puddleEmit.delete(id);
+  const lensScale = canvas.height*camera.projectionMatrix.elements[5]/1400;
   const step = (pool, grav, drag, grow, fade) => {
     if (pool === fx.smoke || pool === fx.spray) {
       const cp = camera.position;
@@ -1648,21 +1685,29 @@ function updateFx(cars, dt) {
     let n = 0;
     for (const p of pool.list) {
       p.life -= dt; if (p.life <= 0) continue;
-      p.vy -= grav * dt;
-      const damping = Math.pow(drag, dt * 60);
+      const stone = p.kind === 2, dust = p.kind === 1;
+      p.vy -= (stone ? 9.81 : dust ? -0.16 : grav) * dt;
+      const damping = Math.pow(stone ? 0.997 : dust ? 0.973 : drag, dt * 60);
       p.vx *= damping; p.vy *= damping; p.vz *= damping;
-      if (pool === fx.smoke) {
+      if (pool === fx.smoke && !stone) {
         const age = p.max - p.life, phase = p.seed * Math.PI * 2;
         p.vx += Math.sin(age * 2.7 + phase) * 0.32 * dt;
         p.vz += Math.cos(age * 2.1 + phase) * 0.27 * dt;
+        if (dust) { p.vx += windX*dt; p.vz += windZ*dt; }
       }
       p.x += p.vx * dt;
       const nextY = p.y + p.vy * dt;
+      if (stone && nextY < 0.05) {
+        if (p.vy > -1.35) continue;
+        p.vy *= -0.31; p.vx *= 0.55; p.vz *= 0.55;
+      }
       p.y = Math.max(0.05, nextY);
       p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
       const k = p.life / p.max;
       P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
-      A[n] = fade(k) * (p.intensity ?? 1); S[n] = p.s; Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
+      A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1);
+      S[n] = p.s * (p.kind ? lensScale : 1);
+      Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
     }
     pool.list.length = n;
     pool.pts.geometry.setDrawRange(0, n);
@@ -1822,7 +1867,7 @@ function syncCars(cars, dt) {
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
-    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2);
+    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2,m.nearAero);
     if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
     if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
@@ -1900,12 +1945,15 @@ const TL = { gunA: 0.12, offA: 0.42, offB: 0.82, onA: 0.8, onB: 1.28, gunB: 1.3,
 
 function buildCrewGfx() {
   const N = CREW_MAX * ROLES.length;
+  const equipment=new THREE.Group();
+  equipment.name="Pit service";
+  scene.add(equipment);
   const mk = (geo, mat, n, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, n);
-    im.castShadow = cast; im.count = 0;
+    im.castShadow = cast; im.count = 0; im.visible=false;
     if (service) { im.receiveShadow=true; hyper.receiveShadows(im); }
     im.setColorAt(0, new THREE.Color(1, 1, 1));   // create the colour buffer before the first compile
-    scene.add(im); return im;
+    equipment.add(im); return im;
   };
   const cyl = (r1, r2, h, s) => new THREE.CylinderGeometry(r1, r2, h, s);
   const suit = std({ color: 0xffffff, roughness: 0.72 });
@@ -1930,6 +1978,7 @@ function buildCrewGfx() {
     crewGfx.heroHelmet=crewGfx.helmet.geometry;
     crewGfx.heroWheel=crewGfx.wheel.geometry;
   }
+  return equipment;
 }
 
 function secondaryCrew(active) {
@@ -1965,10 +2014,14 @@ function crewContact(x,z,yaw,length,width,strength) {
   put(crewGfx.footprint,patchPose,patchTone.setRGB(strength,0,0));
 }
 function twoBone(a, b, L1, L2, pole) {   // returns [joint, end] for a two-segment limb reaching from a toward b, bending toward pole
-  const dir = b.clone().sub(a); let d = dir.length(); dir.divideScalar(d || 1);
-  d = Math.min(d, L1 + L2 - 1e-3);
+  const dir = b.clone().sub(a); let d = dir.length();
+  if(d>1e-6)dir.divideScalar(d); else dir.set(0,-1,0);
+  d = THREE.MathUtils.clamp(d,Math.abs(L1-L2)+1e-3,L1+L2-1e-3);
   const x = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - x * x));
-  const perp = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  const perp = pole.clone().addScaledVector(dir, -pole.dot(dir));
+  if(perp.lengthSq()<1e-8)perp.set(1,0,0).cross(dir);
+  if(perp.lengthSq()<1e-8)perp.set(0,0,1);
+  perp.normalize();
   return [a.clone().addScaledVector(dir, x).addScaledVector(perp, h), a.clone().addScaledVector(dir, d)];
 }
 const yawTo = (fx, fz) => Math.atan2(-fz, fx);   // facing vector (box frame) -> rotation about y
@@ -1983,12 +2036,51 @@ const BN = { hips: "Bip01 Pelvis", neck: "Bip01 Neck", head: "Bip01 Head" };
 for (const x of ["L", "R"]) Object.assign(BN, { ["thigh" + x]: `Bip01 ${x} Thigh`, ["shin" + x]: `Bip01 ${x} Calf`, ["foot" + x]: `Bip01 ${x} Foot`,
   ["toe" + x]: `Bip01 ${x} Toe0`, ["upper" + x]: `Bip01 ${x} UpperArm`, ["fore" + x]: `Bip01 ${x} Forearm`, ["hand" + x]: `Bip01 ${x} Hand` });
 const bk = (n) => n.replace(/[.\s_]/g, "");   // GLTFLoader rewrites node names ("Bip01 L Thigh" -> "Bip01_L_Thigh")
-let manTex = null;
+let manTex = null, crewDepth=null;
 let loadingCrew = false;
 function loadCrew() {
   if (loadingCrew) return;
   loadingCrew = true;
-  new GLTFLoader().load("/assets/mechanic.glb", (g) => { manProto = prepMan(g.scene); }, undefined, (e) => console.warn("crew model failed to load", e));
+  new GLTFLoader().load("/assets/mechanic.glb", (g) => {
+    manProto = prepMan(g.scene);
+    if(service && !crewGfx) warmService();
+  }, undefined, (e) => console.warn("crew model failed to load", e));
+}
+
+// A pit request leads the stop by several seconds. Link the skinned suit,
+// tools and footprint while the car is still approaching. The first view
+// of the team can be a puddle or mirror, so compile for the HDR target
+// and the circuit's actual lights. Do not render a dummy frame.
+function warmService() {
+  const equipment=buildCrewGfx();
+  crewDepth=new THREE.MeshDepthMaterial({
+    depthPacking:THREE.RGBADepthPacking,side:THREE.BackSide,map:manTex.shade
+  });
+  ensureMen(1);
+  const rig=men[0].o, saved=renderer.getRenderTarget(), fog=scene.fog;
+  // ShadowMap uses an independent skinned program. Compile that variant
+  // against the same geometry without overwriting the live suit material.
+  const shadow=new THREE.SkinnedMesh(men[0].b.__meshes[0].geometry,crewDepth);
+  equipment.add(rig);
+  try {
+    renderer.setRenderTarget(composer.readBuffer);
+    const kit=[...crewGfx.list,...men[0].b.__meshes,shadow];
+    const colour=renderer.compileAsync(equipment,camera,scene);
+    // The shadow pass inherits the suit's UV map but runs without fog.
+    // compileAsync reads its scene synchronously before polling the GPU.
+    scene.fog=null;
+    const depth=renderer.compileAsync(shadow,camera,scene);
+    Promise.all([colour,depth]).then(()=>{
+      // Vendored Three r160 still defers shader validation and uniform
+      // reflection until the first use of an already linked program.
+      // Resolve those once while loading, including the instanced kit.
+      for(const m of kit)renderer.properties.get(m.material).currentProgram?.getUniforms?.();
+    }).catch(e=>console.warn("Pit shader warmup",e));
+  } finally {
+    scene.fog=fog;
+    renderer.setRenderTarget(saved);
+    equipment.remove(rig);
+  }
 }
 function findBones(o) {
   const b = { __meshes: [] };
@@ -2012,7 +2104,13 @@ function prepMan(root) {
   }
   const len = (a, c) => W(a).distanceTo(W(c)), floor = box.min.y;
   const tl = new THREE.TextureLoader();
-  const tex = (u, srgb) => { const t = tl.load(u); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const tex = (u, srgb) => {
+    const t=tl.load(u,texture=>{if(service) renderer.initTexture(texture);});
+    t.flipY=false;
+    if(srgb)t.colorSpace=THREE.SRGBColorSpace;
+    t.anisotropy=4;
+    return t;
+  };
   manTex = { shade: tex("/assets/mech_shade.jpg", true), normal: tex("/assets/mech_normal.jpg", false) };
   return { root, rest, leftSign: Math.sign(W("thighL").sub(W("hips")).applyQuaternion(corr).z) || -1,
     skull: box.max.y - W("head").y - 0.139,
@@ -2034,7 +2132,7 @@ function ensureMen(count) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
       if (service && m.material === mm.head) m.visible = false;
       m.castShadow = true;
-      if (service) { m.receiveShadow=true; hyper.receiveShadows(m); }
+      if (service) { m.receiveShadow=true; m.customDepthMaterial=crewDepth; hyper.receiveShadows(m); }
       // A skinned mesh's bind-pose bounds are invalid once the hips have
       // moved to the pit box. Track a conservative sphere around the suit.
       m.boundingSphere=new THREE.Sphere();
@@ -2088,9 +2186,11 @@ function poseMan(man, f, suit) {
   for (const sd of [-1, 1]) {
     const n = sd === M.leftSign ? "L" : "R";
     const hip = boneB(man, "thigh" + n);
-    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) : 0;
     const foot = root.clone().addScaledVector(lat, sd*(0.12+0.079*crouch))
-      .addScaledVector(fwd,sd*stride+crouch*0.16).setY(M.ankle+floor+swing*0.092);
+      .addScaledVector(fwd,sd*stride+crouch*0.16);
+    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) :
+      f.step!=null ? service.carrierStep(f,sd,foot) : 0;
+    foot.y=M.ankle+floor+swing*0.092;
     const [knee, end] = twoBone(hip, foot, M.thigh, M.shin, fwd.clone().addScaledVector(lat, sd * 0.15));
     aim(man, "thigh" + n, knee.clone().sub(hip));
     aim(man, "shin" + n, end.clone().sub(knee));
@@ -2114,6 +2214,8 @@ function poseMan(man, f, suit) {
 function crewPose(role, k, s, D, rel, lift, swing) {
   const R = { tyres: [] };
   const relK = rel >= 0 ? ease(rel / 0.45) : 0;
+  if(service && (role==="gun" || role==="on" || role==="off"))
+    return service.wheelWork(role,k,WHEELS[k],HUB_Y+lift,s,rel,TL);
   if (role === "gun") {
     const [wx, sd, , hz] = WHEELS[k];
     const engaged = (s >= TL.gunA && s < TL.offA + 0.05) || (s >= TL.gunB && s < TL.gunC);
@@ -2159,6 +2261,7 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     R.jack = { p: cradle.clone().add(off), dir };
     R.fig = { x: handle.x + 0.55 + off.x, z: off.z, yaw: Math.PI, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up,
       hands: [handle.clone().add(V(0, 0, -0.2)).add(off), handle.clone().add(V(0, 0, 0.2)).add(off)] };
+    if(service) { R.fig.crouch+=0.14; R.fig.lean+=0.062; }
   } else if (role === "rjack") {
     const inK = seg(s, 0, 0.3), up = lift / LIFT, back = relK;
     const co=Math.cos(swing), si=Math.sin(swing);
@@ -2166,7 +2269,8 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     const dir=V(-co*Math.cos(a),Math.sin(a),si*Math.cos(a));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const wait = V(-4.6, 0, 2.6);
-    const home=V(handle.x-0.55*co-back*0.6,0,handle.z+(0.55+back*0.75)*si);
+    const grip=service?0.502:0.55;
+    const home=V(handle.x-grip*co-back*0.6,0,handle.z+(grip+back*0.75)*si);
     const p = wait.clone().lerp(home, inK);
     R.fig = { x: p.x, z: p.z, yaw: swing, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
     if (inK >= 1) {
@@ -2186,7 +2290,14 @@ function crewPose(role, k, s, D, rel, lift, swing) {
     const sd = k, back = relK;
     R.fig = { x: -0.35, z: sd * (1.45 + 0.45 * back), yaw: yawTo(0, -sd), crouch: 0.3 * (1 - back), lean: 0.42 * (1 - back) };
     if (rel < 0) R.fig.hands = [V(-0.55, 0.74 + lift, sd * 0.72), V(-0.1, 0.74 + lift, sd * 0.72)];
+    if(service) {
+      R.fig.z=sd*(1.218+0.58*back);
+      R.fig.crouch=0.875*(1-back);
+      R.fig.lean=0.71*(1-back);
+      if(rel<0)R.fig.hands=[V(-0.481,0.535+lift,sd*0.574),V(-0.105,0.574+lift,sd*0.603)];
+    }
   }
+  if(service) service.handOrder(R.fig);
   return R;
 }
 
@@ -2713,13 +2824,15 @@ function place(c, dt, cars) {
   }
   // depth precision: near plane scales with how far away we're looking (onboard shots keep it tight)
   if (broadcast) {
-    const far = Math.max(430+1020*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
+    const far = Math.max(430+1890*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
     if (Math.abs(camera.far - far) > 40) { camera.far = far; camera.updateProjectionMatrix(); }
   }
   const near = ["cockpit", "tcam", "rear", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
   if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
   const zoom = !hyper && (shot === "tv" || shot === "chase" || shot === "cockpit");
-  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
+  // A hundredth of a degree is several pixels on the longest lenses.
+  const tolerance=broadcast && shot==="tv" ? 0.00003*camera.fov : 0.01;
+  if (Math.abs(camera.fov - fov) > tolerance) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
   if (v3.shadows) {
     v3.shadows.update(broadcast && pos ? pos : smooth.t);
@@ -2761,15 +2874,20 @@ function resizeView(adaptiveRatio) {
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
   camera.aspect = r.width / r.height;
   camera.updateProjectionMatrix();
-  if (drawWidth === width && drawHeight === height && drawRatio === ratio) return;
-  const ratioChanged = drawRatio !== ratio;
-  drawWidth = width; drawHeight = height; drawRatio = ratio;
   const output = broadcast && !gfx.uhd ? gov.max : ratio;
-  renderer.setDrawingBufferSize(width, height, output);
+  const resized = drawWidth !== width || drawHeight !== height;
+  const outputChanged = resized || renderer.getPixelRatio() !== output;
+  const ratioChanged = drawRatio !== ratio;
+  if (!outputChanged && !ratioChanged) return;
+  drawWidth = width; drawHeight = height; drawRatio = ratio;
+  // Assigning canvas.width/height clears the drawing buffer even when
+  // the dimensions haven't changed. Keep presentation stable while the
+  // governor resizes just the render targets.
+  if (outputChanged) renderer.setDrawingBufferSize(width, height, output);
   // Set the smaller multiplier first to avoid allocating an intermediate
   // 4K target at the previous high-DPI scale.
   if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
-  composer.setSize(width, height);
+  if (resized) composer.setSize(width, height);
   if (ratioChanged && !gfx.uhd) composer.setPixelRatio(ratio);
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }
@@ -2861,7 +2979,7 @@ function loop(now) {
   // car at presentation time for the instantaneous dashboard readings.
   v3.frameCar = sel;
   place(sel, dt, cars);
-  v3.paddock?.(cars,now/1000);
+  v3.paddock?.(cars,now/1000,camera,canvas.height);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
   v3.jets?.(nearby, WX.wet, PH.puddleAt);
@@ -2903,6 +3021,7 @@ function loop(now) {
     secondaryCrew(true);
     v3.trees?.secondary(true);
     v3.audience?.secondary(true);
+    v3.paddock?.secondary(true);
   }
   if (hyper) scene.updateMatrixWorld();
   try {
@@ -2924,11 +3043,18 @@ function loop(now) {
       secondaryCrew(false);
       v3.trees?.secondary(false);
       v3.audience?.secondary(false);
+      v3.paddock?.secondary(false);
     }
   }
   v3.temporal?.jitter(camera);
   renderMotionBlur(sel, dt);
-  composer.render();
+  const trace=broadcast && TIER==="high" && v3.temporal?.enabled;
+  if(trace)finish.reflectionFrame(v3.temporal);
+  try {
+    composer.render();
+  } finally {
+    if(trace)finish.reflectionFrame(null);
+  }
   if (v3.temporal) camera.updateProjectionMatrix();
   renderDecision(sel, cars);
 }

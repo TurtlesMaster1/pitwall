@@ -9,6 +9,74 @@ const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
 const bodies=new WeakMap(), uprights=new Map();
 
+// NOVA's three lower wing elements share one material. Index connectivity
+// identifies each foil even where their *projections* overlap. Lifting the
+// complete islands opens real slots without thickening the carbon skins.
+const separated=new WeakMap();
+function openSlots(source,upper) {
+  if(separated.has(source))return separated.get(source);
+  const p=source.attributes.position,index=source.index;
+  if(!index)return source;
+  const root=Int32Array.from({length:p.count},(_,i)=>i);
+  const find=i=>{
+    while(root[i]!==i) {root[i]=root[root[i]]; i=root[i];}
+    return i;
+  };
+  for(let i=0;i<index.count;i+=3) {
+    const a=find(index.getX(i));
+    root[find(index.getX(i+1))]=a;
+    root[find(index.getX(i+2))]=a;
+  }
+  const edge=new Float32Array(p.count);
+  for(let i=0;i<p.count;i++) {
+    const id=find(i);
+    edge[id]=Math.max(edge[id],p.getX(i));
+  }
+  const raised=p.clone();
+  for(let i=0;i<p.count;i++) {
+    const lead=edge[find(i)];
+    if(lead<2.1 || lead>2.63)continue;
+    const gap=upper ? 0.025 : lead<2.42 ? 0.017 : 0.009;
+    const span=THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)),0.28,0.47);
+    raised.setY(i,p.getY(i)+gap*(0.42+0.58*span));
+  }
+  const result=new THREE.BufferGeometry().setIndex(index);
+  for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,key==="position"?raised:a);
+  separated.set(source,result);
+  return result;
+}
+
+// A single relative morph travels through the colour and shadow passes.
+// Its weight is dynamic pressure, shared with the tyre load estimate.
+const flexed=new WeakSet();
+function flexibleWing(geo) {
+  if(flexed.has(geo))return geo;
+  flexed.add(geo);
+  const p=geo.attributes.position;
+  let delta;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),span=Math.abs(p.getZ(i));
+    if(x<2.06 || span<=0.27 || p.getY(i)>0.45)continue;
+    const u=THREE.MathUtils.clamp((span-0.27)/0.72,0,1);
+    const flap=1-THREE.MathUtils.smoothstep(x,2.14,2.6);
+    delta??=new THREE.BufferAttribute(new Float32Array(p.count*3),3);
+    delta.setXYZ(i,0,-u*u*(0.006+0.005*flap),0);
+  }
+  if(delta) {
+    geo.morphTargetsRelative=true;
+    geo.morphAttributes.position=[delta];
+    geo.computeBoundingSphere();
+  }
+  return geo;
+}
+
+export function aeroSurface(geo,name,design,lod) {
+  if(lod===2)return bodyGeometry(geo,design);
+  const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
+  const source=foil ? openSlots(geo,name==="LIVW_F1_Accent") : geo;
+  return flexibleWing(bodyGeometry(source,design));
+}
+
 function assembly() {
   const pieces=[], colour=new THREE.Color(), up=new THREE.Vector3(0,1,0);
   function part(g,tint,x=0,y=0,z=0) {
@@ -35,25 +103,83 @@ function assembly() {
     part(mergeVertices(solid),tint,0,0,z-width*0.5);
     solid.dispose();
   }
+  // Sweep a closed section along the span, keeping an actual rolled edge
+  // and a dark underside visible through the inlet. Each station supplies
+  // the centre line, chord and incidence of the lip at that span.
+  function lip(stations,tint) {
+    const vertices=[],indices=[];
+    const outline=[[1,0],[0.964,0.48],[0.86,0.9],[0.51,1],[0.09,0.49],
+      [0,0],[0.15,-0.23],[0.77,-0.63],[0.94,-0.49]];
+    const count=outline.length;
+    stations.sort((a,b)=>a[2]-b[2]);
+    for(const [x,y,z,chord,rise] of stations) {
+      const base=vertices.length/3;
+      for(let i=0;i<count;i++) {
+        const [u,v]=outline[i];
+        vertices.push(x+chord*u,y+rise*u+v*0.006,z);
+        if(base) {
+          const a=base+i,b=base+(i+1)%count;
+          indices.push(a-count,b-count,a,b-count,b,a);
+        }
+      }
+      if(!base || base===(stations.length-1)*count)
+        for(let j=1;j<count-1;j++)indices.push(base,base+(base?j:j+1),base+(base?j+1:j));
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+    g.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(vertices.length/3*2),2));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    part(g,tint);
+  }
   function finishGeometry() {
     const result=mergeGeometries(pieces);
     for(const g of pieces) g.dispose();
     return result;
   }
-  return {part,rod,plate,finishGeometry};
+  return {part,rod,plate,lip,finishGeometry};
 }
 
 function bodyFittings(design) {
-  const {part,rod,plate,finishGeometry}=assembly();
+  const {part,rod,plate,lip,finishGeometry}=assembly();
   for(const side of [-1,1]) {
+    // Original radiator recess at X=.235, Z=.435..644. The lip, splitter
+    // and core are deformed with the skin, including the outer pinch.
+    const ext=design.brow;
+    lip([[0.312,0.559,0.423*side,0.076,-0.006],
+      [0.307,0.558,0.454*side,0.101+ext,-0.012],
+      [0.279,0.559,0.518*side,0.11+ext,-0.009],
+      [0.252,0.557,0.596*side,0.094+ext*0.71,-0.013],
+      [0.237,0.554,0.641*side,0.058,-0.004],
+      [0.232,0.551,0.655*side,0.033,0]],carbon);
+    lip([[0.32,0.408,0.425*side,0.102,-0.005],[0.31,0.409,0.466*side,0.12,-0.008],
+      [0.275,0.409,0.56*side,0.103,-0.01],[0.25,0.407,0.632*side,0.061,-0.005],
+      [0.246,0.407,0.655*side,0.032,-0.003]],edge);
+    const divider=(0.504+design.rake*0.29)*side;
+    plate([[0.239,0.402],[0.304,0.404],[0.341,0.562],[0.239,0.568]],divider,0.004,carbon);
+    for(let i=0;i<12;i++)
+      part(new THREE.BoxGeometry(0.004,0.132,0.002),0x373539,0.242,0.48,(0.449+i*0.016)*side);
+    // Thin return under the shoulder vent, with a folded rim. Leave the
+    // blades and the view between them in the original shell unobstructed.
+    for(let i=0;i<7;i++) {
+      const x=-0.925+i*0.054, y=0.384+0.26*(x+0.93);
+      lip([[x,y,side*0.526,0.036,-0.015],[x,y+0.004,side*0.578,0.039,-0.019],
+        [x-0.003,y-0.01,side*0.627,0.037,-0.012]],carbon);
+    }
+    // Shadowed throat behind the inclined outlet vanes on the engine cover.
+    for(let i=0;i<6;i++) {
+      const z=[0.153,0.155,0.159,0.164,0.169,0.173][i];
+      const g=new THREE.BoxGeometry(0.037,0.067,0.006).rotateX(-0.272*side);
+      part(g,dark,-1.587+0.05*i,0.53+i*0.014,side*(z-0.006));
+    }
     // Slot-gap separators connect the four individual aerofoils, leaving
     // the daylight between them clear. The tips sweep back outboard.
     for(const [span,x,y] of [[0.40,2.49,0.097],[0.65,2.482,0.103],[0.836,2.474,0.108]]) {
       const z=side*span;
       const sweep=span>0.8 ? -0.012 : 0;
       const h=span>0.8 ? -0.019 : 0;
-      for(const [u,v] of [[x,y],[x-0.14,0.154],[x-0.246+sweep,0.23+h]]) {
-        plate([[u+0.022,v-0.012],[u+0.026,v+0.016],[u-0.021,v+0.027],[u-0.003,v-0.009]],z,0.009,carbon);
+      for(const [u,v] of [[x,y],[x-0.14,0.163],[x-0.246+sweep,0.247+h]]) {
+        plate([[u+0.022,v-0.012],[u+0.026,v+0.024],[u-0.021,v+0.038],[u-0.003,v-0.009]],z,0.009,carbon);
         part(new THREE.BoxGeometry(0.006,0.008,0.014),alloy,u+0.012,v+0.01,z);
       }
     }
@@ -80,15 +206,40 @@ function bodyFittings(design) {
     // Tension stay to the top of the rear floor and its stud.
     rod([-1.374,0.388,0.232*side],[-1.196,0.19,0.773*side],0.005,edge);
     rod([-1.216,0.202,0.741*side],[-1.196,0.19,0.778*side],0.008,alloy);
+    // Bifurcated venturi exit, fences below the rising diffuser and
+    // a rolled carbon trailing edge. Keep the centre tunnel clear.
+    for(const [span,exit] of [[0.168,-2.635],[0.467,-2.609],[0.565,-2.631]]) {
+      plate([[exit,0.294],[exit+0.14,0.232],[-2.24,0.121],[-2.03,0.066],
+        [-2.245,0.061],[exit+0.073,0.079],[exit,0.145]],
+        side*span,0.006,carbon);
+      rod([exit,0.146,side*span],[exit,0.292,side*span],0.004,edge);
+    }
+    lip([[-2.667,0.30,side*0.049,0.044,-0.009],[-2.667,0.30,side*0.32,0.049,-0.014],
+      [-2.663,0.299,side*0.602,0.042,-0.01]],edge);
+    // Inclined barge ahead of the rear tyre and staggered edge slots.
+    for(let i=0;i<3;i++) {
+      const x=-1.03-i*0.093,y=0.157+i*0.013;
+      plate([[x,y],[x-0.02,y+0.038],[x-0.072,y+0.046],[x-0.049,y-0.004]],
+        (0.782+0.006*i)*side,0.037,carbon);
+    }
     // Outboard pushrod clevises and the short exposed sections of
     // polished link between the composites and machined joints.
     rod([1.304,0.513,0.269*side],[1.521,0.218,0.653*side],0.014,carbon,0.01);
     rod([1.507,0.237,0.628*side],[1.529,0.207,0.664*side],0.009,alloy);
     rod([1.727,0.246,0.546*side],[1.688,0.235,0.669*side],0.008,edge,0.006);
     part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.235,0.66*side);
+    // Pickups over the moulded wishbones. The last centimetres of each
+    // bearing are bare metal with a smaller dark centre on the cap.
+    for(const [x,y,z] of [[1.234,0.531,0.202],[1.244,0.214,0.207],
+      [1.711,0.434,0.152],[1.793,0.246,0.154],[-1.963,0.511,0.21],[-2.197,0.503,0.201]]) {
+      const shell=new THREE.SphereGeometry(1,12,8).scale(0.052,0.023,0.048).rotateZ(-0.22);
+      part(shell,carbon,x,y,z*side);
+      rod([x,y,(z+0.037)*side],[x,y,(z+0.049)*side],0.012,alloy);
+      rod([x,y,(z+0.049)*side],[x,y,(z+0.05)*side],0.006,dark);
+    }
   }
   // Use exactly the same deformation and transformed normals as the skin.
-  return bodyGeometry(finishGeometry(),design);
+  return flexibleWing(bodyGeometry(finishGeometry(),design));
 }
 
 function upright(side) {
@@ -96,11 +247,25 @@ function upright(side) {
   // Coordinates from the lower ball joint. The duct mouth feeds the gap
   // between the brake drum and the inside rim, without spinning with it.
   const z=-0.085*side;
-  const rim=[[0.14,0.108],[0.224,0.127],[0.21,0.235],[0.17,0.245],[0.115,0.22]];
-  plate(rim,z,0.076,carbon);
-  part(new THREE.BoxGeometry(0.006,0.081,0.054).rotateZ(0.125),dark,0.22,0.18,z);
+  const rim=[[0.137,0.108],[0.224,0.127],[0.21,0.235],[0.17,0.245],[0.115,0.22]];
+  for(const wall of [-1,1])plate(rim,z+wall*0.035,0.006,carbon);
+  plate([[0.14,0.108],[0.224,0.127],[0.224,0.134],[0.136,0.117]],z,0.065,carbon);
+  plate([[0.114,0.21],[0.172,0.236],[0.21,0.227],[0.21,0.235],[0.17,0.245],[0.114,0.22]],z,0.065,carbon);
+  part(new THREE.BoxGeometry(0.009,0.107,0.065).rotateZ(0.125),dark,0.16,0.178,z);
   for(const y of [0.158,0.184,0.21])
-    part(new THREE.BoxGeometry(0.011,0.003,0.052),edge,0.222-(y-0.18)*0.134,y,z);
+    part(new THREE.BoxGeometry(0.049,0.003,0.065).rotateZ(0.12),edge,0.188-(y-0.18)*0.134,y,z);
+  // The machined bell, its fasteners and caliper remain behind the duct.
+  // Rim, rotor and outer wheel cover are carried by the existing spin group.
+  const bell=new THREE.TorusGeometry(0.134,0.009,6,36);
+  part(bell,edge,0,0.17,-0.002*side);
+  for(let i=0;i<12;i++) {
+    const a=i*Math.PI/6, x=0.128*Math.sin(a), y=0.17+0.128*Math.cos(a);
+    rod([x,y,-0.012*side],[x,y,0.025*side],0.005,alloy);
+  }
+  plate([[-0.153,0.088],[-0.103,0.099],[-0.099,0.246],[-0.148,0.262],
+    [-0.178,0.218],[-0.175,0.139]],-0.015*side,0.051,0x55504a);
+  for(const y of [0.125,0.17,0.215])
+    rod([-0.142,y,-0.044*side],[-0.142,y,-0.034*side],0.014,edge);
   // Inboard wheel wake deflector and support following the 360 mm tyre.
   const arch=[];
   for(const r of [0.378,0.369]) for(let i=0;i<=9;i++) {

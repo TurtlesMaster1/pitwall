@@ -6,15 +6,16 @@ import { BufferGeometry, Vector2 } from "three";
 
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
-export const mirrorLift=0.026, mirrorOut=0.071;
+export const mirrorLift=0.005, mirrorOut=0.071;
 
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
-// nose width change, fin trailing height / sweep, and mirror flick angle.
+// nose width change, fin trailing height / sweep, mirror flick angle,
+// outer intake pinch and inlet extension. Lengths are in metres.
 const designs = [
-  { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07 },
-  { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19 },
-  { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13 },
-  { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24 },
+  { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07, pinch:0.046, brow:0.036 },
+  { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19, pinch:0.004, brow:0.009 },
+  { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13, pinch:0.024, brow:0.073 },
+  { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24, pinch:0.032, brow:0.015 },
 ];
 
 export function bodyDesign(car) {
@@ -31,6 +32,14 @@ function ramp(a,b,x) {
 
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
+  // Bring the front arc and upright down together. Leave the aperture
+  // around the helmet and the roots of both rear stays untouched.
+  if(x>-0.325 && x<0.815 && y>0.675 && s<0.393) {
+    const hoop=ramp(-0.325,0.412,x)*ramp(0.815,0.623,x)*ramp(0.393,0.371,s)
+      *ramp(0.675,0.832,y)*Math.max(ramp(0.077,0.197,x),ramp(0.128,0.192,s));
+    const crown=0.064+0.028*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
+    return out.set(y-hoop*crown,z*(1-0.15*hoop));
+  }
   if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
@@ -50,8 +59,10 @@ function displace(d,x,y,z,out) {
   const pod = ramp(-1.63,-1.22,x)*ramp(0.49,0.14,x)*ramp(0.14,0.29,y)
     *ramp(0.226,0.414,s)*ramp(0.81,0.693,s)*ramp(0.69,0.56,y);
   const top = ramp(0.32,0.539,deck);
-  const shoulder = pod*(d.lift*(0.2+0.8*top)-0.016*ramp(-0.46,0.08,x));
-  const cut = pod*(d.inset*(1-top)+0.019*top);
+  const intake=ramp(-0.19,0.19,x)*ramp(0.5,0.33,x)*ramp(0.43,0.637,s);
+  const pinch=d.pinch*intake*(1-1.35*ramp(0.407,0.548,y));
+  const shoulder = pod*(d.lift*(0.2+0.8*top)-0.016*ramp(-0.46,0.08,x)+pinch);
+  const cut = pod*(d.inset*(1-top)+0.019*top-0.57*d.pinch*intake);
   const engine = ramp(-2.13,-1.54,x)*ramp(-0.43,-0.91,x)*ramp(0.29,0.5,y)
     *ramp(0.0,0.14,s)*ramp(0.35,0.19,s);
   return out.set(y+shoulder,z+Math.sign(z)*(d.waist*engine-cut));
@@ -69,7 +80,7 @@ export function bodyGeometry(source,design) {
   let points, normals;
   for (let i=0;i<position.count;i++) {
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
-    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.56 && x<=1.22) || Math.abs(z)>=0.81)) continue;
+    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.815 && x<=1.22) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

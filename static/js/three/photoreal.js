@@ -1,8 +1,6 @@
-// ============================================================ PITWALL photoreal look (?photo=1)
-// Everything the default view draws with flat colours and lumpy low-poly shapes is replaced here with something that
-// reads as a photograph: procedural PBR ground textures (grass blades, asphalt aggregate, gravel), leaf-card trees
-// with volume-shaded crowns and light transmission, a sky environment with ground bounce, and a camera-motion-blur
-// pass. view3d.js only imports this module when the page is opened with ?photo=1; the default view never loads it.
+// Shared circuit materials, foliage, grass and depth-aware shutter.
+import { surfaceMaps, weathering } from "./surfaces.js";
+import { layeredTrees } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
@@ -19,138 +17,8 @@ function repeatTex(t, srgb) {
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-// tangent-space normal map from a canvas's luminance (wraps, so tiles stay seamless)
-function boxBlurWrapped(h, N, r) {   // separable, wraps at the tile edge
-  const t = new Float32Array(N * N), o = new Float32Array(N * N), w = 2 * r + 1;
-  for (let y = 0; y < N; y++) { let a = 0; for (let k = -r; k <= r; k++) a += h[y * N + ((k + N) % N)];
-    for (let x = 0; x < N; x++) { t[y * N + x] = a / w; a += h[y * N + ((x + r + 1) % N)] - h[y * N + ((x - r + N) % N)]; } }
-  for (let x = 0; x < N; x++) { let a = 0; for (let k = -r; k <= r; k++) a += t[((k + N) % N) * N + x];
-    for (let y = 0; y < N; y++) { o[y * N + x] = a / w; a += t[((y + r + 1) % N) * N + x] - t[((y - r + N) % N) * N + x]; } }
-  return o;
-}
-function normalFromCanvas(src, strength, highpass = 0, blur = 0) {
-  const N = src.width, sx = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, N, N).data;
-  let h = new Float32Array(N * N);
-  for (let i = 0; i < N * N; i++) h[i] = (sx[i * 4] * 0.3 + sx[i * 4 + 1] * 0.59 + sx[i * 4 + 2] * 0.11) / 255;
-  if (blur) h = boxBlurWrapped(h, N, blur);
-  if (highpass) { const lo = boxBlurWrapped(h, N, highpass); for (let i = 0; i < N * N; i++) h[i] -= lo[i]; }
-  const c = mk(N), x = c.getContext("2d", { willReadFrequently: true }), img = x.createImageData(N, N), d = img.data;
-  for (let y = 0; y < N; y++) for (let i = 0; i < N; i++) {
-    const l = h[y * N + (i + N - 1) % N], r = h[y * N + (i + 1) % N], u = h[((y + N - 1) % N) * N + i], dn = h[((y + 1) % N) * N + i];
-    const nx = (l - r) * strength, ny = (u - dn) * strength, il = 1 / Math.hypot(nx, ny, 1), o = (y * N + i) * 4;
-    d[o] = (nx * il * 0.5 + 0.5) * 255; d[o + 1] = (ny * il * 0.5 + 0.5) * 255; d[o + 2] = (il * 0.5 + 0.5) * 255; d[o + 3] = 255;
-  }
-  x.putImageData(img, 0, 0);
-  return repeatTex(new THREE.CanvasTexture(c), false);
-}
-// segments / discs that straddle the tile edge are drawn again on the far side, so tiles repeat with no seam
-function wrapOffsets(minv, maxv, N) { const o = [0]; if (minv < 0) o.push(N); if (maxv > N) o.push(-N); return o; }
-function strokeWrapped(x, N, segs) {
-  x.beginPath();
-  for (const [ax, ay, bx, by] of segs) {
-    for (const dx of wrapOffsets(Math.min(ax, bx), Math.max(ax, bx), N)) for (const dy of wrapOffsets(Math.min(ay, by), Math.max(ay, by), N)) {
-      x.moveTo(ax + dx, ay + dy); x.lineTo(bx + dx, by + dy);
-    }
-  }
-  x.stroke();
-}
-function blobWrapped(x, N, px, py, r, stops) {
-  for (const dx of wrapOffsets(px - r, px + r, N)) for (const dy of wrapOffsets(py - r, py + r, N)) {
-    const g = x.createRadialGradient(px + dx, py + dy, 0, px + dx, py + dy, r);
-    for (const [o, c] of stops) g.addColorStop(o, c);
-    x.fillStyle = g; x.fillRect(px + dx - r, py + dy - r, r * 2, r * 2);
-  }
-}
-
-// ---------------------------------------------------------- ground textures
-// Mown grass seen from above: thousands of thin blades in layered greens (dark undergrowth first, sunlit tips last),
-// clump-scale tonal blotches, a little thatch. One tile covers GRASS_TILE metres.
-export const GRASS_TILE = 1.6;
-export function grassTextures(N = 1024) {
-  const R = rng(7), c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
-  x.fillStyle = "rgb(70,92,40)"; x.fillRect(0, 0, N, N);
-  for (let i = 0; i < 420; i++) {   // clumps and bare-ish patches, 5-30 cm across
-    const k = R(), r = 24 + R() * 120, a = 0.16 + R() * 0.16;
-    const col = k < 0.4 ? `rgba(28,38,16,${a})` : k < 0.75 ? `rgba(128,150,66,${a})` : `rgba(138,128,64,${a * 0.8})`;
-    blobWrapped(x, N, R() * N, R() * N, r, [[0, col], [1, col.replace(/[\d.]+\)$/, "0)")]]);
-  }
-  x.lineWidth = 2.1; x.lineCap = "round";
-  const BUCKETS = 16, PER = 9000;
-  for (let b = 0; b < BUCKETS; b++) {
-    const t = b / (BUCKETS - 1), hue = 78 + R() * 22 - t * 6, sat = 32 + R() * 18, light = 14 + t * 34;
-    x.strokeStyle = `hsl(${hue},${sat}%,${light}%)`;
-    const segs = [];
-    for (let i = 0; i < PER; i++) {
-      const px = R() * N, py = R() * N, a = R() * Math.PI * 2, len = 11 + R() * 18;
-      segs.push([px, py, px + Math.cos(a) * len, py + Math.sin(a) * len]);
-    }
-    strokeWrapped(x, N, segs);
-  }
-  x.fillStyle = "rgba(52,40,24,0.35)";
-  for (let i = 0; i < 2500; i++) { const r = 1 + R() * 2.2, px = R() * N, py = R() * N; x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }
-  const px = x.getImageData(0, 0, N, N).data, lut = new Float32Array(256).map((_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-  let mr = 0, mg = 0, mb = 0;
-  for (let i = 0; i < px.length; i += 4) { mr += lut[px[i]]; mg += lut[px[i + 1]]; mb += lut[px[i + 2]]; }
-  const mean = [mr / (N * N), mg / (N * N), mb / (N * N)];   // linear-light average of the texture
-  const map = repeatTex(new THREE.CanvasTexture(c), true);
-  return { map, normal: normalFromCanvas(c, 2.6, 5), mean };
-}
-
-// Asphalt: a dark bitumen binder packed with rounded stones of 5-20 mm in a spread of greys (a few warm granite, a few pale
-// quartz), each with a soft contact shadow and a lit upper edge. A matching height map (every stone a different height)
-// feeds the normal map, so the stones catch the sun at low angles. Big-scale variation (paving joints, patches, cracks,
-// the racing line) is not in this tile, which repeats every 2.4 m: it is laid over it in the shader, in world space.
-export const ASPHALT_TILE = 2.4;
-export function asphaltTextures(N = 1024) {
-  const R = rng(21), c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
-  const hc = mk(N), hx = hc.getContext("2d", { willReadFrequently: true });
-  x.fillStyle = "rgb(38,37,35)"; x.fillRect(0, 0, N, N);
-  hx.fillStyle = "rgb(34,34,34)"; hx.fillRect(0, 0, N, N);
-  const pal = [[74, 73, 71, 22], [92, 91, 88, 26], [110, 108, 104, 20], [128, 125, 120, 12], [102, 94, 84, 9], [88, 92, 96, 6], [150, 146, 138, 2]];   // r, g, b, weight
-  const wsum = pal.reduce((t, q) => t + q[3], 0);
-  const pick = () => { let k = R() * wsum; for (const q of pal) { k -= q[3]; if (k <= 0) return q; } return pal[0]; };
-  const layers = [[4200, 3.2, 4.7], [15000, 2.2, 3.3], [32000, 1.4, 2.3]];   // [count, min radius, max radius] in texels
-  for (const [count, r0, r1] of layers) for (let i = 0; i < count; i++) {
-    const r = (r0 + R() * (r1 - r0)) * (N / 1024), px = R() * N, py = R() * N, q = pick(), j = (R() - 0.5) * 16, sq = 0.72 + R() * 0.28, rot = R() * 3.14, hgt = 70 + R() * 150 | 0;
-    for (const dx of wrapOffsets(px - r, px + r, N)) for (const dy of wrapOffsets(py - r, py + r, N)) {
-      if (r > 2.0) { x.fillStyle = "rgba(20,19,18,0.5)"; x.beginPath(); x.ellipse(px + dx + 0.5, py + dy + 0.7, r * 1.08, r * sq * 1.08, rot, 0, 7); x.fill(); }   // contact shadow
-      x.fillStyle = `rgb(${q[0] + j | 0},${q[1] + j | 0},${q[2] + j | 0})`; x.beginPath(); x.ellipse(px + dx, py + dy, r, r * sq, rot, 0, 7); x.fill();
-      if (r > 2.6) { x.fillStyle = "rgba(255,250,240,0.16)"; x.beginPath(); x.ellipse(px + dx - r * 0.22, py + dy - r * 0.28, r * 0.55, r * sq * 0.5, rot, 0, 7); x.fill(); }   // lit upper edge
-      hx.fillStyle = `rgb(${hgt},${hgt},${hgt})`; hx.beginPath(); hx.ellipse(px + dx, py + dy, r, r * sq, rot, 0, 7); hx.fill();
-    }
-  }
-  for (let i = 0; i < 520; i++) {   // wear / oxidation mottling: broad, faint, lighter or darker
-    const lt = R() < 0.55, a = 0.008 + R() * 0.014, col = lt ? `rgba(160,158,152,${a})` : `rgba(0,0,0,${a * 1.4})`;
-    blobWrapped(x, N, R() * N, R() * N, 40 + R() * 190, [[0, col], [1, col.replace(/[\d.]+\)$/, "0)")]]);
-  }
-  const img = x.getImageData(0, 0, N, N), d = img.data;   // a little per-texel grain inside every stone, a few dark pits and pale chips
-  for (let i = 0; i < N * N; i++) {
-    const o = i * 4, g = (R() + R() + R() - 1.5) * 9, k = R();
-    let v = g;
-    if (k > 0.985) v += 22 + R() * 30; else if (k < 0.012) v -= 14 + R() * 8;
-    d[o] = Math.max(0, Math.min(255, d[o] + v)); d[o + 1] = Math.max(0, Math.min(255, d[o + 1] + v)); d[o + 2] = Math.max(0, Math.min(255, d[o + 2] + v));
-  }
-  x.putImageData(img, 0, 0);
-  const map = repeatTex(new THREE.CanvasTexture(c), true);
-  return { map, normal: normalFromCanvas(hc, 1.8, 0, 1) };
-}
-
-// Gravel trap: rounded stones in tan / grey / white / brown, each with a dark contact edge.
-export const GRAVEL_TILE = 1.08;
-export function gravelTextures(N = 512) {
-  const R = rng(33), c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
-  x.fillStyle = "rgb(88,78,64)"; x.fillRect(0, 0, N, N);
-  const pal = ["rgb(172,158,130)", "rgb(150,138,116)", "rgb(190,180,158)", "rgb(120,108,92)", "rgb(206,200,186)", "rgb(138,124,98)", "rgb(98,92,86)"];
-  for (let i = 0; i < 5200; i++) {
-    const r = 2.2 + R() * 5.2, px = R() * N, py = R() * N, col = pal[(R() * pal.length) | 0];
-    for (const dx of wrapOffsets(px - r, px + r, N)) for (const dy of wrapOffsets(py - r, py + r, N)) {
-      x.fillStyle = "rgba(30,24,18,0.55)"; x.beginPath(); x.ellipse(px + dx + 0.6, py + dy + 0.8, r * 1.05, r * 0.9, 0, 0, 7); x.fill();
-      x.fillStyle = col; x.beginPath(); x.ellipse(px + dx, py + dy, r, r * (0.72 + R() * 0.28), R() * 3, 0, 7); x.fill();
-    }
-  }
-  const map = repeatTex(new THREE.CanvasTexture(c), true);
-  return { map, normal: normalFromCanvas(c, 3.2, 10) };
-}
+// Distances in metres in the source material scans.
+const GRASS_TILE=2.51, ASPHALT_TILE=2.0, GRAVEL_TILE=2.0;
 
 // bark: vertical fissures
 export function barkTexture() {
@@ -398,6 +266,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
+  const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
@@ -464,7 +333,11 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         stem.castShadow=stem.receiveShadow=true;
         scene.add(stem);
       }
-      near.push({ hi, lo, tr, stem, shrubs, model, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+      // Keep a mix of fully modelled branches and layered groves. The
+      // original meshes also provide a complete fallback during download.
+      const layers=specimens && species()<(kind?0.82:0.71) ? specimens(hi,kind) : null;
+      if(layers)scene.add(layers);
+      near.push({ hi, lo, tr, stem, shrubs, model, layers, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });
   }
   const secondary = active=>{
@@ -472,9 +345,14 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
     for(const t of near) {
       const high=t.close && !active;
       const visible=!active || t.distance<horizon;
-      t.hi.visible=high;
-      t.lo.visible=!high && visible;
-      t.tr.visible=t.stem?high:visible;
+      const layered=!!t.layers?.material.map.image && visible;
+      if(t.layers) {
+        t.layers.visible=layered;
+        t.layers.secondary(active);
+      }
+      t.hi.visible=high && !layered;
+      t.lo.visible=!high && visible && !layered;
+      t.tr.visible=(t.stem?high:visible) && !layered;
       if(t.stem) t.stem.visible=t.lo.visible;
       const proxy=t.model?.reflected;
       if(proxy) {
@@ -537,18 +415,20 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
         vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
         float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
         vec3 g = mix(ga, gb, blendStone);
+        vec3 measured=texture2D(nrmTex,fineUv).rgb;
+        float microRoughness=(measured.b-0.50196)*0.24;
         vec4 rb = ${rubber ? "texture2D(rubber, vUvR)" : "vec4(0.0)"};
         ${albedo}
         diffuseColor.rgb *= g;`)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + rough)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor+=microRoughness;\n" + rough)
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + post)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         { // The height and colour maps must sample exactly the same stones.
-          // A canvas has its origin at the top. Rotate the second gradient
+          // The scan uses OpenGL tangent space. Rotate the second gradient
           // back into world XZ before blending the two sets of slopes.
-          vec2 nm = (texture2D(nrmTex, fineUv).xy * 2.0 - 1.0)*vec2(1.0,-1.0);
+          vec2 nm = (measured.rg*2.0-1.0);
           ${rubber?.isDataTexture ? `
-          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0)*vec2(1.0,-1.0);
+          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
           nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
           vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
@@ -594,10 +474,11 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
   #ifdef GRASS_CLUMPS
     // Connected patches of damp and sun-bleached grass continue under
     // the blades, across the mowing passes and into the distant field.
-    float sod=vn(wp*0.058+0.25*vn(wp*0.23))+0.21*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.42,0.88,sod);
-    g*=mix(vec3(0.69,0.849,0.94),vec3(1.09,0.866,0.646),dry);
-    g*=1.0+0.084*tk.x;
+    float roots=vn(wp*0.23);
+    float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
+    float dry=smoothstep(0.38,0.87,sod);
+    g*=mix(vec3(0.673,0.824,0.97),vec3(1.24,0.978,0.71),dry);
+    g*=0.91+0.157*roots+0.064*tk.x;
     return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
@@ -663,7 +544,7 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } 
   return tex;
 }
 export function grassMaterial(night = false) {
-  const { map, normal, mean } = grassTextures();
+  const { map, normal, mean } = surfaceMaps("sod");
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
@@ -677,7 +558,7 @@ export function grassMaterial(night = false) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.907 + (tufts-0.5)*0.193 + detail*(wisps-0.5)*0.257;
+        g *= 0.96 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.213;
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,
@@ -691,7 +572,7 @@ export function grassMaterial(night = false) {
 // rubber crumbs ("marbles") off the racing line, and holds water in its low spots. All of it is a function of world
 // position (or, on the track proper, of distance along it and across it), so nothing repeats.
 const ASPHALT_DEFS = `
-uniform float uWetA; uniform float uTrackLen;
+uniform float uWetA; uniform float uTrackLen; uniform sampler2D surfaceAge;
 // sparse meandering cracks: each cs-metre cell may hold one; thin ones fade out instead of aliasing
 float crackAt(vec2 p, float cs, float freq) {
   vec2 id = floor(p / cs), f = fract(p / cs) - 0.5;
@@ -750,8 +631,8 @@ export function puddleAt(x, z, wet, offLine = 0.5, matchShader = false) {
   const waterline = 0.615 - 0.19 * moisture + 0.055 * (1 - offLine);
   return amount * smooth01(waterline, waterline + 0.063, basin);
 }
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 1024, reflection } = {}) {
-  const { map, normal } = asphaltTextures(size);
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection } = {}) {
+  const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
@@ -759,18 +640,24 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
     bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
-    uniforms: { uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
+    uniforms: { surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
     defs: ASPHALT_DEFS + (reflection?.defs || ""),
     albedo: `
       // Mottling between the size of individual stones and whole paving
       // passes remains readable under a short shutter at racing speed.
       float mixGrade = vn(wp*2.75+vn(wp*0.81));
+      // Register larger stains and polished areas to world coordinates,
+      // independent of camera, stream time, and longitudinal track UVs.
+      float patina=texture2D(surfaceAge,wp/30.0+warp).r;
+      float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
+      float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
+      g*=1.0+0.48*binder;
       ${paving ? `
       // Fresh binder hides the chips. Traffic polishes the wheel tracks
       // while the edges retain more pale aggregate and an open texture.
       float age=rb.a;
       float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
-      float aggregate=clamp(0.48+0.37*age-0.36*polish+0.17*(mixGrade-0.5),0.22,0.94);
+      float aggregate=clamp(0.71+0.47*age-0.46*polish+0.21*(mixGrade-0.5),0.25,1.13);
       g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
       ` : ""}
       g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
@@ -799,10 +686,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
         rpatch = 1.0 - smoothstep(-0.05, 0.05, pd);
         seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.85);                           // sealed edge
       }
-      g *= 1.0 - 0.17 * rpatch;
+      g *= 1.0 - (0.31-0.12*binder)*rpatch;
       edgeZ = smoothstep(5.2, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
-      g*=mix(0.82,1.14,age)*mix(vec3(0.95,0.975,1.08),vec3(1.058,1.0,0.927),age);
+      float renewed=clamp(1.0-age+0.18*binder,0.0,1.0);
+      g*=mix(0.72,1.23,age)*mix(vec3(0.928,0.961,1.06),vec3(1.078,1.009,0.937),age);
+      g*=1.0-0.093*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
       g *= mix(0.86, 1.13, age) * mix(vec3(0.96, 0.98, 1.04), vec3(1.04, 1.0, 0.94), age);
@@ -810,7 +699,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       ` : `
       g *= mix(0.84, 1.1, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
       g = mix(g, g * vec3(1.1, 1.04, 0.92), 0.5 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
-      g *= 1.0 - 0.24 * seam * (1.0 - smoothstep(12.0, 40.0, dcam));
+      g *= 1.0 - 0.31 * seam * (1.0 - smoothstep(0.032,0.21,length(fwidth(wp))));
       float rr = rb.r * mix(0.82, 1.12, vn(wp * 2.6));                                            // the telemetry racing line, never a clean stripe
       ${lanes ? "rr *= mix(0.62, 1.3, vn(vec2(sTr * 0.06, lat * 3.2))) * mix(0.85, 1.15, vn(vec2(sTr * 0.5, lat * 9.0)));   // laid down by tyres: streaks along the direction of travel" : ""}
       // Resolve individual streaks only while a pixel is narrower than
@@ -841,17 +730,18 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       float bank = smoothstep(-0.043, 0.0, basin - waterline) * (1.0 - puddle)
         * smoothstep(0.08, 0.35, uWetA);
       g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
-    rough: `roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
+    rough: `roughnessFactor+=0.21*binder;
+      roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
       roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);
-      ${paving ? "roughnessFactor*=mix(0.80,1.056,age)*(1.0-0.11*polish-0.145*seam+0.07*(lay-0.5));" : ""}`,
+      ${paving ? "roughnessFactor*=mix(0.742,1.075,age)*(1.0-0.152*polish-0.159*seam+0.11*(lay-0.5));" : ""}`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
 export function gravelMaterial(outer = 0, wet) {
-  const { map, normal } = gravelTextures();
+  const { map, normal } = surfaceMaps("trap");
   return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, tile: GRAVEL_TILE, tile2: 1.41, bumpNear: 1.18, bumpFar: 0.0,
+    normal, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
     ...(outer ? {
       defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
       // The UVs are in six metre units along and across the run-off.
@@ -869,11 +759,13 @@ export function gravelMaterial(outer = 0, wet) {
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
-        g *= (0.96+0.115*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
+        g *= (0.91+0.071*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        g *= 1.0+stones*0.47*(1.0-smoothstep(0.026,0.16,length(fwidth(wp))));
         g *= 0.78+0.29*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
-      bumpFar: 0.37,
+      bumpFar: 0.55,
     } : {
       albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
     }),
@@ -900,12 +792,18 @@ uniform float uRingS; uniform vec2 uFadeIn; uniform vec2 uFadeOut; uniform vec2 
 uniform sampler2D uMask; uniform vec3 uMaskC;
 uniform vec2 uWindDir; uniform float uWind; uniform vec3 uMean; uniform vec2 uGain;
 varying float vBH; varying vec3 vGcol; varying vec3 vBladeN; varying float vRnd;
+#ifdef GRASS_TUFTS
+  varying vec2 vTuft;
+#endif
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 `;
 const BLADE_VERTEX = `
 vec3 transformed = vec3(0.0, -500.0, 0.0);   // culled unless the checks below pass
 vec3 bladeMid = vec3(0.0, -500.0, 0.0);
 vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
+#ifdef GRASS_TUFTS
+  vTuft=vec2(0.0);
+#endif
 {
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
   vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
@@ -933,10 +831,25 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // Mown verges have short blades, scattered clumps and the
         // occasional uncut stalk. Taper the strip closest to the paint.
         float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
-        bh *= (0.68+0.44*patchHeight+0.29*uncut)*(1.0-0.35*smoothstep(0.045,0.36,cov));
-        bw *= 0.82+0.27*hD;
+        float mown=smoothstep(0.29,0.73,patchHeight+0.23*(hC-0.5));
+        bh *= (0.49+0.67*mown+0.39*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
+        bw *= 0.61+0.47*hD;
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
+      #ifdef GRASS_CLUMPS
+        // Short upright, bent and flattened growth coexist in each patch.
+        lean += 0.72*(hE-0.5)+0.22*(1.0-mown);
+        ang += 2.0*mown;
+      #endif
+      #ifdef GRASS_TUFTS
+        // Small patches of Bermuda grass grow through coarser stalks.
+        // Select one of eight clumps in world space, keeping enough of
+        // the ground colour to merge into the mown surface at speed.
+        vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
+        vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
+        bw*=3.72+0.75*cell.y;
+        bh*=0.78+0.19*cell.y;
+      #endif
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
       vec3 lp = vec3(position.x * bw * (1.0 - 0.1 * t), t * bh * (1.0 - 0.3 * curve * t), fwdOff);
@@ -964,8 +877,16 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
 `;
 const BLADE_FRAG_DEFS = `
 varying float vBH; varying vec3 vGcol; varying vec3 vBladeN; varying float vRnd; uniform float uWet;
+#ifdef GRASS_TUFTS
+  varying vec2 vTuft;
+  uniform sampler2D verge;
+#endif
 `;
 function bladeShape(seg) {
+  if(seg===0)return {
+    pos:new THREE.Float32BufferAttribute([-0.5,0,0,0.5,0,0,-0.5,1,0,0.5,1,0],3),
+    index:new THREE.Uint16BufferAttribute([0,1,2,2,1,3],1),
+  };
   const pos = new Float32Array((seg * 2 + 1) * 3);
   for (let i = 0; i < seg; i++) { const t = i / seg, w = 0.5 * Math.pow(1 - t, 1.2); pos.set([-w, t, 0], i * 6); pos.set([w, t, 0], i * 6 + 3); }
   pos.set([0, 1, 0], seg * 6);
@@ -999,7 +920,7 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   // Fine shoots between the larger blades in the foreground of onboard shots.
   { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
   { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
-  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202 },
+  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
   // Single-triangle tufts carry the silhouette beyond the detailed blades.
   { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
 ];
@@ -1092,10 +1013,17 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
   const group = new THREE.Group(); group.name = "grass"; group.userData.noAO = true;
   const paved=pavedArea(roads);
   const TILES=roads ? 8 : 4;
+  if(clumps) {
+    const texture=new THREE.TextureLoader().load(new URL("../../assets/surfaces/verges.webp",import.meta.url).href);
+    texture.anisotropy=4;
+    U.verge={value:texture};
+  }
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
     if (clumps) mat.defines.GRASS_CLUMPS = 1;
+    const tuft=clumps && r.tuft;
+    if(tuft)mat.defines.GRASS_TUFTS=1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
@@ -1111,14 +1039,23 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
             #ifdef GRASS_CLUMPS
-              vec3 c=vGcol*mix(vec3(0.778,0.801,0.745),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+              vec3 c=vGcol*mix(vec3(0.833,0.849,0.793),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
+            #endif
+            #ifdef GRASS_TUFTS
+              vec4 leaf=texture2D(verge,vTuft);
+              if(leaf.a<0.19)discard;
+              // Coverage mips carry dark, transparent neighbours. Let them
+              // affect the silhouette without turning the whole clump black.
+              float relief=smoothstep(0.24,0.73,leaf.a);
+              vec3 tip=clamp(leaf.rgb*vec3(3.16,2.89,4.21),0.62,1.53);
+              c*=mix(vec3(1.055,1.054,0.925),tip,0.24*relief);
             #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
-          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + 0.35 * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
+          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + ${clumps?"0.26":"0.35"} * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
           reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
@@ -1131,7 +1068,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed, TILES)) {
+    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, tuft ? 16 : r.rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -1167,6 +1104,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     }
   }
   function dispose() {
+    U.verge?.value.dispose();
     rtA.dispose(); rtB.dispose(); blurMat.dispose(); maskMat.dispose(); quad.dispose();
     for (const mesh of maskScene.children) if (mesh.isInstancedMesh) mesh.dispose();
     ground.userData.tfU.uTF.value?.dispose();

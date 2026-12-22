@@ -4,6 +4,20 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
+// Rolled shoulders and an open top, with the inner wall falling into
+// shadow. Sidewall stripes are mapped by height rather than profile index.
+export function tyreStack() {
+  const profile = [[0.334,0],[0.34,0.95],[0.327,0.99],[0.285,1.005],
+    [0.199,1.0],[0.179,0.974],[0.178,0.74],[0,0.73]];
+  const g = new THREE.LatheGeometry(profile.map(p => new THREE.Vector2(...p)), 12);
+  const {uv} = g.attributes;
+  for (let i = 0; i < uv.count; i++) {
+    const j = i % profile.length;
+    uv.setY(i, j > 4 ? 0.001 : Math.min(0.997, profile[j][1]));
+  }
+  return g;
+}
+
 function wireMaterial() {
   const mat=new THREE.MeshStandardMaterial({
     color:0x717782,metalness:0.33,roughness:0.63,
@@ -37,11 +51,12 @@ function steelwork() {
   function bar(x,y,z,w,h,d,angle=0) {
     parts.push(new THREE.BoxGeometry(w,h,d).rotateX(angle).translate(x,y,z));
   }
-  bar(0,2.462,0,0.088,2.73,0.113);
-  bar(0,1.395,0,0.143,0.57,0.154);
-  bar(0,4.061,0.209,0.078,0.728,0.101,0.631);
-  for (const y of [1.36,2.24,3.16,3.78]) bar(0,y,0.035,0.139,0.067,0.127);
-  bar(0,4.337,0.407,0.112,0.076,0.134,0.631);
+  bar(0,1.173,-0.091,0.282,0.036,0.224);
+  bar(0,2.462,-0.077,0.088,2.73,0.113);
+  bar(0,1.395,-0.077,0.143,0.46,0.154);
+  bar(0,4.061,0.132,0.078,0.728,0.101,0.631);
+  for (const y of [1.36,2.24,3.16,3.78]) bar(0,y,-0.036,0.139,0.067,0.127);
+  bar(0,4.337,0.342,0.112,0.076,0.163,0.631);
   const geometry=mergeGeometries(parts);
   for(const part of parts) part.dispose();
   return geometry;
@@ -83,6 +98,9 @@ export function catchFence(scene,runs) {
       g.computeVertexNormals();
       return g;
     }
+    // A folded cap over the concrete wall supports each base plate and
+    // stays visible from both sides, including above the catch fence.
+    cables.push(span([[1.042,0.028],[1.13,0.028],[1.16,0.01],[1.16,-0.32],[1.13,-0.36],[1.02,-0.36]]));
     panels.push(span([[1.14,0],[3.78,0],[4.34,0.408]]));
     for (const [y,r] of [[1.36,0],[2.24,0],[3.16,0],[3.78,0],[4.337,0.408]]) {
       cables.push(span([[y-0.012,r],[y+0.012,r]]));
@@ -96,6 +114,7 @@ export function catchFence(scene,runs) {
   const tension=new THREE.Mesh(mergeGeometries(cables),steel);
   web.userData.noAO=true;
   tension.userData.noAO=true;
+  tension.receiveShadow=true;
   uprights.receiveShadow=true;
   scene.add(uprights,tension,web);
   for(const g of [...panels,...cables]) g.dispose();

@@ -2,30 +2,51 @@
 import assert from "node:assert/strict";
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
-import { bakeHorizon, lightProbe, locateProbe } from "./local-light.js";
+import { bakeIrradiance } from "./irradiance.js";
+import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
-import { catchFence } from "./catch-fence.js";
+import { crownGeometry } from "./canopy.js";
+import { rigidParts } from "./rig-batches.js";
+import { catchFence, tyreStack } from "./catch-fence.js";
+import { barrierPlan } from "./barriers.js";
+import { gravelBed, disturbGravel } from "./gravel.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
-import { updateWear } from "./wear.js";
-import { bayWidth, loadingSide } from "./paddock.js";
+import { tyreCasing, updateWear } from "./wear.js";
+import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
-import { fitAero } from "./aero.js";
+import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
 import { decodeReplay } from "../pit-replay.js";
-import { equipment, jackSwing, stopPlan } from "./pit-crew.js";
+import { carrierStep, equipment, jackSwing, stopPlan, wheelWork } from "./pit-crew.js";
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
+{
+  const bounds={minx:-75,maxx:75,miny:-75,maxy:75,span:150};
+  const layout={centerline:[[0,0]],half_width:7.5};
+  const canopy=[12,0,6,18];
+  for(const low of [false,true]) {
+    const {map,transform:v}=bakeIrradiance(layout,bounds,[],canopy,low);
+    const {data,width,height}=map.image;
+    const pixel=(x,z)=>4*(Math.floor((x-v.x)*v.z*width)+width*Math.floor((z-v.y)*v.w*height));
+    const centre=pixel(0,0),open=pixel(-65,62);
+    assert.equal(data[centre+3],0,"the racing surface returns neutral light");
+    assert.equal(data[open+3],255,"the verge returns green light");
+    assert.ok(data[centre]<128,"the open hemisphere leans away from the tree");
+    assert.ok(data[centre+2]<data[open+2],"the crown intercepts light above the track");
+    map.dispose();
+  }
+}
 assert.equal(CYCLE_SECONDS,1200);
 assert.equal(sunAt(0).lamps,1);
 assert.equal(sunAt(300).dusk,1);
@@ -46,6 +67,47 @@ for (let t=0;t<1200;t++) {
 
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
 {
+  const line = y => Array.from({length:32},(_,i)=>[i*4,y]);
+  const track = {centerline:line(0),wall_left:line(22),wall_right:line(-22),
+    curvature:line(0).map((_,i)=>i===15 ? -0.02 : 0)};
+  const {walls,stacks} = barrierPlan(track,([x])=>x===56);
+  assert.deepEqual(walls[1],track.wall_right);
+  assert.deepEqual(track.wall_left,line(22),"collision polyline remains unmodified");
+  assert.equal(walls[0][15][1],22.71);
+  assert.equal(walls[0][14][1],22);
+  const stack = tyreStack();
+  stack.computeBoundingBox();
+  assert.ok(stacks.length>40);
+  for (let i = 0; i < stacks.length; i++) {
+    const [x,y] = stacks[i];
+    assert.ok(x<52 || x>=60,"no stacks across the pit");
+    assert.ok(y+stack.boundingBox.min.z>=22 && y+stack.boundingBox.max.z<22.71);
+    if (i) assert.ok(x-stacks[i-1][0]>0.65,"no duplicate stacks at wall joins");
+  }
+  const trap = new BufferGeometry();
+  trap.setAttribute("position",new Float32BufferAttribute([-8,0,-22,8,0,-22,8,0,-11,-8,0,-11],3));
+  trap.setIndex([0,2,1,0,3,2]);
+  const bed = gravelBed();
+  bed.add(trap);
+  const car = {id:5,x:0,y:11,v:36,st:"track"};
+  const axles = {F:[1.7,0,0.84],R:[-1.7,0,0.87]};
+  assert.equal(bed.wheels(car,axles,1,0),5,"both left wheels entered first");
+  assert.equal(bed.wheels({...car,st:"pit"},axles,1,0),0);
+  assert.equal(bed.wheels({...car,y:13},axles,1,0),15);
+  assert.equal(bed.wheels({...car,y:21.9},axles,1,0),10);
+  assert.equal(bed.wheels({...car,y:8},axles,1,0),0);
+  assert.equal(bed.wheels(car,axles,0,1),3,"front axle enters first");
+  function eject(hz,wetness) {
+    const fx = {gravelEmit:new Map(),smoke:{list:[],cap:700}};
+    for(let i=0;i<hz;i++) disturbGravel(fx,car,5,axles,1,0,1/hz,wetness);
+    assert.ok(fx.smoke.list.every(p=>p.z<-11 && Number.isFinite(p.vy)));
+    return fx.smoke.list;
+  }
+  assert.equal(eject(30,0).length,eject(60,0).length);
+  assert.ok(eject(30,0).some(p=>p.kind===1));
+  assert.ok(eject(30,1).every(p=>p.kind===2),"no suspended dust from wet gravel");
+}
+{
   const track=archive.track;
   const surround=new Scene();
   const x=track.centerline.map(p=>p[0]),y=track.centerline.map(p=>p[1]);
@@ -57,6 +119,36 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   assert.ok(ground(maxx+520,cy)>5);
   const slopes=surround.children[0].geometry.attributes.normal;
   for(let i=0;i<slopes.count;i++) assert.ok(slopes.getY(i)>0);
+  // Test points in both faces of each terrain cell. Check in metres at
+  // off-centre positions, where re-evaluating the ridge was unreliable.
+  const land=surround.children[0].geometry;
+  const sample=new Vector3(),point=new Vector3();
+  for(let i=0;i<land.index.count;i+=337*3) {
+    sample.set(0,0,0);
+    for(let j=0;j<3;j++)sample.addScaledVector(
+      point.fromBufferAttribute(land.attributes.position,land.index.getX(i+j)),[0.32,0.17,0.51][j]);
+    assert.ok(Math.abs(ground(sample.x,-sample.z)-Math.max(0,sample.y))<0.002);
+  }
+  for(const pine of [true,false]) {
+    const tree=crownGeometry(pine);
+    const proxy=crownGeometry(pine,true);
+    assert.equal(proxy.index.count,6*6);
+    for(let i=0;i<24;i++) {
+      const corner=9*Math.floor(i/4)+[0,2,6,8][i%4];
+      for(const k of ["position","uv"]) {
+        const a=proxy.attributes[k], b=tree.attributes[k];
+        for(let j=0;j<a.itemSize;j++)assert.equal(a.array[i*a.itemSize+j],b.array[corner*b.itemSize+j]);
+      }
+    }
+    assert.equal(tree.index.count,6*4*6);
+    const {position,normal,uv}=tree.attributes;
+    assert.equal(normal.count,position.count);
+    for(let i=0;i<uv.count;i++){
+      assert.ok(uv.getX(i)>=0 && uv.getX(i)+(pine ? 0.1875 : 0.3125)<=1);
+      assert.ok(uv.getY(i)>=0 && uv.getY(i)<=1);
+      assert.ok(Math.abs(point.fromBufferAttribute(normal,i).length()-1)<0.00001);
+    }
+  }
   const fence=new Scene();
   catchFence(fence,[[track.wall_left,true,1],[track.wall_right.slice(10,53),false,-1]]);
   assert.equal(fence.children.length,3);
@@ -127,10 +219,27 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   const far={id:3,x:tx,y:ty-5,h,color:"#0000ff"};
   locateProbe(u,track,sky,car,[car,far,close],true);
   assert.equal(u.trackProbe.value,sky);
+  assert.equal(u.trackStation.value.w,1);
+  const camera=new PerspectiveCamera(49,16/9,0.1,500);
+  camera.lookAt(1,0,0);
+  camera.updateMatrixWorld();
+  const vp=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  const pass={enabled:true,uniforms:{valid:{value:false},prevVP:{value:vp}},history:{texture:sky}};
+  reflectionFrame(pass);
+  assert.equal(u.paintHistory.value,null,"no history read after a resize or a cut");
+  pass.uniforms.valid.value=true;
+  reflectionFrame(pass);
+  assert.equal(u.paintHistory.value,sky);
+  assert.ok(Math.abs(u.paintScale.value.x-camera.projectionMatrix.elements[0]*0.5)<1e-6);
+  assert.ok(Math.abs(u.paintScale.value.y-camera.projectionMatrix.elements[5]*0.5)<1e-6);
+  reflectionFrame(null);
+  assert.equal(u.paintHistory.value,null);
+  assert.equal(u.paintScale.value.length(),0);
   assert.deepEqual(u.rivalPaint.value.map(c=>c.toArray()),[[1,0,0,1],[0,0,1,1]]);
   const first=u.trackStation.value.x;
   car.x+=Math.cos(h)*0.45; car.y+=Math.sin(h)*0.45;
-  locateProbe(u,track,sky,car,[car,close],true);
+  locateProbe(u,track,sky,car,[car,close],true,true);
+  assert.equal(u.trackStation.value.w,2);
   assert.ok(Math.abs(u.trackStation.value.x-first-0.45)<0.001,"reflectors advance between network ticks");
   assert.equal(u.rivalPaint.value[1].w,0,"leaving the shot cannot leave a stale reflection");
   locateProbe(u,track,sky,car,[car],false);
@@ -177,6 +286,38 @@ assert.equal(stopPlan({text:"pit entry",t:90}),null);
 assert.equal(stopPlan({text:"a pit stop: no tyres, parked -0.04 m, repair  (2.9s)",t:1}).tyres,0);
 assert.equal(stopPlan({text:"b pit stop: 2 tyres hard, parked -0.06 m,  (2.0s)",t:1}).tyres,2);
 assert.equal(stopPlan({text:"b pit stop: medium → hard (9.5s)",t:1}).tyres,4);
+{
+  const timing={gunA:0.12,offA:0.42,offB:0.82,onA:0.8,onB:1.28,gunB:1.3,gunC:1.72};
+  for(let k=0;k<4;k++) {
+    const front=k<2,side=k%2?1:-1;
+    const axle=front?1.55:-2.05,span=front?0.8:0.78;
+    const wheel=[axle,side,front?1:-1,span];
+    const work=(role,s)=>wheelWork(role,k,wheel,0.46,s,-1,timing);
+    const hub=new Vector3(axle,0.46,span*side);
+    assert.ok(work("off",timing.offA).tyres[0].p.distanceTo(hub)<1e-6);
+    assert.ok(work("on",timing.onB-0.0001).tyres[0].p.distanceTo(hub)<1e-6);
+    assert.equal(work("off",timing.offA-0.001).tyres.length,0);
+    assert.equal(work("on",timing.onB).tyres.length,0);
+    const tool=work("gun",0.25).gun;
+    assert.ok(tool.spin && tool.dir===-side);
+    assert.ok(Math.abs(side*tool.p.z-0.419-span-(front?0.159:0.205))<0.006);
+    assert.ok(work("gun",0.83).gun.p.y>0.9);
+    for(let n=0;n<=150;n++)for(const role of ["gun","off","on"]) {
+      const {fig,tyres}=work(role,n/60);
+      const across=new Vector3(Math.sin(fig.yaw),0,Math.cos(fig.yaw));
+      if(fig.hands)assert.ok(fig.hands[1].clone().sub(fig.hands[0]).dot(across)>0);
+      if(tyres.length) {
+        for(const h of fig.hands) {
+          const grip=h.clone().sub(tyres[0].p);
+          assert.ok(Math.abs(Math.hypot(grip.x,grip.y)-0.36)<0.01);
+          assert.ok(Math.abs(grip.z)<(front?0.153:0.203));
+        }
+        const lifts=[-1,1].map(side=>carrierStep(fig,side,new Vector3()));
+        assert.ok(Math.min(...lifts)<1e-6 && Math.max(...lifts)<=1);
+      }
+    }
+  }
+}
 const carAt=t=>replay.find(f=>f.t>=t).cars.find(c=>c.id===15);
 assert.equal(carAt(service.t-0.5).st,"pit_in");
 assert.equal(carAt(service.t+0.15).tyre,"medium");
@@ -466,7 +607,9 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
   cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>46 && front.fov<49);
+assert.ok(front.fov>51 && front.fov<54);
+const horizon=0.5+(front.target.y-front.want.y)/(40*Math.tan(front.fov*Math.PI/360));
+assert.ok(horizon>0.22 && horizon<0.26,"a level straight sits in the top quarter of the onboard frame");
 assert.ok(front.want.z<=-0.09 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
@@ -490,6 +633,42 @@ surface.setAttribute("normal",new Float32BufferAttribute(samples.flatMap(()=>[0,
 surface.setAttribute("skyAccess",new Float32BufferAttribute(new Array(xyz.length/3).fill(0.75),1));
 surface.setIndex([0,1,2]);
 const designs = new Set(Array.from({length:100},(_,i)=>bodyDesign({owner:"Team "+i})));
+for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
+  const casing=tyreCasing(wheel,lod);
+  assert.equal(casing,tyreCasing(wheel,lod));
+  const {position,axle,normal,skyAccess}=casing.attributes;
+  assert.equal(axle.count,position.count);
+  assert.equal(skyAccess.count,position.count);
+  assert.equal(axle.getX(0),wheel[0]==="F" ? 1 : -1);
+  assert.equal(axle.getY(0),wheel[1]==="R" ? 1 : -1);
+  casing.computeBoundingBox();
+  assert.ok(Math.abs(casing.boundingBox.max.z-(wheel[0]==="F"?0.153:0.203))<0.00001);
+  assert.ok(Math.abs(casing.boundingBox.max.y-0.36)<0.00001);
+  for(let i=0;i<position.count;i++)if(Math.abs(position.getZ(i))<0.05)
+    assert.ok(position.getX(i)*normal.getX(i)+position.getY(i)*normal.getY(i)>0.345);
+}
+{
+  const loads={...rig,load:{value:new Vector3()}};
+  updateWear(loads,{v:85,str:0.14,brk:1},1);
+  assert.ok(loads.load.value.x>0.999 && loads.load.value.y>0.999 && loads.load.value.z>0.94);
+  updateWear(loads,{v:0,str:0.4,brk:1},1);
+  assert.ok(loads.load.value.length()<0.0001);
+}
+{
+  // Adjacent airfoils can have nearly coincident vertices while remaining
+  // topologically distinct. Move the trailing element without welding them.
+  const wing=new BufferGeometry();
+  wing.setAttribute("position",new Float32BufferAttribute([2.77,0.09,0.73,2.51,0.11,0.73,2.58,0.09,0.8,
+    2.51,0.11,0.73,2.34,0.164,0.73,2.4,0.12,0.8],3));
+  wing.setAttribute("normal",new Float32BufferAttribute(Array(6).fill([0,1,0]).flat(),3));
+  wing.setIndex([0,1,2,3,4,5]);
+  const g=aeroSurface(wing,"LIVW_F1_Carbon",bodyDesign({owner:"Test"}),0);
+  assert.ok(g.attributes.position.getY(3)>g.attributes.position.getY(1)+0.008);
+  assert.equal(wing.attributes.position.getY(1),wing.attributes.position.getY(3));
+  assert.equal(g.morphTargetsRelative,true);
+  assert.equal(g.morphAttributes.position[0].getY(3),g.morphAttributes.position[0].getY(1));
+  assert.equal(wing.morphAttributes.position,undefined);
+}
 assert.equal(designs.size,4);
 assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
 function aeroRig(design) {
@@ -519,6 +698,13 @@ for (const design of designs) {
   assert.ok(Math.abs(mirrors.getY(0)-0.746-mirrorLift)<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  const flex=body.geometry.morphAttributes.position[0];
+  for(let i=0;i<flex.count;i++) {
+    const p=body.geometry.attributes.position;
+    assert.ok(Math.abs(flex.getY(i))<0.0111);
+    assert.ok(p.getY(i)+flex.getY(i)>0.025);
+    if(p.getX(i)<2.06)assert.equal(flex.getY(i),0);
+  }
   assert.equal(body.geometry,aeroRig(design)[0].geometry);
   assert.ok(Math.abs(left.geometry.boundingBox.max.z+right.geometry.boundingBox.min.z)<0.0001);
   assert.ok(body.geometry.boundingBox.max.z<=1.001);
@@ -678,8 +864,47 @@ function section(mobile) {
 assert.deepEqual(section(true),section(false),"changing detail keeps the same seats");
 
 // The preview and a live grid use different bay spacings.
+{
+  // A rigid assembly can contain indexed and non-indexed material islands.
+  // The moving tread and user-painted skin stay independent.
+  const triangle=(name,offset)=>{
+    const geo=new BufferGeometry();
+    geo.setAttribute("position",new Float32BufferAttribute([offset,0,0,offset,1,0,offset,0,1],3));
+    geo.setAttribute("normal",new Float32BufferAttribute([1,0,0,1,0,0,1,0,0],3));
+    return {geo,name};
+  };
+  const rim=triangle("F1_Accent",1),link=triangle("F1_Paint",2);
+  const panel=triangle("F1_Livery",3),tyre=triangle("F1_Rubber",4);
+  const ring=triangle("F1_TyreStripe",5),wing=triangle("LIVW_F1_Accent",6);
+  rim.geo.setIndex([0,2,1]);
+  rim.geo.setAttribute("skyAccess",new Float32BufferAttribute([1,.5,0],1));
+  const parts=[rim,link,panel,tyre,ring,wing];
+  const batched=rigidParts(parts,false);
+  assert.equal(batched,rigidParts(parts,false));
+  assert.deepEqual(batched.slice(0,-1),[panel,tyre,ring,wing]);
+  const mesh=batched.at(-1).geo;
+  assert.deepEqual([...mesh.index.array],[0,2,1,3,4,5]);
+  assert.deepEqual([...mesh.attributes.skyAccess.array],[255,128,0,255,255,255]);
+  assert.equal(mesh.attributes.finish.getX(3),2);
+  const far=rigidParts(parts,true);
+  assert.deepEqual(far.slice(0,-1),[panel,tyre]);
+  assert.equal(far.at(-1).geo.attributes.finish.getX(6),3);
+  assert.equal(far.at(-1).geo.attributes.finish.getX(9),5);
+  assert.equal(link.geo.index,null);
+  assert.equal(link.geo.attributes.finish,undefined);
+}
 assert.equal(bayWidth([{x:0,y:0},{x:12.5,y:0}],0),12.5);
 assert.equal(bayWidth([{x:0,y:0},{x:6,y:8}],1),10);
+{
+  const bay=new Matrix4().makeRotationY(Math.PI/2).setPosition(5,0,30);
+  const eye=(x,z)=>new Vector3(x,2,z).applyMatrix4(bay);
+  assert.ok(bayDetail(bay,eye(-2,-5),480));
+  assert.ok(!bayDetail(bay,eye(30,3),480));
+  assert.ok(!bayDetail(bay,eye(0,12),480));
+  assert.ok(!bayDetail(bay,eye(1,-41),480));
+  assert.ok(bayDetail(bay,eye(1,-41),480,true));
+  assert.ok(bayDetail(bay,eye(1,-100),5500));
+}
 const rotatedBays=[23,13,3].map(y=>({x:14,y,heading:Math.PI/2}));
 assert.deepEqual(rotatedBays.map((_,i)=>loadingSide(rotatedBays,i)),[1,0,-1]);
 assert.equal(loadingSide(rotatedBays.slice(0,1),0),0);

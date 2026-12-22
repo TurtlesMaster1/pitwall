@@ -52,23 +52,49 @@ function pivotOf(part) {
   return null;
 }
 // glb -> { part: [{ geo, name, src }] } with geometry moved into its part's pivot frame
-function collect(gltf, prefix, lod = 0) {   // lod 2: one static mesh set (far cars: no rig worth animating)
+function collect(gltf, prefix, lod = 0, visibility = null) {   // lod 2: one static mesh set (far cars: no rig worth animating)
   const flat = lod === 2;
   const out = {};
+  if (visibility) visibility.apply(gltf.scene, lod);
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     let n = o; while (n && !(n.name || "").startsWith(prefix)) n = n.parent;
     if (!n) return;
     let part = n.name.slice(prefix.length).replace(/\.\d+$/, "").replace(/_\d+$/, "");   // multi-material nodes: L0_body_1, ...
+    // The model has "SOFT" printed on every tyre and reuses the rear light
+    // on hub fasteners. Make these decisions before flattening the far rig.
+    if (PAINT.raceDetail && part.startsWith("spin_") && o.material?.name==="F1_White") return;
+    const hub = PAINT.hub && part!=="body" && o.material?.name==="F1_RainLight";
     if (flat || (lod === 1 && part === "swheel")) part = "body"; else if (part.startsWith("hub_")) part = "hubs";   // the four uprights share one transform
     const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld);
     const piv = flat ? null : pivotOf(part); if (piv) geo.translate(-piv.x, -piv.y, -piv.z);
     geo.computeBoundingSphere();
-    (out[part] = out[part] || []).push({ geo, name: (o.material && o.material.name) || "", src: o.material });
+    (out[part] = out[part] || []).push({ geo, name: o.material?.name || "", src: o.material, hub });
   });
-  for (const k in out) out[k] = mergePlain(out[k], [KEEP, KEEP_MID, KEEP_FAR][lod], k === "body", lod > 0);
+  for (const k in out) {
+    const parts=mergePlain(out[k], [KEEP, KEEP_MID, KEEP_FAR][lod], k === "body", lod > 0);
+    out[k]=flat ? mergeFixed(parts) : parts;
+  }
   return out;
+}
+// Four wheel stripes share one live compound colour once the far rig is
+// flattened. Keep the hub fasteners separate from the powered rear light
+// even though they have the same name and source material in the file.
+function mergeFixed(parts) {
+  const fixed=new Map();
+  for(const part of parts) {
+    const g=part.geo;
+    const key=[part.name,!!part.hub,!!g.index,...Object.keys(g.attributes).sort()].join("|");
+    if(!fixed.has(key)) fixed.set(key,[]);
+    fixed.get(key).push(part);
+  }
+  return Array.from(fixed.values(),group=>{
+    if(group.length===1) return group[0];
+    const geo=mergeGeometries(group.map(item=>item.geo),false);
+    geo.computeBoundingSphere();
+    return {...group[0],geo};
+  });
 }
 // Draw calls are what costs with 22 cars: every plain-coloured material of a part (carbon, titanium, rubber, steel...)
 // is baked into vertex colours and merged into one of four shared buckets (metal / not, glossy / not).
@@ -86,12 +112,14 @@ function mergePlain(list, keepRe, isBody, coarse) {
   const keep = [], groups = new Map();
   for (const it of list) {
     const m = it.src;
-    // Keep the close-up slicks separate only when the preset supplies a tread material.
-    if (!coarse && PAINT.slick && it.name === "F1_Rubber") { keep.push(it); continue; }
+    // The detailed race rigs animate the tread and hands individually.
+    if (PAINT.raceDetail && it.name==="DRV_Glove" && !coarse) { keep.push(it); continue; }
+    if (PAINT.raceDetail && it.name === "F1_Rubber" && !isBody) { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
     const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", it.geo.getAttribute("position")); g.setAttribute("normal", it.geo.getAttribute("normal"));
+    if (it.geo.attributes.skyAccess) g.setAttribute("skyAccess", it.geo.attributes.skyAccess);
     if (it.geo.index) g.setIndex(it.geo.index);
     const n = g.getAttribute("position").count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = m.color.r; col[i * 3 + 1] = m.color.g; col[i * 3 + 2] = m.color.b; }
@@ -119,12 +147,16 @@ function loadMask() {
 }
 
 /** Loads the far LOD first (the field appears quickly), then the rest; calls onReady each time a level arrives. */
-export function loadNova(onReady, best = 0) {
+export function loadNova(onReady, best = 0, visibility = null) {
   proto = { lods: [null, null, null] };
   loadMask();
   const L = loader();
   for (let i = 2; i >= best; i--) {
-    L.load(`/assets/car_nova_${LODS[i]}.glb`, (g) => { proto.lods[i] = collect(g, `L${i}_`, i); onReady(i); },
+    L.load(`/assets/car_nova_${LODS[i]}.glb`, async (g) => {
+      const baked = visibility && await visibility;
+      proto.lods[i] = collect(g, `L${i}_`, i, baked);
+      onReady(i);
+    },
       undefined, (e) => console.warn("NOVA lod", i, "failed to load", e));
   }
 }
@@ -222,7 +254,11 @@ function matFor(name, src, M, part = "body") {
     const orig = name.slice(5), base = matFor(orig, src, M);
     if (!M.liv) return base;
     const key = orig + "|" + part;
-    if (!M.wings.has(key)) M.wings.set(key, wingLivery(base, M.liv, pivotOf(part) || ZERO));
+    if (!M.wings.has(key)) {
+      const mat = wingLivery(base, M.liv, pivotOf(part) || ZERO);
+      M.detailWing?.(mat);
+      M.wings.set(key, mat);
+    }
     return M.wings.get(key);
   }
   if (name === "F1_Livery") return M.livery;
@@ -232,6 +268,10 @@ function matFor(name, src, M, part = "body") {
   if (name === "F1_TyreStripe") return M.stripe;
   if (name === "F1_BrakeDiscMat") return M.disc;
   if (name === "F1_RainLight") return M.rain;
+  if (name === "F1_Screen" && M.screen) return M.screen;
+  if (name === "F1_MirrorGlass" && M.mirrors) return M.mirrors;
+  if (name.startsWith("F1_LED_") && M.leds) return M.leds;
+  if (name === "DRV_Glove" && M.gloves) return M.gloves;
   if (name === "DRV_Suit") return M.suit;
   if (name === "HLM_Livery") return M.helmet;
   return src && src.name && src.name.startsWith("NOVA_") ? src : sharedMat(src);
@@ -242,10 +282,11 @@ function matFor(name, src, M, part = "body") {
  * Builds the rigged car into m.g (keeps m.label / m.shadow). Sets the fields view3d.js drives:
  * m.hi (rig root), m.body (sprung), m.wheels [{steer, spin, ring, front}] FL FR RL RR, m.brake, m.discMat.
  */
-export function buildNova(m, color, liv) {
+export function buildNova(m, color, liv, detailRig) {
   m.g.remove(...m.g.children.filter((c) => c !== m.label && c !== m.shadow));
   const M = m.mats = carMaterials(color, liv);
   const rig = new THREE.Group(); m.g.add(rig); m.hi = rig;
+  m.caster=null;
   const body = new THREE.Group(); rig.add(body); m.body = body;
   const groups = { body, tub: body, hubs: rig };
   const drs = new THREE.Group(); drs.position.copy(DRS_P); body.add(drs); groups.drs = drs;
@@ -264,19 +305,23 @@ export function buildNova(m, color, liv) {
   m.parts = groups; m.drs = drs; m.sw = sw; m.inside = null; m.tub = [];
   m.lodMeshes = [[], [], []]; m.lod = -1;
   m.discMat = M.disc; m.brake = { material: M.rain };
+  detailRig?.(m); // apply material hooks before the visibility wrapper, including for already loaded levels
   for (let i = 0; i < 3; i++) addLod(m, i);
   m.dirty = false;
 }
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
-  for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
-    const slick = name === "F1_Rubber" && part.startsWith("spin_") && PAINT.slick;
-    const mesh = new THREE.Mesh(geo, slick || matFor(name, src, m.mats, part));
+  for (const part of PARTS) for (const { geo, name, src, hub } of P[part] || []) {
+    const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
+    const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
+    const shape = m.shape && (part === "body" || part === "tub") ? m.shape(geo) : geo;
+    const mesh = new THREE.Mesh(shape, geo.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
-    if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
+    // Keep the hands on the wheel in the driver's view.
+    if (name.startsWith("HLM_")) mesh.userData.helmet = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
     mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
-    mesh.userData.part = part;
+    mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
     m.lodMeshes[i].push(mesh);
   }
   // novaLod checks streamed levels every frame, including a newly available better match.
@@ -285,20 +330,58 @@ function addLod(m, i) {
 export function novaLodArrived(cars, i) { for (const m of cars) if (m.lodMeshes) addLod(m, i); }
 
 /** Choose the level of detail from k = metres of world per half screen height at the car (best: 1 on phones). */
-export function novaLod(m, k, forceHi, hideDriver = false, best = 0) {
+export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
   let want = Math.max(best, forceHi ? 0 : k < (m.lod === 0 ? 7.5 : 6) ? 0 : k < (m.lod === 1 ? 46 : 40) ? 1 : 2);
   // fall back to whatever has streamed in
   const have = (i) => m.lodMeshes[i].length > 0;
   if (!have(want)) want = [0, 1, 2].sort((a, b) => Math.abs(a - want) - Math.abs(b - want)).find(have) ?? -1;
-  if (want === m.lod && hideDriver === m.hideDriver) return;
+  if (want === m.lod && hideHelmet === m.hideHelmet) return;
   // Three still visits invisible meshes for transforms. Keep only the active
   // level attached to the animated pivots, swapping on LOD transitions.
   if (want !== m.lod) {
     for (const mesh of m.lodMeshes[m.lod] || []) mesh.removeFromParent();
     for (const mesh of m.lodMeshes[want] || []) m.parts[mesh.userData.part].add(mesh);
   }
-  for (const mesh of m.lodMeshes[want] || []) mesh.visible = !(hideDriver && mesh.userData.driver);
-  m.lod = want; m.hideDriver = hideDriver;
+  for (const mesh of m.lodMeshes[want] || []) mesh.visible = !(hideHelmet && mesh.userData.helmet);
+  m.lod = want; m.hideHelmet = hideHelmet;
+}
+
+// A 15 cm texel in the outer shadow map cannot resolve the cockpit
+// instruments, separate wheel rims or suspension joints. Use the actual
+// flattened far silhouette in ONE depth draw, including team body shape.
+// Keep the articulated rig for close cars and pit work in the inner map.
+const casters=new WeakMap();
+const shadowOnly=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+function silhouette(parts) {
+  const key=parts.reduce((a,b)=>a.attributes.position.count>b.attributes.position.count?a:b);
+  if(!casters.has(key)) {
+    const faces=[],points=[];
+    for(const g of parts) {
+      const p=g.attributes.position,base=points.length/3;
+      for(let i=0;i<p.count;i++) points.push(p.getX(i),p.getY(i),p.getZ(i));
+      if(g.index) for(const j of g.index.array) faces.push(base+j);
+      else for(let i=0;i<p.count;i++) faces.push(base+i);
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
+    g.setIndex(faces);
+    g.computeBoundingSphere();
+    casters.set(key,g);
+  }
+  return casters.get(key);
+}
+
+export function carShadows(m,k,selected,separation) {
+  const far=m.lodMeshes[2];
+  m.smallShadow=m.lod===2 || (!selected && (separation>23 || (m.lod===1 && k>(m.smallShadow ? 5.4 : 7.2))));
+  if(far.length && !m.caster) {
+    m.caster=new THREE.Mesh(silhouette(far.map(part=>part.geometry)),shadowOnly);
+    m.caster.name="NOVA silhouette";
+    m.caster.matrixAutoUpdate=false;
+    m.caster.castShadow=true;
+    m.caster.visible=false;
+    m.g.add(m.caster);
+  }
 }
 
 const q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
@@ -315,7 +398,9 @@ export function poseNova(m, c, dt) {
   const lock = (c.brk || 0) > 0.85 && c.slide && v > 15;
   // At 300 km/h a wheel turns ~220 degrees per frame, which the eye reads as standing still or going backwards
   // (the wagon-wheel effect). Cap the step per frame so it always reads as spinning forwards, faster with speed.
-  if (!lock) m.spin = ((m.spin || 0) + Math.min(v / R_WHEEL * dt, 0.28)) % (Math.PI * 2000);
+  m.angularSpeed = lock ? 0 : v/R_WHEEL;
+  const rotation = m.angularSpeed*dt;
+  if (!lock) m.spin = ((m.spin || 0) + (m.mats.slick ? rotation : Math.min(rotation,0.28))) % (Math.PI*2000);
   for (const w of m.wheels) {
     w.spin.rotation.z = -m.spin;
     if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.k === "FL" ? aL : aR);
@@ -326,7 +411,7 @@ export function poseNova(m, c, dt) {
   m.drsS = (m.drsS || 0) + Math.max(-dt * 5, Math.min(dt * 5, drsT - (m.drsS || 0)));
   m.drs.quaternion.setFromAxisAngle(Z, DRS_MAX * m.drsS);
   // sprung mass: squat with downforce (body heave limits -15 mm .. +50 mm in the model), pitch and roll
-  const heave = -0.03 * Math.min(1, (v / 85) ** 2);
+  const heave = -0.013 * Math.min(1, (v / 85) ** 2);
   m.heave = (m.heave || 0) + (heave - (m.heave || 0)) * Math.min(1, dt * 4);
   m.body.position.y = m.heave;
 }

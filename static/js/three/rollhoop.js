@@ -1,0 +1,143 @@
+// NOVA's T-shaped recorder sits on the structural hoop behind the helmet.
+// Model the two optical centres and derive the live feeds from those same
+// positions, including heave, pitch and roll of the sprung chassis.
+import * as THREE from "three";
+import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
+
+// Seat the pod just above the airbox. Both barrels and the optics
+// use the same datum, including over suspension travel.
+const pod = new THREE.Vector3(-0.628,1.072,0);
+const lensOffset = 0.111;
+// The forward barrel occupies the left half of the transverse pod. Aim
+// it back towards the centreline about five metres beyond the airbox.
+const lensZ = reverse => reverse ? 0 : -0.107;
+const lensY = pod.y+0.011;
+const yAxis = new THREE.Vector3(0,1,0);
+
+export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
+  const direction=reverse ? -1 : 1;
+  const eye=pod.clone();
+  eye.x+=direction*lensOffset;
+  eye.y=lensY;
+  eye.z=lensZ(reverse);
+  // Frame the helmet crown and both mirrors at 16:9. Preserve most of
+  // the horizontal field on a narrower screen, limiting edge stretch.
+  const halfAngle = (reverse ? 56 : 48.7) * Math.PI/360;
+  const expand = Math.max(1,1.62/Math.max(0.6,aspect));
+  const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
+  return mountedView(body, heading, origin, up, eye,
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -3.11,-4*eye.z), fov);
+}
+
+// The eye, sightline and up vector must share the same local frame. Filtering
+// only the eye in world space makes the halo bounce against the dashboard.
+export function mountedView(body, heading, origin, up, eye, sight, fov) {
+  const rotate = vector => vector.applyQuaternion(body.quaternion).applyAxisAngle(yAxis, heading);
+  const want = rotate(eye).add(body.position.clone().applyAxisAngle(yAxis, heading)).add(origin);
+  const target = rotate(sight).add(want);
+  rotate(up.set(0, 1, 0));
+  return {want, target, fov};
+}
+
+// Round only the exposed edges of the cast housings. Both sides, optics
+// and the instrument aerials share one draw call and one geometry per cap.
+function roundedBox(width,height,depth,radius) {
+  const g=new THREE.BoxGeometry(width,height,depth,4,4,4);
+  const inner=new THREE.Vector3(width,height,depth).multiplyScalar(0.5).addScalar(-radius);
+  const min=inner.clone().negate();
+  const p=new THREE.Vector3(), c=new THREE.Vector3();
+  const {position,normal}=g.attributes;
+  for(let i=0;i<position.count;i++) {
+    p.fromBufferAttribute(position,i);
+    c.copy(p).clamp(min,inner);
+    p.sub(c).normalize();
+    normal.setXYZ(i,p.x,p.y,p.z);
+    p.multiplyScalar(radius).add(c);
+    position.setXYZ(i,p.x,p.y,p.z);
+  }
+  return g;
+}
+
+const variants=new Map();
+function components(yellow,design) {
+  const pieces=[];
+  const black=0x17191e, grey=0x4e4e50, alloy=0x8f8a84, glass=0x101626;
+  const cap=yellow ? 0xe2ef1e : 0x212228;
+  function part(g,colour,x,y,z) {
+    const count=g.attributes.position.count, tint=new THREE.Color(colour);
+    const colors=new THREE.BufferAttribute(new Float32Array(count*3),3);
+    for(let i=0;i<count;i++) colors.setXYZ(i,tint.r,tint.g,tint.b);
+    g.setAttribute("color",colors);
+    g.translate(x,y,z);
+    pieces.push(g);
+  }
+  const base=0.912;
+  const mast=pod.y-0.039-base;
+  part(roundedBox(0.19,0.037,0.112,0.013).rotateZ(0.196),black,pod.x,base,0);
+  part(roundedBox(0.106,mast,0.064,0.017),black,pod.x,base+mast/2,0);
+  part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.077,0);
+  // A thin carbon fin grows out of the sloping engine cover. Its lower
+  // contour stays just inside the shell, including on the far mesh.
+  const fin=new THREE.Shape();
+  fin.moveTo(-0.616,0.967);
+  fin.quadraticCurveTo(-1.15,0.938,-2.04+design.sweep,design.tip);
+  fin.lineTo(-2.065,0.54);
+  fin.lineTo(-2.065,0.501);
+  fin.lineTo(-1.48,0.638);
+  fin.lineTo(-0.616,0.859);
+  fin.closePath();
+  const blade=new THREE.ExtrudeGeometry(fin,{
+    depth:0.006,bevelThickness:0.002,bevelSize:0.002,bevelSegments:1,curveSegments:6,
+  });
+  part(mergeVertices(blade),0x252730,0,0,-0.003);
+  blade.dispose();
+  part(roundedBox(0.194,0.058,0.314,0.014),black,pod.x,pod.y-0.016,0);
+  part(roundedBox(0.196,0.046,0.318,0.016),cap,pod.x,pod.y+0.027,0);
+  for(const s of [-1,1]) {
+    const end=pod.x+s*lensOffset, z=lensZ(s<0);
+    part(new THREE.CylinderGeometry(0.034,0.036,0.026,16).rotateZ(Math.PI/2),
+      black,end-s*0.011,lensY,z);
+    part(new THREE.CylinderGeometry(0.023,0.023,0.006,16).rotateZ(Math.PI/2),
+      glass,end+s*0.004,lensY,z);
+    part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.158*s);
+    for(const dx of [-0.062,0.062]) {
+      part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
+    }
+    // Mirror fairing, two bridges over the air gap and the trailing
+    // adjusters on the glass. Vary the incidence with the sidepod.
+    const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);
+    mirror(roundedBox(0.091,0.009,0.192,0.004).rotateZ(-design.rake),black,0.468,0.794,0.55*s);
+    for (const z of [0.483,0.617]) {
+      mirror(new THREE.BoxGeometry(0.031,0.026,0.005),grey,0.466,0.783,z*s);
+      mirror(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
+    }
+    mirror(roundedBox(0.072,0.041,0.005,0.002).rotateZ(-design.rake),black,0.471,0.778,0.64*s);
+    mirror(roundedBox(0.08,0.01,0.193,0.004).rotateZ(0.14),black,0.469,0.707,0.55*s);
+  }
+  // Thin whips sit on the sloping nose. Place the short probe off-axis
+  // so the air path through it clears the radio antenna's base.
+  for(const [x,y,z,h] of [[0.89,0.664,0.048,0.19],[1.037,0.626,-0.055,0.119]]) {
+    part(new THREE.CylinderGeometry(0.014,0.022,0.031,10),black,x,y,z);
+    part(new THREE.CylinderGeometry(0.0021,0.0035,h,6),grey,x,y+h/2,z);
+    part(new THREE.CylinderGeometry(0.005,0.005,0.012,7),black,x,y+h,z);
+  }
+  // Pressure probe with a forward-facing opening and an insulated shank.
+  part(new THREE.CylinderGeometry(0.004,0.008,0.092,8),grey,1.225,0.621,0);
+  part(new THREE.CylinderGeometry(0.0054,0.0054,0.065,8).rotateZ(Math.PI/2),alloy,1.254,0.666,0);
+  const geo=mergeGeometries(pieces);
+  for (const g of pieces) g.dispose();
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.43,metalness:0.24});
+  const hardware=new THREE.Mesh(geo,mat);
+  hardware.name="Camera pod and probes";
+  hardware.castShadow=hardware.receiveShadow=true;
+  return hardware;
+}
+
+export function instrumentPod(car,design=bodyDesign(car)) {
+  const yellow = !!((car.num ?? car.slot ?? 0) & 1);
+  if(!variants.has(design)) variants.set(design,new Map());
+  const caps=variants.get(design);
+  if(!caps.has(yellow)) caps.set(yellow,components(yellow,design));
+  return caps.get(yellow).clone();
+}

@@ -7,7 +7,7 @@ function preloadDependencies() {
   if (!import.meta.resolve) return;
   const addon = path => import.meta.resolve("three/addons/" + path);
   for (const name of ["postprocessing/Pass", "postprocessing/MaskPass", "math/SimplexNoise",
-    "shaders/SMAAShader", "shaders/OutputShader", "shaders/LuminosityHighPassShader",
+    "shaders/OutputShader", "shaders/LuminosityHighPassShader",
     "shaders/GTAOShader", "shaders/PoissonDenoiseShader"]) {
     document.head.append(Object.assign(document.createElement("link"), {
       rel: "modulepreload", href: addon(name + ".js"),

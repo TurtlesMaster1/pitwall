@@ -136,7 +136,7 @@ export function asphaltTextures(N = 1024) {
 }
 
 // Gravel trap: rounded stones in tan / grey / white / brown, each with a dark contact edge.
-export const GRAVEL_TILE = 2.0;
+export const GRAVEL_TILE = 1.08;
 export function gravelTextures(N = 512) {
   const R = rng(33), c = mk(N), x = c.getContext("2d", { willReadFrequently: true });
   x.fillStyle = "rgb(88,78,64)"; x.fillRect(0, 0, N, N);
@@ -364,7 +364,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -392,10 +392,12 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
       if (clearOf(qx, qy, W + 14)) pts.push([qx, qy]);
     }
   }
-  const CH = span / 4, chunks = new Map();
+  // Keep a camera skimming the edge of the forest from submitting
+  // hundreds of detailed trees behind it or beyond the far shadow map.
+  const CH = Math.min(290,span / 4), chunks = new Map();
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-  const near = [], variant = rng(567);
+  const near = [], variant = rng(567), undergrowth = rng(781);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
@@ -406,13 +408,21 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
       const mat = kind ? matConif : matBroad;
       const hi = new THREE.InstancedMesh(hiG, mat, arr.length), lo = new THREE.InstancedMesh(loG, mat, arr.length);
       const tr = new THREE.InstancedMesh(model ? model.wood : trunkG, barkMat, arr.length);
+      const stem = model?.stem && new THREE.InstancedMesh(model.stem,barkMat,arr.length);
+      if(stem) stem.instanceMatrix=tr.instanceMatrix;
       arr.forEach(([x, y], i) => {
         const s = kind ? 7 + R() * 9 : 6 + R() * 8, trunkH = kind ? s * 0.2 : s * (0.24 + R() * 0.16), rot = R() * Math.PI * 2;
         q.setFromAxisAngle(up, rot);
         const sy = kind ? s * 1.55 : s * 0.92, sxz = kind ? s * 0.78 : s * (0.9 + R() * 0.25);
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
-          m4.compose(ps.set(x, 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+          m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+          crowns?.push(x,y,Math.max(2.6,width*(kind ? 0.28 : 0.47)),height+ps.y);
+          // Lean the trunk and both crown levels together. Groups exposed
+          // to the same wind lean in a similar direction, to varying degrees.
+          const lean=kind ? 0.039 : 0.096;
+          m4.elements[4]+=lean*height*(0.36+0.74*Math.sin(x*0.13-y*0.18));
+          m4.elements[6]+=lean*height*Math.cos(y*0.21+x*0.09);
         } else m4.compose(ps.set(x, trunkH * (kind ? 0.5 : 0.75), -y), q, sc.set(sxz, sy, sxz));
         hi.setMatrixAt(i, m4); lo.setMatrixAt(i, m4);
         if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
@@ -427,16 +437,66 @@ export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, 
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
       hi.castShadow = lo.castShadow = tr.castShadow = true; hi.receiveShadow = lo.receiveShadow = true; tr.receiveShadow = true;
       hi.userData.noAO = lo.userData.noAO = true;   // the AO pre-pass draws cards as solid quads; leave foliage out of it
+      // Shorter, broader trees occupy the light gaps at the edge of
+      // each grove. Batch them with sparse crowns to keep the cost low.
+      let shrubs;
+      if (models && !kind && arr.length>=3) {
+        const count=Math.ceil(arr.length*(mobile?0.39:0.77));
+        shrubs=new THREE.InstancedMesh(loG,mat,count);
+        for(let i=0;i<count;i++) {
+          const [x,y]=arr[Math.floor(i*arr.length/count)];
+          const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
+          q.setFromAxisAngle(up,undergrowth()*6.28);
+          const ground=elevation?.(x,y) || 0;
+          m4.compose(ps.set(x+undergrowth()*7-3.5,ground-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          shrubs.setMatrixAt(i,m4);
+          shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
+        }
+        shrubs.receiveShadow=true;
+        shrubs.computeBoundingSphere();
+        shrubs.userData.noAO=true;
+        scene.add(shrubs);
+      }
       hi.userData.treeKind = kind;   // 0 broadleaf, 1 conifer: festive.js hangs lights on these
       scene.add(hi, lo, tr);
-      near.push({ hi, lo, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
+      if(stem) {
+        stem.boundingSphere=tr.boundingSphere;
+        stem.castShadow=stem.receiveShadow=true;
+        scene.add(stem);
+      }
+      near.push({ hi, lo, tr, stem, shrubs, model, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });
   }
-  const NEAR = 190;
-  const update = (camPos) => {
-    for (const t of near) { const isNear = t.c.distanceTo(camPos) - t.r < NEAR; t.hi.visible = isNear; t.lo.visible = !isNear; }
+  const secondary = active=>{
+    const horizon=active && scene.fog?.isFogExp2 ? 2.2/scene.fog.density : Infinity;
+    for(const t of near) {
+      const high=t.close && !active;
+      const visible=!active || t.distance<horizon;
+      t.hi.visible=high;
+      t.lo.visible=!high && visible;
+      t.tr.visible=t.stem?high:visible;
+      if(t.stem) t.stem.visible=t.lo.visible;
+      const proxy=t.model?.reflected;
+      if(proxy) {
+        t.lo.geometry=active ? proxy.crown : t.model.far;
+        (t.stem || t.tr).geometry=active ? proxy.trunk : t.model.stem || t.model.wood;
+        if(t.shrubs) {
+          t.shrubs.geometry=t.lo.geometry;
+          t.shrubs.visible=visible;
+        }
+      }
+    }
   };
-  return { update, count: pts.length };
+  const update = (camPos, focal=1200) => {
+    // A telephoto lens resolves more detail at the same distance.
+    const reach=THREE.MathUtils.clamp(focal/7.8,104,270);
+    for(const t of near) {
+      t.distance=t.c.distanceTo(camPos)-t.r;
+      t.close=t.distance < reach*(t.close?1.1:1);
+    }
+    secondary(false);
+  };
+  return { update, secondary, count: pts.length };
 }
 
 // ---------------------------------------------------------- ground materials (world-space sampled: no visible tiling)
@@ -448,6 +508,9 @@ float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a 
 const f1 = (v) => v.toFixed(3);
 function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
+  // The generated normal is a shader uniform, so the circuit's material
+  // texture sweep cannot see it. Each ground surface owns its own normal.
+  mat.addEventListener("dispose",()=>normal.dispose());
   // three reuses one compiled program for every material whose onBeforeCompile *text* is the same, and the text of this
   // arrow function never changes (only the values it interpolates do). Without a key of its own, grass, asphalt and gravel
   // all ran whichever of them was compiled first. Materials with identical code still share, because the key is the code.
@@ -474,13 +537,19 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
         vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
         float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
         vec3 g = mix(ga, gb, blendStone);
-        vec3 rb = ${rubber ? "texture2D(rubber, vUvR).rgb" : "vec3(0.0)"};
+        vec4 rb = ${rubber ? "texture2D(rubber, vUvR)" : "vec4(0.0)"};
         ${albedo}
         diffuseColor.rgb *= g;`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + rough)
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + post)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-        { vec3 nm = texture2D(nrmTex, p1).xyz * 2.0 - 1.0;
+        { // The height and colour maps must sample exactly the same stones.
+          // A canvas has its origin at the top. Rotate the second gradient
+          // back into world XZ before blending the two sets of slopes.
+          vec2 nm = (texture2D(nrmTex, fineUv).xy * 2.0 - 1.0)*vec2(1.0,-1.0);
+          ${rubber?.isDataTexture ? `
+          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0)*vec2(1.0,-1.0);
+          nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
           vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
@@ -522,16 +591,33 @@ vec3 grassWorn(vec3 g, float wear, vec2 wp) {
 vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
   float meadow = smoothstep(0.38, 0.71, vn(wp * 0.014) + 0.18 * (vn(wp * 0.091) - 0.5));
   g *= mix(vec3(1.0), mix(vec3(0.72, 0.87, 0.92), vec3(1.38, 1.06, 0.78), meadow), 1.0 - tk.z);
-  return grassWorn(g, tk.y, wp);
+  #ifdef GRASS_CLUMPS
+    // Connected patches of damp and sun-bleached grass continue under
+    // the blades, across the mowing passes and into the distant field.
+    float sod=vn(wp*0.058+0.25*vn(wp*0.23))+0.21*(vn(wp*0.49)-0.5);
+    float dry=smoothstep(0.42,0.88,sod);
+    g*=mix(vec3(0.69,0.849,0.94),vec3(1.09,0.866,0.646),dry);
+    g*=1.0+0.084*tk.x;
+    return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
+  #else
+    return grassWorn(g, tk.y, wp);
+  #endif
+}
+float tussocks(vec2 wp, float dcam) {
+  #ifdef GRASS_CLUMPS
+    float nd=1.0-smoothstep(11.0,86.0,dcam);
+    return 1.0+nd*((vn(wp*8.0+3.0)-0.5)*0.231+(vn(wp*2.6+7.0)-0.5)*0.25);
+  #else
+    float nd=1.0-smoothstep(25.0,140.0,dcam);
+    return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
+  #endif
 }
 vec3 grassMacro(vec2 wp, float dcam) {
   vec3 g = vec3(1.0);
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
-  float nd = 1.0 - smoothstep(25.0, 140.0, dcam);
-  float t1 = vn(wp * 26.0), t2 = vn(wp * 8.0 + 3.0), t3 = vn(wp * 2.6 + 7.0);
-  g *= 1.0 + nd * ((t1 - 0.5) * 0.46 + (t2 - 0.5) * 0.5 + (t3 - 0.5) * 0.4);
+  g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
@@ -541,8 +627,7 @@ float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += 
 vec3 grassMacroLite(vec2 wp, float dcam) {
   vec3 g = vec3(1.0);
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
-  float nd = 1.0 - smoothstep(25.0, 140.0, dcam);
-  g *= 1.0 + nd * ((vn(wp * 26.0) - 0.5) * 0.46 + (vn(wp * 8.0 + 3.0) - 0.5) * 0.5 + (vn(wp * 2.6 + 7.0) - 0.5) * 0.4);
+  g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x;
@@ -577,25 +662,28 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } 
   u.uTF.value = tex; u.uTFbox.value.set(x0, z0, size, size); u.uTFedge.value = edge;
   return tex;
 }
-export function grassMaterial() {
+export function grassMaterial(night = false) {
   const { map, normal, mean } = grassTextures();
-  const bladeU = { value: 0 };   // 1 once the blade field exists: the ground under it is then the dark undergrowth
-  const centerU = { value: new THREE.Vector3() };
-  const maskU = { value: null }, maskCU = { value: new THREE.Vector3(1e9, 1e9, 112) };   // the blades' cover mask, so only ground that has blades on it darkens
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, tile: GRASS_TILE, bumpNear: 1.1, bumpFar: 0.0,
-    uniforms: { uBlade: bladeU, uCenter: centerU, uMaskG: maskU, uMaskCG: maskCU, ...tfU }, defs: "\nuniform float uBlade; uniform sampler2D uMaskG; uniform vec3 uMaskCG, uCenter;" + GRASS_MACRO,
+    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
+    uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
       g *= grassMacro(wp, dcam);
-      float under = uBlade * (1.0 - smoothstep(9.0, 24.0, length(wp - uCenter.xz)));
-      if (under > 0.0) {
-        vec2 mq = vec2((wp.x - uMaskCG.x) / uMaskCG.z + 0.5, 0.5 - (wp.y - uMaskCG.y) / uMaskCG.z);
-        float cov = (mq.x < 0.0 || mq.x > 1.0 || mq.y < 0.0 || mq.y > 1.0) ? 1.0 : textureLod(uMaskG, mq, 0.0).r;
-        g *= mix(1.0, 0.6, under * vergeHeight(cov));
-      }`,
+      // Self-shadowing belongs to the turf, never a dark disc moving
+      // with the subject. Track the same clumps as the blade shader.
+      vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
+      float tufts = vn(wp*1.27)*0.64+vn(wp*5.67)*0.36;
+      float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
+      float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
+      #ifdef GRASS_CLUMPS
+        g *= 0.907 + (tufts-0.5)*0.193 + detail*(wisps-0.5)*0.257;
+      #else
+        g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
+      #endif`,
   });
-  m.userData.mean = mean; m.userData.bladeU = bladeU; m.userData.centerU = centerU; m.userData.maskU = maskU; m.userData.maskCU = maskCU; m.userData.tfU = tfU;
+  if (night) m.defines.GRASS_CLUMPS = 1;
+  m.userData.mean = mean; m.userData.tfU = tfU;
   return m;
 }
 // What a real circuit surface has that a tiling texture cannot: it was laid in passes (a joint between lanes, staggered
@@ -665,24 +753,44 @@ export function puddleAt(x, z, wet, offLine = 0.5, matchShader = false) {
 export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 1024, reflection } = {}) {
   const { map, normal } = asphaltTextures(size);
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
+  const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex, bumpScale: "(1.0 - 0.7 * puddle)", tile2: 1.37,   // the second, rotated layer of the anti-tiling blend: nearly the same scale, so stones stay stones (grass can afford a coarse one)
+    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
+    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
     uniforms: { uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
     defs: ASPHALT_DEFS + (reflection?.defs || ""),
     albedo: `
-      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.95, 1.05, fbm(wp * 0.3));
+      // Mottling between the size of individual stones and whole paving
+      // passes remains readable under a short shutter at racing speed.
+      float mixGrade = vn(wp*2.75+vn(wp*0.81));
+      ${paving ? `
+      // Fresh binder hides the chips. Traffic polishes the wheel tracks
+      // while the edges retain more pale aggregate and an open texture.
+      float age=rb.a;
+      float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
+      float aggregate=clamp(0.48+0.37*age-0.36*polish+0.17*(mixGrade-0.5),0.22,0.94);
+      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
+      ` : ""}
+      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
+      g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
-      float lf = (lat + 7.5) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));                    // four paving passes, each a touch different
+      float wander=vn(vec2(sTr*0.14,2.5))-0.5;
+      float lf = (lat + 7.5 + 0.055*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
       g *= 1.0 + (lh - 0.5) * 0.07;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
       seam = 1.0 - smoothstep(0.0, max(0.02, fwidth(lat) * 1.2), jd);
-      float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;   // cross joints, staggered pass to pass
+      ${paving ? `
+      float lay=vn(vec2(sTr*0.012,lat*1.64+0.19*wander));
+      float streak=vn(vec2(sTr*0.075,lat*6.41+0.32*wander));
+      g*=1.0+0.105*(lay-0.5)+0.071*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      ` : `
+      float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.08;
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);`}
       float sec = floor(sTr / 70.0);                                                              // a repair patch in about one 70 m section in five
       if (h21(vec2(sec, 9.1)) > 0.8) {
         float pc = mix(-5.5, 5.5, h21(vec2(sec, 2.2))), pa = mix(0.7, 2.2, h21(vec2(sec, 4.4)));
@@ -693,22 +801,32 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       }
       g *= 1.0 - 0.17 * rpatch;
       edgeZ = smoothstep(5.2, 7.2, abs(lat));                                                     // dust blown to the edges
-      // resurfacing: the lap was relaid a section at a time over the years, so it changes tone (newer = darker and
-      // bluer, older = paler and browner) at a joint straight across the track every few hundred metres
+      ${paving ? `
+      g*=mix(0.82,1.14,age)*mix(vec3(0.95,0.975,1.08),vec3(1.058,1.0,0.927),age);
+      ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
       g *= mix(0.86, 1.13, age) * mix(vec3(0.96, 0.98, 1.04), vec3(1.04, 1.0, 0.94), age);
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);`}
       ` : `
       g *= mix(0.84, 1.1, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
       g = mix(g, g * vec3(1.1, 1.04, 0.92), 0.5 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
       g *= 1.0 - 0.24 * seam * (1.0 - smoothstep(12.0, 40.0, dcam));
       float rr = rb.r * mix(0.82, 1.12, vn(wp * 2.6));                                            // the telemetry racing line, never a clean stripe
       ${lanes ? "rr *= mix(0.62, 1.3, vn(vec2(sTr * 0.06, lat * 3.2))) * mix(0.85, 1.15, vn(vec2(sTr * 0.5, lat * 9.0)));   // laid down by tyres: streaks along the direction of travel" : ""}
-      g *= 1.0 - 0.56 * rr - 0.4 * rb.g;
+      // Resolve individual streaks only while a pixel is narrower than
+      // a tyre. Use the recorded brake marks as the centre of each wash.
+      float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
+      float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
+      float scuff=rb.g*(0.62+0.55*treadFade*(drag-0.5));
+      float stain=rb.b*smoothstep(0.08,0.63,mixGrade+0.3*drag);
+      g *= mix(vec3(1.0),vec3(0.37,0.34,0.32),stain);
+      float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
+      g *= 1.0+0.06*bleed-0.081*scuff;
+      g *= max(0.16,1.0-0.62*rr-scuff);
       float offLine = 1.0 - clamp(rb.r * 2.0 + rb.g, 0.0, 1.0);
       g = mix(g, g * vec3(1.2, 1.14, 1.05), edgeZ * offLine * mix(0.5, 1.0, fbm(wp * 0.4 + 7.0)));   // dust and grit, warmer than the stone
       float marb = smoothstep(0.80, 0.93, vn(wp * 38.0)) * smoothstep(0.4, 0.8, fbm(wp * 0.8)) * offLine * (0.25 + 0.75 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.5 * marb * (1.0 - smoothstep(5.0, 16.0, dcam));
+      g *= 1.0 - 0.67 * marb * (1.0 - smoothstep(8.0, 23.0, dcam));
       float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
       g *= 1.0 - 0.6 * ck;
       // Wetness raises the waterline in fixed depressions. As the surface
@@ -723,17 +841,42 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, size = 10
       float bank = smoothstep(-0.043, 0.0, basin - waterline) * (1.0 - puddle)
         * smoothstep(0.08, 0.35, uWetA);
       g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
-    rough: `roughnessFactor *= (1.0 - 0.3 * rb.r) * mix(0.9, 1.08, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);`,
+    rough: `roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
+      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);
+      ${paving ? "roughnessFactor*=mix(0.80,1.056,age)*(1.0-0.11*polish-0.145*seam+0.07*(lay-0.5));" : ""}`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
-export function gravelMaterial() {
+export function gravelMaterial(outer = 0, wet) {
   const { map, normal } = gravelTextures();
   return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, tile: GRAVEL_TILE, bumpNear: 1.6, bumpFar: 0.0,
-    albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
+    normal, tile: GRAVEL_TILE, tile2: 1.41, bumpNear: 1.18, bumpFar: 0.0,
+    ...(outer ? {
+      defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
+      // The UVs are in six metre units along and across the run-off.
+      // Drag marks follow the bend. Fade fine ridges before they alias.
+      albedo: `
+        float width = abs(vMapUv.y)*6.0;
+        float verge = ${f1(outer)}-width;
+        float rake = verge+0.21*vn(wp*0.17)+0.025*vn(wp*1.5);
+        float ridge = cos(rake*47.0)*(1.0-smoothstep(0.018,0.1,fwidth(rake)));
+        float rut = abs(abs(fract(rake/3.3)-0.5)-0.27);
+        float tracks = 1.0-smoothstep(0.023,0.065,rut);
+        float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
+        float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
+        g *= mix(vec3(0.87,0.84,0.83),vec3(0.39,0.34,0.32),soaked);
+        float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
+        float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
+        float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
+        g *= (0.96+0.115*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        g *= 0.78+0.29*patches;
+      `,
+      rough: "roughnessFactor -= 0.41 * soaked;",
+      bumpFar: 0.37,
+    } : {
+      albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
+    }),
   });
 }
 
@@ -767,19 +910,32 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
   vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
   float hd = length(rel);
-  float keep = smoothstep(uFadeIn.x, uFadeIn.y, hd) * (1.0 - smoothstep(uFadeOut.x, uFadeOut.y, hd));
+  // Stagger the transition in world space and smoothly retract each tip.
+  // A hard random threshold makes the lattice edge boil in tracking shots.
+  float phase = 0.43*hE + 0.29*hash11(floor(aInst.x)*57.0+floor(aInst.y));
+  float entering = (hd-uFadeIn.x)/(uFadeIn.y-uFadeIn.x);
+  float leaving = (uFadeOut.y-hd)/(uFadeOut.y-uFadeOut.x);
+  float keep = smoothstep(phase,phase+0.28,min(entering,leaving));
   vec2 bxz = uCenter.xz + rel;
   // When the lens is far away, the ring centre and camera are different.
   // Cull in camera space, with room for the tips to bend into the frame.
   vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
-  bool vis = hE < keep && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
+  bool vis = keep > 0.001 && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
     float cov = (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
     float shrink = vergeHeight(cov);
     if (shrink > 0.04) {
       float hA = hash11(aInst.z * 971.0), hB = hash11(aInst.z * 971.0 + 17.3), hC = hash11(aInst.w * 733.0 + 3.7), hD = hash11(aInst.w * 733.0 + 41.1);
-      float bw = mix(0.036, 0.062, hB) * uSize.x, bh = mix(0.14, 0.34, hA) * uSize.y * shrink;
+      float bw = mix(0.036, 0.062, hB) * uSize.x * keep, bh = mix(0.14, 0.34, hA) * uSize.y * shrink * (0.27+0.73*keep);
+      #ifdef GRASS_CLUMPS
+        float patchHeight = vn(bxz*1.27)*0.64+vn(bxz*5.67)*0.36;
+        // Mown verges have short blades, scattered clumps and the
+        // occasional uncut stalk. Taper the strip closest to the paint.
+        float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
+        bh *= (0.68+0.44*patchHeight+0.29*uncut)*(1.0-0.35*smoothstep(0.045,0.36,cov));
+        bw *= 0.82+0.27*hD;
+      #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
@@ -801,7 +957,7 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
-      vGcol = uMean * grassMacroLite(bxz, hd) * mix(uGain.x, uGain.y, smoothstep(6.0, 44.0, hd));
+      vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
     }
   }
 }
@@ -820,13 +976,18 @@ function bladeShape(seg) {
 }
 // The vertex shader has to run for every vertex of every submitted instance just to find out it is off-screen, so the
 // lattice is cut into TILES x TILES draws and update() submits only the tiles that can be seen.
-const TILES = 4;
-function bladeTiles(shape, S, rho, density, seed) {
+function bladeTiles(shape, S, rho, density, seed, TILES) {
   const R = rng(seed), n = Math.ceil(Math.sqrt(rho * density) * S / TILES) * TILES, cell = S / n, per = n / TILES, out = [];
   for (let ty = 0; ty < TILES; ty++) for (let tx = 0; tx < TILES; tx++) {
-    // a jittered grid: even coverage with no bald spots or clumps, which uniform random points would give
+    // Jitter beyond the cell edges so clumps straddle adjacent rows.
+    // This remains deterministic as the lattice wraps past the camera.
     const a = new Float32Array(per * per * 4);
-    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) { const k = (j * per + i) * 4; a[k] = (tx * per + i + R()) * cell; a[k + 1] = (ty * per + j + R()) * cell; a[k + 2] = R(); a[k + 3] = R(); }
+    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
+      const k = (j * per + i) * 4;
+      a[k] = (tx * per + i + 1.56*R() - 0.28) * cell;
+      a[k + 1] = (ty * per + j + 1.56*R() - 0.28) * cell;
+      a[k + 2] = R(); a[k + 3] = R();
+    }
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute("position", shape.pos); g.setIndex(shape.index);
     g.setAttribute("aInst", new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = per * per;
@@ -837,14 +998,58 @@ function bladeTiles(shape, S, rho, density, seed) {
 const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/m2. w/h: blade size multipliers (coverage stays constant as the blades thin out)
   // Fine shoots between the larger blades in the foreground of onboard shots.
   { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
-  { S: 40, rho: 150, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [11, 17.5], seed: 101 },
-  { S: 96, rho: 28, seg: 2, w: 2.1, h: 1.35, fadeIn: [8.5, 17.5], fadeOut: [30, 44], seed: 202 },
+  { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
+  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202 },
+  // Single-triangle tufts carry the silhouette beyond the detailed blades.
+  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
 ];
-const MASK_N = 1024, MASK_SIZE = 112;
-export function buildGrass({ scene, renderer, cover, time, density = 1, ground, width = 1, height = 1 }) {
+const MASK_N = 1024, MASK_SIZE = 176;
+// A cheap conservative test before submitting tens of thousands of blades.
+// Rasterise just the asphalt strips once. A summed area table answers
+// "is this ENTIRE tile paved?" with four reads. Edge pixels and mixed tiles
+// still use the exact per-blade GPU cover mask.
+function pavedArea(roads) {
+  if (!roads?.length) return null;
+  const bounds=new THREE.Box3();
+  for (const road of roads) bounds.expandByObject(road);
+  const {min,max}=bounds;
+  const scale=Math.min(1,2048/Math.max(1,max.x-min.x,max.z-min.z));
+  const w=Math.ceil((max.x-min.x)*scale), h=Math.ceil((max.z-min.z)*scale);
+  if(!w || !h) return null;
+  const canvas=document.createElement("canvas");
+  canvas.width=w; canvas.height=h;
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(scale,0,0,scale,-min.x*scale,-min.z*scale);
+  for(const road of roads) {
+    // strip() and the pit road both store consecutive left/right pairs.
+    const p=road.geometry.attributes.position;
+    ctx.beginPath();
+    for(let i=0;i<p.count;i+=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=p.count-1;i>=0;i-=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    ctx.closePath();
+    ctx.fill("evenodd");
+  }
+  const data=ctx.getImageData(0,0,w,h).data, stride=w+1;
+  const sum=new Uint32Array(stride*(h+1));
+  for(let y=1;y<=h;y++) {
+    let row=0;
+    for(let x=1;x<=w;x++) {
+      if(data[((y-1)*w+x)*4-1]!==255) row++;
+      sum[y*stride+x]=sum[(y-1)*stride+x]+row;
+    }
+  }
+  return (lo,hi)=>{
+    const x0=Math.floor((lo.x-min.x)*scale), z0=Math.floor((lo.z-min.z)*scale);
+    const x1=Math.ceil((hi.x-min.x)*scale), z1=Math.ceil((hi.z-min.z)*scale);
+    return x0>=0 && z0>=0 && x1<=w && z1<=h &&
+      sum[z1*stride+x1]-sum[z0*stride+x1]===sum[z1*stride+x0]-sum[z0*stride+x0];
+  };
+}
+
+export function buildGrass({ scene, renderer, cover, roads, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
   const U = {
-    uCenter: ground.userData.centerU, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
-    uMask: ground.userData.maskU, uMaskC: ground.userData.maskCU, ...ground.userData.tfU,
+    uCenter: { value:new THREE.Vector3() }, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
+    uMask: {value:null}, uMaskC: {value:new THREE.Vector3()}, ...ground.userData.tfU,
     uWindDir: { value: new THREE.Vector2(0.8, 0.6) }, uWind: { value: 0.55 },
     uMean: { value: new THREE.Vector3(...ground.userData.mean) }, uGain: { value: new THREE.Vector2(1.46, 1.9) }, uWet: { value: 0 },
   };
@@ -885,9 +1090,12 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
   }
   // --- the blades
   const group = new THREE.Group(); group.name = "grass"; group.userData.noAO = true;
+  const paved=pavedArea(roads);
+  const TILES=roads ? 8 : 4;
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
+    if (clumps) mat.defines.GRASS_CLUMPS = 1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
@@ -902,14 +1110,18 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
         .replace("#include <common>", "#include <common>\n" + BLADE_FRAG_DEFS)
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
-            vec3 c = vGcol * mix(vec3(0.6, 0.66, 0.52), vec3(1.06, 1.08, 0.9), tt) * (0.86 + 0.28 * vRnd);   // dark in the thatch, sunlit at the tip
+            #ifdef GRASS_CLUMPS
+              vec3 c=vGcol*mix(vec3(0.778,0.801,0.745),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+            #else
+              vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
+            #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
           vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + 0.35 * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
-          reflectedLight.indirectDiffuse *= mix(0.45, 1.0, smoothstep(0.0, 0.7, vBH));   // sky light barely reaches the base of the sward
+          reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
           #if NUM_DIR_LIGHTS > 0
           { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
             float sh = 1.0;
@@ -919,7 +1131,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed)) {
+    for (const t of bladeTiles(bladeShape(r.seg), r.S, r.rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -927,7 +1139,6 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
     }
   }
   scene.add(group);
-  ground.userData.bladeU.value = 1;
   const mc = { x: 1e9, z: 1e9 }, _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
   let shown = 0;
   function update(camera, focus, heading) {
@@ -950,7 +1161,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
         if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
         _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 0.8, cp.z + z + half + 0.5);
-        if (_fr.intersectsBox(_box.set(_lo, _hi))) { vis = true; break; }
+        if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;
     }
@@ -968,11 +1179,12 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground, 
 // difference, so a tracking shot streaks the verge and the barrier. The camera's own pan would also smear the car it is
 // following (which is sharp in a real panned photograph), so a screen-space ellipse around the followed car is exempt.
 // Hyper combines lens focus with the shutter samples and reads the scene depth directly.
-export function makeMotionBlur(lens = false) {
+export function makeMotionBlur(lens = false, motion) {
   return new ShaderPass({
-    defines: lens ? { LENS: 1 } : {},
+    defines: motion ? { LENS: 1, MAX_EXPOSURE_TAPS: motion.maxTaps } : lens ? { LENS: 1 } : {},
     uniforms: {
       aperture: { value: new THREE.Vector2() },
+      tripod: { value: false },
       tDiffuse: { value: null }, tDepth: { value: null },
       invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() },
       cameraNear: { value: 0.1 }, cameraFar: { value: 9000 }, strength: { value: 0.7 }, maxLen: { value: 0.045 }, jitter: { value: 0 },
@@ -980,13 +1192,17 @@ export function makeMotionBlur(lens = false) {
     },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
+      ${motion?.glsl || ""}
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
       uniform vec2 carUv, carR, aperture; varying vec2 vUv;
+      uniform bool tripod;
+      ${motion?.shutter || ""}
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
       float linearDepth(float z){ float ndc = z * 2.0 - 1.0; return (2.0 * cameraNear * cameraFar) / (cameraFar + cameraNear - ndc * (cameraFar - cameraNear)); }
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + jitter) * 43758.5453); }
       void main(){
         vec4 c = texture2D(tDiffuse, vUv);
+        ${motion ? "bool car = c.a < 0.0; c.a = 1.0;" : ""}
         #ifdef LENS
           float z = texture2D(tDepth, vUv).r;
           float depth = linearDepth(z);
@@ -997,20 +1213,27 @@ export function makeMotionBlur(lens = false) {
           float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
         #endif
         vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
-        vec4 pc = prevVP * world; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
+        vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
         vec2 v = (vUv - prevUv) * strength;
-        if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
+        ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));
           v *= 1.0 - inside * zm;
-        }
+        }`}
         float len = length(v);
+        #ifdef MAX_EXPOSURE_TAPS
+          vec2 origin = refractTrack(depth, world.xyz);
+          if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
+        #endif
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
         #else
           if (len < 0.0003) { gl_FragColor = c; return; }
         #endif
         if (len > maxLen) v *= maxLen / len;
+        #ifdef MAX_EXPOSURE_TAPS
+        gl_FragColor = vec4(expose(origin, c.rgb, car, depth, v, disk), 1.0);
+        #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;
         for (int i = 1; i <= 10; i++) {
@@ -1021,12 +1244,16 @@ export function makeMotionBlur(lens = false) {
             // edge to keep the car's silhouette from bleeding into the background.
             float angle = float(i) * 2.39996;
             uv += disk * sqrt(float(i) * 0.1) * vec2(cos(angle), sin(angle));
+          #endif
+          vec4 tap = texture2D(tDiffuse,uv);
+          #ifdef LENS
             float sampleZ = linearDepth(texture2D(tDepth, uv).r);
             if (sampleZ < depth * 0.92 - 0.5) continue;
           #endif
-          acc += texture2D(tDiffuse, uv).rgb; wsum += 1.0;
+          acc += tap.rgb; wsum += 1.0;
         }
         gl_FragColor = vec4(acc / wsum, c.a);
+        #endif
       }`,
   });
 }

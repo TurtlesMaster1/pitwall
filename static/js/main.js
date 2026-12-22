@@ -107,8 +107,11 @@ function paintRaceBar() {
   }
   if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
   if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
-  if (ph === "race") parts.push(`<div><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
-  else {
+  if (ph === "race") {
+    const circuit = s.track_name || S.track?.name || (r.type && cap(r.type));
+    if (circuit) parts.push(`<div class="racebar__circuit"><b>${esc(circuit)}</b></div>`);
+    parts.push(`<div class="racebar__lap"><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
+  } else {
     const far = !r.next || r.next.quali_at - now > 2 * 3600;   // "Overnight" only when racing is hours away
     parts.push(`<div><span class="big">${ph === "quali" ? "Qualifying" : ph === "grid" ? "Grid" : ph === "results" ? "Results" : ph === "overnight" && far ? "Overnight" : ph === "break" || ph === "overnight" ? "Break" : cap(ph)}</span></div>`);
   }
@@ -120,10 +123,10 @@ function paintRaceBar() {
     parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
-    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
+    parts.push(`<div class="hide-sm racebar__other"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
   if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
-  if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);
+  if (S.sample) parts.push(`<div><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");
   raceBar.hidden = false;
   if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }

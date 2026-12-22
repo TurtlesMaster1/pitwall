@@ -1,0 +1,76 @@
+// Uniforms for the shared sun and the row of work lights over the pit lane.
+// The hyper renderer is also used outside Broadcast, where these stay off.
+import * as THREE from "three";
+import { cloudGLSL } from "./cycle.js";
+
+export const circuitLight = {
+  probeLight:{value:new THREE.Vector3()},
+  cloudPlane:{value:new THREE.Vector4()},
+  workLine:{value:new THREE.Vector4()},
+  workSize:{value:new THREE.Vector3()},
+};
+
+export function lightBoxes(boxes=[]) {
+  const a=boxes[0], b=boxes.at(-1), u=circuitLight;
+  if(!a) {
+    u.workSize.value.set(0,0,0);
+    return;
+  }
+  const span=Math.hypot(b.x-a.x,b.y-a.y);
+  const step=span>0 ? span/(boxes.length-1) : 10;
+  u.workLine.value.set(a.x,-a.y,Math.cos(a.heading),-Math.sin(a.heading));
+  u.workSize.value.set(span+step*0.5,step,0);
+}
+
+export function moveClouds(sun,angle,cover) {
+  const {x,y,z,direct,day}=sun;
+  const light=day*(1-0.48*cover), warm=sun.dusk*(1-0.62*cover);
+  circuitLight.probeLight.value.set(0.18+1.18*light+0.32*warm,0.20+1.16*light,0.26+1.06*light);
+  const altitude=Math.max(0,y)+0.105;
+  circuitLight.cloudPlane.value.set(
+    x*1.2/altitude+Math.sin(angle)*1.27,
+    z*1.68/altitude+Math.cos(angle)*1.27,
+    direct*(1-0.92*cover)*THREE.MathUtils.smoothstep(y,0.03,0.22),
+    cover
+  );
+  circuitLight.workSize.value.z=1-0.74*day*(1-0.55*cover);
+}
+
+export const circuitGLSL=`
+  ${cloudGLSL}
+  #define PITWALL_WORK_LINE
+  uniform vec4 cloudPlane, workLine;
+  uniform vec3 workSize;
+
+  float sunTransmission(vec3 p) {
+    if (cloudPlane.z<=0.001) return 1.0;
+    vec2 uv=cloudPlane.xy+p.xz*(vec2(1.2,1.68)/640.0);
+    // The two largest octaves resolve on the ground. Integrate the rest
+    // over the solar disc so fast pans don't flicker through noisy specks.
+    float thick=0.52*skyNoise(uv)+0.26*skyNoise(mat2(1.68,1.17,-1.17,1.68)*uv+vec2(13.51,7.76));
+    float shadow=smoothstep(0.41,0.65,thick+0.105*cloudPlane.w);
+    return 1.0-cloudPlane.z*0.49*shadow;
+  }
+
+  // Integrate a run of short overhead strips and a softer row inside
+  // the garages. Match the arm offsets and lamp height in paddock.js.
+  vec3 workLight(vec3 p, vec3 n) {
+    if (workSize.y<=0.0) return vec3(0.0);
+    vec2 delta=p.xz-workLine.xy;
+    vec2 right=vec2(-workLine.w,workLine.z);
+    vec2 q=vec2(dot(delta,workLine.zw),dot(delta,right));
+    float edge=min(q.x+workSize.y*0.5,workSize.x-q.x);
+    if (edge<=-2.0 || q.y < -9.0 || q.y>12.0 || p.y>=4.52) return vec3(0.0);
+    float x=q.x-workSize.y*floor(q.x/workSize.y+0.5);
+    vec2 boom=vec2((x < -0.5 ? -2.30 : 1.30)-x,clamp(q.y,-1.32,1.32)-q.y);
+    vec2 offset=workLine.zw*boom.x+right*boom.y;
+    vec3 toLight=vec3(offset.x,3.84-p.y,offset.y);
+    float reach=dot(toLight,toLight)+0.66;
+    float incidence=max(0.0,dot(n,toLight)*inversesqrt(reach));
+    float strip=(0.12+incidence)*smoothstep(-0.1,1.1,toLight.y)*10.8/(reach+2.4);
+    float bay=(0.35+0.55*max(0.0,n.y))*smoothstep(0.5,4.4,q.y)
+      *(1.0-smoothstep(9.0,11.1,q.y))*(1.0-smoothstep(3.75,4.28,abs(x)));
+    float spill=smoothstep(-9.0,-3.0,q.y)*(1.0-smoothstep(2.8,4.9,q.y));
+    return vec3(0.83,0.92,1.0)*workSize.z*smoothstep(-2.0,1.2,edge)
+      *(strip*spill+1.25*bay)*(1.0-smoothstep(4.18,4.52,p.y));
+  }`;

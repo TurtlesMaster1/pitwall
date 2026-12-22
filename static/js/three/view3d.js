@@ -4,45 +4,47 @@
 // Sim (x, y) -> three (x, 0, -y), y up; sim heading h -> rotation.y = h. Car model forward = +x.
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
-// Asphalt rubber + brake marks (assets/rubber.png) are baked from 30 h of recorded race telemetry.
+// The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
 import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
 import { clone as skClone } from "three/addons/utils/SkeletonUtils.js";
 import { spectatorBanks } from "./spectators.js";
-import { Sky } from "three/addons/objects/Sky.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
-import { S, interpCars, select, emit, on } from "../store.js";
+import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
-import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, poseNova, setXray, NOVA, PAINT } from "./nova.js";
-import { prefs as gfx, onGraphics, preset as gfxPreset, sceneMode, uhdSize } from "../graphics.js";
-import { buildFestive } from "./christmas.js";
+import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { carDatum } from "./ride.js";
+import { shadowGeometry } from "./shadow-geometry.js";
+import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
   ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"],
 ];
 const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4, inter: 0x38c96b, wet: 0x3d8bff };
-const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-// Photo: the photoreal look (js/three/photoreal.js) - PBR ground built from procedural blade / aggregate textures
-// (grass blades around the action, packed-aggregate asphalt, gravel), leaf-card trees with light transmission, a sky
-// environment with ground bounce, AgX tone mapping with a restrained grade, and metallic-lacquer paint. Picked with the
-// graphics panel's Photo and Hyper presets, or forced with ?photo=1 / ?photo=0. Heavier than the other presets;
-// photoreal.js isn't even fetched without it. Extra dials: ?grass=0 (no blade grass), ?grassd= (blade density, 1),
-// ?trees= (tree density, 1), ?mb=1 (camera motion blur, off by default), ?mblur= (its shutter in ms, 3).
+const TIER=gfx.tier;
+const MOBILE = TIER==="low"; // Also used by low-core-count desktops.
+const BALANCED = TIER==="medium";
+// Circuit geometry, weather and the clock are shared across quality levels.
 const PQ = new URLSearchParams(location.search);
 const MODE = sceneMode(PQ), PHOTO = MODE !== "standard";
-const [PH, hyper] = await Promise.all([
+const [PH, hyper, broadcast, finish, nightCircuit, fans, service, visor] = await Promise.all([
   PHOTO ? import("./photoreal.js") : null,
-  MODE === "hyper" ? import("./hyper.js") : null,
+  MODE === "hyper" || MODE === "broadcast" ? import("./hyper.js") : null,
+  MODE === "broadcast" ? import("./broadcast.js") : null,
+  PHOTO ? import("./race-finish.js") : null,
+  MODE === "broadcast" ? import("./night-circuit.js") : null,
+  PHOTO ? import("./audience.js") : null,
+  MODE === "broadcast" ? import("./pit-crew.js") : null,
+  MODE === "broadcast" ? import("./visor.js") : null,
 ]);
 const pnum = (k, d) => { const v = parseFloat(PQ.get(k)); return Number.isFinite(v) ? v : d; };
 const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(), orbit: { yaw: 0.8, pitch: 0.55, dist: 40 } };
@@ -51,7 +53,7 @@ v3.setCam = (k) => setCam(k); v3.set3d = (on) => set3d(on);
 let renderer, composer, scene, camera, sky, sunLight, carProto = null, tvCams = [], gantryLights = [];
 let smooth = null, lastT = performance.now();
 const TIME = { value: 0 };          // shared shader clock (flags, clouds)
-let clouds = null, fx = null, sunDirV = null;
+let fx = null;
 const stage = document.getElementById("stage");
 
 // ---------------------------------------------------------- DOM: the canvas only (overlays are js/ui/broadcast.js)
@@ -78,6 +80,7 @@ function set3d(on) {
 }
 // Dragging takes a manual orbit. Zooming a chase shot keeps following the car.
 const FIXED = ["chase", "tv", "heli", "cockpit", "tcam", "wheel"];
+if (broadcast) FIXED.push("rear");
 function setCam(k) {
   k = k === "orbit" || FIXED.includes(k) ? k : "auto";
   if (k === "orbit" && v3.cam !== "orbit") smooth = null;
@@ -275,7 +278,10 @@ function worldShader(mat, frag, { instanced = false } = {}) {
   return mat;
 }
 // layered ground surfaces: pull each layer towards the camera so they never z-fight when zoomed out
-const layer = (m, k) => Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
+function layer(m,k) {
+  if (!m.transparent) broadcast.markTrack(m);
+  return Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
+}
 
 // ---------------------------------------------------------- build the world
 function buildLighting() {
@@ -296,79 +302,30 @@ function buildLighting() {
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   v3.camera = camera;   // the sound's listener (js/sound/index.js)
 
-  // sky + sun (late afternoon), image-based lighting from the same sky
-  sky = new Sky(); sky.scale.setScalar(8000);
-  const sun = hyper ? hyper.sun : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(PHOTO ? 57 : 61), THREE.MathUtils.degToRad(228));   // photo: a higher, less orange afternoon sun
-  Object.assign(sky.material.uniforms, {});
-  sky.material.uniforms.turbidity.value = hyper ? 3.4 : 3.8; sky.material.uniforms.rayleigh.value = hyper ? 1.5 : 2.4;
-  sky.material.uniforms.mieCoefficient.value = 0.003; sky.material.uniforms.mieDirectionalG.value = 0.86;
-  sky.material.uniforms.sunPosition.value.copy(sun);
-  scene.add(sky);
-  sunDirV = sun.clone();
-  // clouds: a dome shaded with layered noise, lit from the sun side, carried by the wind and slowly changing shape
-  clouds = new THREE.Mesh(new THREE.SphereGeometry(5000, 48, 24), new THREE.ShaderMaterial({
-    uniforms: { time: TIME, sunDir: { value: sun.clone() }, cover: WX.cover, stormAlpha: { value: 1 } },
-    vertexShader: "varying vec3 vDir; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vDir = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }",
-    fragmentShader: GLSL_NOISE + `
-      uniform float time; uniform vec3 sunDir; uniform float cover, stormAlpha; varying vec3 vDir;
-      float fb5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.02 + 11.3; a *= 0.5; } return s; }
-      // p is a point on a flat cloud deck (1 unit ~ 0.6 x its height): a ~1.5 km deck in a 12 m/s wind moves 0.013
-      // units a second; the domain warp drifts too, so the clouds billow and break up as they go instead of sliding as one sheet
-      float cl(vec2 p){
-        p += vec2(0.024, 0.009) * time;
-        p += 0.42 * (vec2(vn(p * 0.45 + time * 0.0045), vn(p * 0.45 + 9.1 - time * 0.0045)) - 0.5);
-        return fb5(p);
-      }
-      void main(){
-        vec3 d = normalize(vDir);
-        if (d.y < 0.004) discard;
-        vec2 p = d.xz / (d.y + 0.06) * 1.6;
-        float n = cl(p);
-        float cov = smoothstep(0.5 - cover * 0.42, 0.8 - cover * 0.32, n);
-        if (cov < 0.01) discard;
-        float n2 = cl(p + sunDir.xz * 0.18);
-        float lit = clamp(1.0 - (n2 - n) * 5.0, 0.3, 1.15);
-        float toward = pow(max(dot(d, sunDir), 0.0), 5.0);
-        vec3 col = mix(vec3(0.42, 0.46, 0.56), vec3(1.0, 0.9, 0.78), lit) + vec3(1.0, 0.62, 0.3) * toward * 0.9 * (1.0 - cover);
-        col = mix(col, vec3(0.36, 0.39, 0.44) * (0.75 + 0.35 * lit), cover * 0.85);   // rain clouds: flat and grey
-        ${hyper ? `float depth = smoothstep(0.26, 0.74, n);
-        vec3 stormCol = mix(vec3(0.48,0.54,0.61), vec3(0.105,0.135,0.18), depth);
-        col = mix(col, stormCol * (0.68 + 0.42 * lit), cover * smoothstep(0.02,0.23,d.y));` : ""}
-        gl_FragColor = vec4(col * 0.9, stormAlpha * cov * smoothstep(0.0, 0.14, d.y) * (0.95 + 0.05 * cover));
-      }`,
-    transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
-  }));
-  clouds.renderOrder = -1; scene.add(clouds);
-  if (hyper && renderer.capabilities.isWebGL2) hyper.volumeClouds(clouds);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene(); const sky2 = new Sky(); sky2.scale.setScalar(100); sky2.material.uniforms.sunPosition.value.copy(sun);
-  for (const k of ["turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"]) sky2.material.uniforms[k].value = sky.material.uniforms[k].value;
-  envScene.add(sky2);
-  if (PHOTO) envScene.add(PH.groundBounceMesh());   // sunlit grass bouncing light back up into every downward-facing surface
-  const environment = pmrem.fromScene(envScene, 0, 0.1, 1000);
-  scene.environment = environment.texture;
-  if (hyper) hyper.loadSky(renderer, scene, sky, clouds, WX.cover, environment);
-  pmrem.dispose();
-  const hemi = new THREE.HemisphereLight(0xa9c6ff, 0x3a4628, hyper ? 0.42 : PHOTO ? 0.3 : 0.6);
-  scene.add(hemi);
-  WX.hemi = hemi; hemi.userData.base = hemi.intensity;
-  sunLight = new THREE.DirectionalLight(hyper ? 0xfff2e2 : PHOTO ? 0xffe2bc : 0xffcf9a, hyper ? 4.1 : PHOTO ? 5.2 : 6.4);
-  sunLight.castShadow = true; sunLight.userData.base = sunLight.intensity;
-  const shadowRes = shadowSize();
-  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  Object.assign(sunLight.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 900 });
-  sunLight.shadow.bias = hyper ? -0.000035 : -0.0004;
-  sunLight.shadow.normalBias = hyper ? 0.012 : 0.03;
-  sunLight.userData.dir = sun.clone();
-  scene.add(sunLight, sunLight.target);
-  if (hyper) v3.shadows = hyper.shadowRanges(scene, sunLight, MOBILE);
+  setLighting();
+  shadowGeometry(renderer,scene,camera,v3,secondaryCrew);
 }
 
-// Keep the renderer, lights, camera, car models and post-processing across reveals.
+// A single continuous rig avoids swapping shader programs at sunset.
+function setLighting() {
+  const root=new THREE.Group();
+  root.name="Race sky";
+  scene.add(root);
+  const rig=v3.rig=broadcast.lighting(renderer,root);
+  sky=rig.sky;
+  sunLight=rig.key;
+  scene.environment=root.environment;
+  sunLight.shadow.mapSize.set(gfx.shadowRes,gfx.shadowRes);
+  v3.shadows=hyper.shadowRanges(root,sunLight,TIER!=="high",true);
+}
+
 let circuit = [];
 function disposeCircuit() {
   const assets = new Set();
+  v3.mist?.reset();
   v3.grass?.dispose();
+  v3.horizon?.dispose();
+  v3.horizon=null;
   v3.grass = v3.trees = null;
   for (const root of circuit) {
     scene.remove(root);
@@ -409,6 +366,9 @@ function buildCircuit() {
     return true;
   };
 
+  nightCircuit?.lightBoxes(T.pit?.boxes);
+  if (broadcast) v3.night = broadcast.circuit(scene, T, offset, clearOf, v3.reflection, v3.motion);
+
   // ground: one huge grass plane; the shader breaks up tiling (meadow greens and patches of straw)
   const grassTex = PHOTO ? null : canvasTex(512, 512, (x, w, h) => {
     x.fillStyle = "#56813a"; x.fillRect(0, 0, w, h);
@@ -419,7 +379,7 @@ function buildCircuit() {
       }
     });
   });
-  const grassMat = PHOTO ? PH.grassMaterial() : worldShader(std({ map: grassTex, roughness: 0.97 }), `
+  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
     vec3 g = mix(texture2D(map, wp * 0.11).rgb, texture2D(map, wp * 0.017).rgb, 0.45) / max(sampledDiffuseColor.rgb, vec3(0.001));
     float meadow = fbm(wp * 0.012 + 3.0);
@@ -427,14 +387,14 @@ function buildCircuit() {
     g *= mix(0.68, 1.18, meadow) * mix(0.82, 1.16, clump);
     g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
-  if (hyper) grassMat.userData.tint = 0.68;
+  if (hyper) grassMat.userData.tint = broadcast ? 0.44 : 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
-  v3.groundMat = grassMat;   // festive.js lays snow on it
+  v3.groundMat = broadcast.markTrack(grassMat);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
 
-  // asphalt with the telemetry-baked rubber line and brake marks
+  // Asphalt and tyre deposits share the track’s distance coordinates.
   // asphalt: soft mottling + fine, low-contrast aggregate (high contrast reads as grain/shimmer at speed)
   const AS = 1024;
   const aspTex = PHOTO ? null : canvasTex(AS, AS, (x, w, h) => {
@@ -472,9 +432,10 @@ function buildCircuit() {
     x.putImageData(img, 0, 0);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
   })();
-  const rubTex = new THREE.TextureLoader().load("/assets/rubber.png");
-  rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = 8; rubTex.wrapS = THREE.RepeatWrapping;
+  const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE) : new THREE.TextureLoader().load("/assets/rubber.png");
+  rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
   const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, size: hyper && !MOBILE ? 2048 : 1024, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 uvR; varying vec2 vUvR;")
@@ -492,18 +453,25 @@ function buildCircuit() {
   WX.mats = [[aspMat, 0.9, 0.5, 0.55, 0.45], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
   asphalt.receiveShadow = true; scene.add(asphalt);
   const white = layer(PHOTO ? worldShader(std({ color: 0xdcdcd6, roughness: 0.74 }), "diffuseColor.rgb *= mix(0.74, 1.04, fbm(vWP.xz * 1.3)) * mix(0.88, 1.0, fbm(vWP.xz * 11.0));") : std({ color: 0xeeeeee, roughness: 0.6 }), 4);
+  const edgeMat = nightCircuit ? layer(nightCircuit.edgePaint(hw,rubTex,GLSL_NOISE,WX.roadWet),4) : white;
   // Paint inward from the same boundary used by the server and the 2D map.
   for (const sd of [1, -1]) {
     const edge = sd > 0 ? T.left : T.right;
-    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.026, 0.026, { edge1: edge }), white);
+    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.023, 0.023, { edge1: edge, rub: !!nightCircuit }), edgeMat);
     line.receiveShadow = !!hyper;
     scene.add(line);
   }
   // start/finish + grid boxes
   {
     const p0 = cl[0], h0 = T.heading[0];
-    const chk = canvasTex(64, 512, (x, w, h) => { for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? "#111" : "#f2f2f2"; x.fillRect(j * 32, i * 32, 32, 32); } }, false);
-    const line = new THREE.Mesh(new THREE.PlaneGeometry(1.0, hw * 2), layer(std({ map: chk, roughness: 0.7 }), 5));
+    let line;
+    if (nightCircuit) {
+      nightCircuit.startingGrid(scene,T,GLSL_NOISE,WX.roadWet,S.latest?.cars?.length || 0);
+      line=new THREE.Mesh(new THREE.PlaneGeometry(0.32,hw*2),white);
+    } else {
+      const chk = canvasTex(64, 512, (x, w, h) => { for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? "#111" : "#f2f2f2"; x.fillRect(j * 32, i * 32, 32, 32); } }, false);
+      line = new THREE.Mesh(new THREE.PlaneGeometry(1.0, hw * 2), layer(std({ map: chk, roughness: 0.7 }), 5));
+    }
     line.rotation.x = -Math.PI / 2; line.rotation.z = h0; line.position.set(p0[0], 0.03, -p0[1]); line.receiveShadow = true; scene.add(line);
   }
 
@@ -511,7 +479,7 @@ function buildCircuit() {
   // apron and gravel distances beyond the verge.
   {
     const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial() : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
+    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     for (const sd of [1, -1]) {
@@ -522,30 +490,34 @@ function buildCircuit() {
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
   }
+  nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
+  nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   // barriers with PITWALL boards + catch fence
   {
-    const banner = new THREE.TextureLoader().load("/assets/banner.png");
+    const banner = nightCircuit?.signs() || new THREE.TextureLoader().load("/assets/banner.png");
     banner.colorSpace = THREE.SRGBColorSpace; banner.wrapS = THREE.RepeatWrapping; banner.anisotropy = 8;
     const board = std({ map: banner, roughness: 0.6, side: THREE.DoubleSide });
     if (PHOTO) board.onBeforeCompile = (sh) => {   // seen from behind the wall the sponsor text would read mirrored
+      if (nightCircuit) return nightCircuit.barrier(sh, GLSL_NOISE);
       sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "vec4 sampledDiffuseColor = texture2D(map, gl_FrontFacing ? vMapUv : vec2(-vMapUv.x, vMapUv.y)); diffuseColor *= sampledDiffuseColor;");
     };
     const cap = std({ color: 0xc9ccd2, roughness: 0.5, metalness: 0.4 });
-    const fence = std({
+    const fence = nightCircuit ? null : std({
       map: canvasTex(64, 64, (x, w, h) => {   // fine chain-link diamonds
         x.clearRect(0, 0, w, h); x.strokeStyle = "rgba(120,126,134,0.95)"; x.lineWidth = 1.4;
         x.beginPath(); x.moveTo(0, h / 2); x.lineTo(w / 2, 0); x.lineTo(w, h / 2); x.lineTo(w / 2, h); x.closePath(); x.stroke();
       }), transparent: false, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide, metalness: 0.5, roughness: 0.6,
     });
-    fence.map.repeat.set(1, 1);
+    fence?.map.repeat.set(1, 1);
     // The chain mesh falls below pixel size at speed. Horizontal tension
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
     const posts = [], nearPit = pitNear(T);
-    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w) => wallRuns(w, nearPit));   // festive.js strings lights along the top
+    v3.fenceRuns = [T.wall_left, T.wall_right].flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
     for (const [w, closed] of v3.fenceRuns) {
       const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
       scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
+      if (nightCircuit) continue;
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
       f.geometry.attributes.uv.array.forEach((v, i, arr) => { if (i % 4 === 3) arr[i] = 3.05 / 0.35; });
       if (hyper) {
@@ -558,12 +530,17 @@ function buildCircuit() {
     }
     if (cables.length) scene.add(new THREE.Mesh(mergeGeos(cables),
       std({ color: 0x555e68, roughness: 0.6, metalness: 0.42, side: THREE.DoubleSide })));
-    const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
-    const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
-    posts.forEach((p, i) => pm.setMatrixAt(i, mt.makeTranslation(p[0], 2.65, -p[1])));
-    scene.add(pm);
+    if (nightCircuit) nightCircuit.catchFence(scene,v3.fenceRuns);
+    else {
+      const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
+      const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
+      posts.forEach((p, i) => pm.setMatrixAt(i, mt.makeTranslation(p[0], 2.65, -p[1])));
+      scene.add(pm);
+    }
   }
+  const audience = v3.audience = fans?.audience(scene, PH.rng((T.scenery_seed || 11)+143), TIME, WX.cover, MOBILE);
   // pit lane + garages
+  v3.paddock=null;
   if (T.pit && T.pit.path) {
     const pp = T.pit.path, m = pp.length;
     const pl = pp.map((_, i) => offset(pp, i, 6)), pr = pp.map((_, i) => offset(pp, i, -10));
@@ -578,7 +555,10 @@ function buildCircuit() {
     if (v3.reflection) v3.roads.push(pitRoad);
     scene.add(pitRoad);
     const bx = T.pit.boxes;
-    if (bx && bx.length) {
+    if (bx?.length && nightCircuit) {
+      v3.paddock=nightCircuit.paddock({scene,pit:T.pit,addPt,audience,noise:GLSL_NOISE,wet:WX.roadWet,
+        random:PH.rng((T.scenery_seed||11)+79),mobile:MOBILE});
+    } else if (bx?.length) {
       // garages: one pit building, every part instanced (a handful of draw calls for all boxes)
       const parts = {
         mark: [new THREE.PlaneGeometry(6.5, 3.2).rotateX(-Math.PI / 2), layer(std({ color: 0x6f747d, roughness: 0.8 }), 3)],
@@ -615,63 +595,26 @@ function buildCircuit() {
   {
     const p0 = cl[0], h0 = T.heading[0];
     const g = new THREE.Group();
-    const post = std({ color: 0x1d2027, roughness: 0.4, metalness: 0.6 });
-    for (const s of [1, -1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 9, 0.7), post); p.position.set(0, 4.5, s * (hw + 3.5)); p.castShadow = true; g.add(p); }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, hw * 2 + 8), post); beam.position.y = 9; beam.castShadow = true; g.add(beam);
-    const board = std({ map: new THREE.TextureLoader().load("/assets/banner.png", (t) => { t.colorSpace = THREE.SRGBColorSpace; }), roughness: 0.5 });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 + 7, (hw * 2 + 7) / 8), board);
-    sign.position.set(-0.61, 9, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
-    for (let i = 0; i < 5; i++) {
-      const m = std({ color: 0x220405, emissive: 0xff1010, emissiveIntensity: 0, roughness: 0.3 });
-      const l = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), m);
-      l.position.set(0.61, 9.25, (i - 2) * 1.05); l.rotation.y = Math.PI / 2; g.add(l);
-      gantryLights.push(m);
+    if (nightCircuit) nightCircuit.gantry(g,hw,gantryLights,mergeGeos);
+    else {
+      const post = std({ color: 0x1d2027, roughness: 0.4, metalness: 0.6 });
+      for (const s of [1, -1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 9, 0.7), post); p.position.set(0, 4.5, s * (hw + 3.5)); p.castShadow = true; g.add(p); }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, hw * 2 + 8), post); beam.position.y = 9; beam.castShadow = true; g.add(beam);
+      const board = std({ map: new THREE.TextureLoader().load("/assets/banner.png", (t) => { t.colorSpace = THREE.SRGBColorSpace; }), roughness: 0.5 });
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 + 7, (hw * 2 + 7) / 8), board);
+      sign.position.set(-0.61, 9, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
+      for (let i = 0; i < 5; i++) {
+        const m = std({ color: 0x220405, emissive: 0xff1010, emissiveIntensity: 0, roughness: 0.3 });
+        const l = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), m);
+        l.position.set(0.61, 9.25, (i - 2) * 1.05); l.rotation.y = Math.PI / 2; g.add(l);
+        gantryLights.push(m);
+      }
     }
     g.position.set(p0[0], 0, -p0[1]); g.rotation.y = h0; scene.add(g);
   }
-  // grandstands along straights, facing the track
   const flagSpots = [];
-  {
-    const seat = std({ color: 0x3b4352, roughness: 0.8 });
-    const photoCrowd = (x, w, h) => {   // photo: muted clothing and small heads instead of saturated confetti
-      x.fillStyle = "#383b42"; x.fillRect(0, 0, w, h);
-      const cols = ["#8a8d93", "#5d6678", "#7c4a44", "#b3a58a", "#2e3138", "#6f5b4c", "#4c6a55", "#a0654a", "#c9c6bd", "#3f4a63"];
-      for (let i = 0; i < 5200; i++) { const px = Math.random() * w, py = Math.random() * (h - 6); x.fillStyle = cols[(Math.random() * cols.length) | 0]; x.fillRect(px, py + 2, 3, 4); x.fillStyle = "#b98f74"; x.fillRect(px + 0.5, py, 2, 2); }
-    };
-    const crowdTex = hyper ? null : canvasTex(512, 64, PHOTO ? photoCrowd : (x, w, h) => {
-      x.fillStyle = "#2a2f39"; x.fillRect(0, 0, w, h);
-      const cols = ["#e8e8e8", "#d23c3c", "#3c7bd2", "#f2c14e", "#2b2b2b", "#9a6b4f", "#5cc06d", "#ff8a3d"];
-      for (let i = 0; i < 2600; i++) { x.fillStyle = cols[Math.floor(Math.random() * cols.length)]; x.fillRect(Math.random() * w, Math.random() * h, 2, 3); }
-    });
-    const crowd = hyper ? null : std({ map: crowdTex, roughness: 0.9 });
-    const roofM = std({ color: 0xdfe3e8, roughness: 0.5, metalness: 0.2 });
-    let placed = 0;
-    for (let i = 0; i < n && placed < 6; i += 7) {
-      let straight = true;
-      for (let k = -25; k <= 25; k++) if (Math.abs(T.curvature[(i + k + n) % n]) > 0.003) { straight = false; break; }
-      if (!straight) continue;
-      for (const sd of [1, -1]) {
-        if (i >= n) break;   // a stand placed near the end of the lap pushed i past the last point
-        const p = offset(cl, i, sd * (W + 9));
-        if (!clearOf(p[0], p[1], W + 6) || placed >= 6) continue;
-        const g = new THREE.Group(), len = 70;
-        if (hyper) hyper.seating(g, mergeGeos, PH.rng(912 + placed), roofM);
-        else for (let r = 0; r < 8; r++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(len, 1.0, 1.9), r % 2 ? seat : crowd);
-          step.position.set(0, 0.5 + r * 1.0, r * 1.9); step.castShadow = step.receiveShadow = true; g.add(step);
-        }
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.35, 18), roofM); roof.position.set(0, 12.5, 7); roof.castShadow = true; g.add(roof);
-        for (const x of [-len / 2, 0, len / 2]) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.5, 12.5, 0.5), roofM); c.position.set(x, 6.25, 15.5); g.add(c); }
-        if (hyper) hyper.canopy(g, roofM, mergeGeos);
-        g.position.set(p[0], 0, -p[1]); g.rotation.y = T.heading[i] + (sd > 0 ? Math.PI : 0);
-        scene.add(g); placed++;
-        g.updateMatrixWorld(true);
-        for (let f = -3; f <= 3; f++) flagSpots.push(new THREE.Vector3(f * 11, 12.7, 1.5).applyMatrix4(g.matrixWorld));
-        for (let k = -40; k <= 40; k += 4) { const q = offset(cl, (i + k + n) % n, sd * (W + 15)); addPt(q[0], q[1]); }
-        i += 60;
-      }
-    }
-  }
+  const venues=nightCircuit.planVenues(T,clearOf,addPt);
+  v3.spectatorSections=venues.flatMap(site=>site.bays);
   // Covered pedestrian crossing on a secondary straight. Put the stair towers
   // outside both fences and reserve their footprints before planting trees.
   if (T.id?.startsWith("gen-")) {
@@ -709,10 +652,33 @@ function buildCircuit() {
     }
   }
   const bankMaterial = worldShader(std({ roughness: 1 }), `
-    diffuseColor.rgb *= mix(0.56, 1.26, fbm(vWP.xz * 0.13)) * mix(0.65, 1.23, vn(vWP.xz * 6.0));`, { instanced: true });
+    vec2 ground = mat2(0.8,0.6,-0.6,0.8)*vWP.xz;
+    float patchiness = fbm(ground*0.29+1.7*vn(ground*0.23));
+    float stalks = vn(vWP.xz*vec2(13.5,19.6)+patchiness);
+    float tufts = 0.31*stalks+0.69*vn(ground*3.2+stalks*0.7);
+    vec3 straw = vec3(1.26,0.97,0.69);
+    diffuseColor.rgb *= mix(vec3(0.66,0.84,0.71),straw,smoothstep(0.36,0.81,patchiness));
+    diffuseColor.rgb *= (0.37+1.14*patchiness)*(0.46+1.06*tufts);
+    diffuseColor.rgb *= mix(0.73,1.0,smoothstep(0.0,1.03,vWP.y));`, { instanced: true });
   bankMaterial.customProgramCacheKey = () => "spectator-bank";
   v3.bankMat = bankMaterial;   // festive.js snows on the spectator banks
-  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE });
+  nightCircuit.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11),
+    mobile: MOBILE, bankMaterial, audience, venues, hyper, merge:mergeGeos, flagSpots });
+  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
+  // Follow the outer boundary with loose wooded stretches. Leave gaps
+  // for the access roads and adjoining corners. buildTrees runs the same
+  // clearance test for all these points and counts them in its budget.
+  const margins=PH.rng((T.scenery_seed || 11)+521);
+  const fringe=[];
+  for (let i=0; i<n; i+=MOBILE?8:4) {
+    for (const sign of [-1,1]) {
+      if (margins()<0.21) continue;
+      fringe.push(offset(cl,i,sign*(W+62+23*margins())));
+    }
+  }
+  groves.unshift(...fringe);
+  // Seed tree groups behind the seating within the existing tree budget.
+  for (const {bays} of venues) for (const bay of bays) groves.push(nightCircuit.sitePoint(bay,0,-80));
   // photo: blade grass around the action. Everything laid on top of the ground plane (asphalt, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
   if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {
@@ -723,18 +689,24 @@ function buildCircuit() {
     for (const root of scene.children.slice(first)) root.traverse(o => {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
-    v3.grass = PH.buildGrass({ scene, renderer, cover, time: TIME, density: pnum("grassd", 1), ground: grassMat,
-      width: hyper ? 0.58 : 1, height: hyper ? 0.48 : 1 });
+    v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
+      clumps: !!broadcast, width: broadcast ? 0.49 : hyper ? 0.58 : 1, height: broadcast ? 0.315 : hyper ? 0.48 : 1 });
+    // A car running wide can straddle the verge. Blades between its
+    // wheels still belong to the ground, including in the wheel camera.
+    for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
     if (hyper) {
-      v3.grass.U.uGain.value.set(0.92, 1.05);
-      v3.grass.U.uMean.value.multiply(new THREE.Vector3(0.7, 0.84, 0.88));
+      v3.grass.U.uGain.value.set(1.07, 1.24);
+      v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.44, 0.46, 0.45) : new THREE.Vector3(0.7, 0.84, 0.88));
     }
   }
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
-    v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
-      mobile: MOBILE, density: pnum("trees", 1), treeModels: hyper?.treeModels });
+    const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed);
+    const crowns=broadcast ? [] : null;
+    v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+      mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
+    if (broadcast) v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -862,7 +834,9 @@ function buildCircuit() {
       for (const b of boards) {
         let j = zi, d = 0;
         while (d < b.mtr) { const pj = (j - 1 + n) % n; d += Math.hypot(cl[j][0] - cl[pj][0], cl[j][1] - cl[pj][1]); j = pj; }
-        b.at.push([offset(cl, j, sd * (hw + kerb + 4)), T.heading[j] + (sd > 0 ? 0 : 0)]);
+        // Leave the low TV cameras a clear view from inside the fence.
+        const lateral = broadcast ? W - 0.9 : hw + kerb + 4;
+        b.at.push([offset(cl, j, sd * lateral), T.heading[j]]);
       }
     }
     const post = new THREE.BoxGeometry(0.12, 1.6, 0.12); post.translate(0, 0.8, 0);
@@ -879,7 +853,7 @@ function buildCircuit() {
           x.fillStyle = "#f4f4f4"; x.fillRect(0, 0, w, h); x.fillStyle = "#111"; x.fillRect(0, 0, w, 14); x.fillRect(0, h - 14, w, 14);
           x.font = "900 112px 'Titillium Web', Arial, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(String(b.mtr), w / 2, h / 2 + 4);
         }, false);
-        const im = new THREE.InstancedMesh(panel, std({ map: tex, roughness: 0.5, side: THREE.DoubleSide }), b.at.length);
+        const im = new THREE.InstancedMesh(panel, std({ map: tex, roughness: 0.5, side: broadcast ? THREE.FrontSide : THREE.DoubleSide }), b.at.length);
         b.at.forEach(([p, h], i) => im.setMatrixAt(i, m4.compose(ps.set(p[0], 0, -p[1]), q.setFromAxisAngle(up, h), one)));
         im.castShadow = true; im.computeBoundingSphere(); scene.add(im);
       }
@@ -910,9 +884,9 @@ function buildCircuit() {
     scene.add(poles, flags);
   }
   fx = v3.fx = buildFx(); buildRain();
-  v3.festive = buildFestive({ scene, fenceRuns: v3.fenceRuns, mobile: MOBILE, time: TIME, ground: v3.groundMat, banks: v3.bankMat, grass: v3.grass });   // snow + Christmas lights (festive.js)
   // TV camera positions: every ~250 m outside the wall
-  for (let i = 0; i < n; i += 55) {
+  if (broadcast) v3.trackside = broadcast.trackside(T, offset, v3.fenceRuns);
+  else for (let i = 0; i < n; i += 55) {
     const sd = T.curvature[i] > 0 ? -1 : 1, p = offset(cl, i, sd * (W + 7));
     tvCams.push(new THREE.Vector3(p[0], 6 + (i % 3) * 3, -p[1]));
   }
@@ -935,18 +909,18 @@ class RacePass extends RenderPass {
   constructor() {
     super(scene, camera);
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: Math.min(4, renderer.capabilities.maxSamples || 4),
+      type: THREE.HalfFloatType, samples: broadcast ? 0 : Math.min(4, renderer.capabilities.maxSamples || 4),
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
-    if (MOBILE) return;
+    if (!gfx.ao) return;
     const ao = v3.ao = new GTAOPass(scene, camera, 1, 1);
     // Only the geometry pass needs depth. AO and denoising read it as a texture.
     if (hyper) ao.gtaoRenderTarget.depthBuffer = ao.pdRenderTarget.depthBuffer = false;
     ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.5, thickness: 2, distanceFallOff: 0.8, scale: 1.0, samples: 16 });
     ao.updatePdMaterial({ lumaPhi: 8, depthPhi: 2.5, normalPhi: 4, radius: 9, rings: 3, samples: 20 });
     ao.blendIntensity = 0.75;
-    if (!PHOTO && renderer.capabilities.isWebGL2) {
+    if ((!PHOTO || broadcast) && renderer.capabilities.isWebGL2) {
       // Reconstruct normals from the resolved depth rather than rendering every
       // object and shadow a second time for contact shading.
       this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -973,6 +947,7 @@ class RacePass extends RenderPass {
   }
   render(renderer, write, read) {
     super.render(renderer, write, this.target);
+    v3.mist?.render(renderer, camera, this.target.width, this.target.height);
     // RenderPass writes to the composer's read buffer (no swap).
     // Without AO the temporal resolve can sample the scene directly.
     if (v3.temporal?.enabled) {
@@ -986,12 +961,19 @@ class RacePass extends RenderPass {
 
 function build() {
   if (hyper) {
-    PAINT.slick = hyper.slickMaterial(WX.roadWet);
-    PAINT.finish = shader => hyper.lacquer(shader, WX.roadWet, WX.cover);
+    PAINT.finish = shader => {
+      hyper.lacquer(shader, WX.roadWet, broadcast ? WX.paintCover : WX.cover);
+    };
+  }
+  if (broadcast) v3.motion = broadcast.motion(MOBILE);
+  if (finish) {
+    PAINT.raceDetail = true;
+    PAINT.hub = std({ color:0x424246, metalness:0.8, roughness:0.36 });
+    PAINT.shade = finish.shade;
   }
   loadCar();
   buildLighting();
-  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME);
+  if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME, BALANCED ? 832 : 1152);
   buildCircuit();
 
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
@@ -999,37 +981,54 @@ function build() {
   composer.addPass(race);
   if (hyper && race.target.depthTexture) {
     // Use the resolved scene depth for both focus and motion, before tone mapping.
-    v3.mb = PH.makeMotionBlur(true);
+    v3.mb = PH.makeMotionBlur(true, v3.motion);
+    Object.assign(v3.mb.uniforms, v3.motion?.uniforms);
     v3.mb.uniforms.tDepth.value = race.target.depthTexture;
     v3.mb.shutter = PQ.get("mb") === "0" ? 0 : pnum("mblur", 4) / 1000;
-    if (MOBILE) composer.addPass(v3.mb);
-    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME));
+    if (broadcast) {
+      v3.mist = broadcast.sprayVolume(race.target.depthTexture, TIME, WX.daylight);
+      v3.visor = visor.visorFilm();
+      v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
+    }
+    if (MOBILE && !broadcast) composer.addPass(v3.mb);
+    else composer.addPass(v3.temporal = new hyper.TemporalPass(composer, v3.mb, WX.cover, TIME, v3.mist?.texture, v3.motion));
   }
-  v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), PHOTO ? 0.12 : 0.35, PHOTO ? 0.35 : 0.4, PHOTO ? 1.7 : 2.6); composer.addPass(v3.bloom);
+  if (gfx.bloom) {
+    v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),0.18,0.35,1.25);
+    hyper.preparePostEffects(v3.bloom);
+    composer.addPass(v3.bloom);
+  }
   composer.addPass(new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
-    uniforms: { tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
+    uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
+      tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
-      sat: { value: hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
+      sat: { value: broadcast ? 0.928 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.116 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.156 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
+      ${broadcast?.lens || ""}
       void main(){
-        vec4 c = texture2D(tDiffuse, vUv);
+        vec2 imageUv = ${broadcast ? "opticalUv(vUv)" : "vUv"};
+        vec4 c = texture2D(tDiffuse, imageUv);
+        ${broadcast ? "c.rgb=sharpen(c.rgb,imageUv);" : ""}
         if (blur > 0.0) {   // radial motion blur toward the edges at speed (onboard/chase)
           vec2 dir = vUv - 0.5; float m = smoothstep(0.12, 0.62, length(dir));
           vec3 acc = c.rgb; for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * blur * float(i)).rgb;
           c.rgb = mix(c.rgb, acc / 7.0, m);
         }
         if (sunVis > 0.0) {   // low sun: soft glare + a faint horizontal streak
-          vec2 q = (vUv - sunUv) * vec2(aspect, 1.0); float r = length(q);
+          vec2 q = (imageUv - sunUv) * vec2(aspect, 1.0); float r = length(q);
           c.rgb += vec3(1.0, 0.78, 0.5) * sunVis * glare * (0.12 * exp(-r * 10.0) + 0.025 * exp(-r * 2.5) + 0.03 * exp(-abs(q.y) * 110.0) * exp(-abs(q.x) * 3.0));
         }
         float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
         c.rgb = mix(vec3(l), c.rgb, sat);                                    // a touch more colour (less, in photo)
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
-        vec2 d = vUv - 0.5; c.rgb *= mix(1.0 - vig, 1.0, smoothstep(0.85, 0.3, length(d * vec2(1.0, 0.8))));
-        gl_FragColor = vec4(c.rgb, 1.0); }`,
+        ${broadcast ? `// Soft shoulder on outlying channels, a small pedestal in shaded carbon.
+        vec3 peak = max(vec3(0.0),c.rgb-0.83);
+        c.rgb += 0.009*(1.0-smoothstep(0.0,0.14,l))-peak+peak/(1.0+1.08*peak);` : ""}
+        vec2 d = vUv - 0.5; c.rgb *= 1.0-vig*smoothstep(0.3,0.85,length(d*vec2(1.0,0.8)));
+        gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
   }));
   if (PHOTO && !v3.mb && PQ.get("mb") === "1") {   // camera motion blur (?mb=1): reads a depth pre-pass, see renderMotionBlur()
     mbDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -1037,10 +1036,7 @@ function build() {
     v3.mb = PH.makeMotionBlur(); v3.mb.shutter = pnum("mblur", 3) / 1000;   // shutter time; fast-shutter sports TV is ~1/250 s
     composer.addPass(v3.mb);
   }
-  v3.smaa = new SMAAPass(1, 1);
-  if (hyper) hyper.preparePostEffects(v3.bloom, v3.smaa, renderer.capabilities.isWebGL2);
-  composer.addPass(v3.smaa);
-  if (PHOTO) Object.assign(PAINT, { clearcoatRoughness: hyper ? 0.10 : 0.03, envMapIntensity: hyper ? 1.15 : 1.35 });   // photo: a deep, glassy lacquer that picks up the sky
+  if (PHOTO) Object.assign(PAINT, { clearcoatRoughness: 0.38, envMapIntensity: 0.84 });
   v3.gfx = { renderer, scene, camera, composer };   // for debugging from the console
   applyQuality();
   onResize();
@@ -1056,8 +1052,15 @@ function renderPackedDepth() {
   renderer.setRenderTarget(mbRT);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
-  if (v3.grass) v3.grass.group.visible = !v3.low;
+  if (v3.grass) v3.grass.group.visible = true;
   scene.overrideMaterial = prevOverride; scene.background = prevBg; scene.fog = prevFog;
+}
+// The angular blur on the rims, sidewall print and road use the same
+// exposure in seconds, independently of the browser presentation rate.
+function exposureSeconds() {
+  const base=v3.mb?.shutter ?? 0.004;
+  return broadcast && !PQ.has("mblur")
+    ? base*(1.0+0.43*(v3.sun?.lamps ?? 0)+(curShot()==="tcam" ? 0.17 : 0)) : base;
 }
 function renderMotionBlur(sel, dt) {
   const mb = v3.mb;
@@ -1067,12 +1070,14 @@ function renderMotionBlur(sel, dt) {
   camera.updateMatrixWorld();
   _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
+  u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
-  u.strength.value = Math.min(1.5, mb.shutter / Math.max(0.004, dt || 0.0167));   // displacement is per frame; scale it to the shutter time
+  const shutter = exposureSeconds();
+  u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
@@ -1083,7 +1088,16 @@ function renderMotionBlur(sel, dt) {
     const r = 0.5 * 3.6 / (dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     u.carUv.value.set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5); u.carR.value.set(r / camera.aspect, r); u.carDepth.value = dist;
   }
-  if (hyper) hyper.focusLens(u, camera, curShot(), !!focusPos);
+  if (broadcast && focusPos && v3.audioShot==="tv") {
+    // A small damped focus pull. The camera-space depth of the car
+    // drives the lens. Never carry focus across an edit or a replay rewind.
+    const depth=u.carDepth.value;
+    const previous=cut ? depth : v3.focusPull ?? depth;
+    const lag=THREE.MathUtils.clamp((previous-depth)*Math.exp(-dt*18),-1.9,1.9);
+    u.carDepth.value=v3.focusPull=depth+lag;
+  } else v3.focusPull=null;
+  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos);
+  v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }
 function mergeGeos(geos) {
@@ -1130,14 +1144,17 @@ function pointsPool(cap, frag, blending, header = "") {
 // ---------------------------------------------------------- weather: rain, wet track, spray, a darker sky
 // All driven by the server's weather {rain, wetness}: rain = falling streaks + clouds + light, wetness = the
 // track (darker, glossier, reflective) and spray behind cars.
-const WX = { rain: 0, wet: 0, roadWet: { value: 0 }, cover: { value: 0 }, hemi: null, fog0: 0, mats: [], drops: null, spray: null, force: null };
-try { const m = /[?&]wx=([\d.]+)/.exec(location.search); if (m) WX.force = Math.min(1, +m[1]); } catch {}
+const WX = { rain: 0, wet: 0, roadWet: { value: 0 }, daylight: { value: 0 }, paintCover: { value: 0 }, cover: { value: 0 }, fog0: 0, mats: [], drops: null };
 function buildRain() {
   const N = MOBILE ? 2600 : 9000;
   if (hyper) {
     WX.drops = hyper.rainLines(N, { value: 0 });
     v3.reflection?.waves.reset();
     scene.add(WX.drops);
+    if (broadcast && v3.reflection) {
+      v3.rainFX = broadcast.rainStreaks(scene, WX.drops.material.uniforms.inten, TIME, MOBILE);
+      v3.roads.push(v3.rainFX.lines);   // exclude camera-space rain from the planar mirror
+    }
     return;
   }
   const pos = new Float32Array(N * 6), p0 = new Float32Array(N * 6), end = new Float32Array(N * 2);
@@ -1170,13 +1187,12 @@ function buildRain() {
   scene.add(lines);
   WX.drops = lines;
 }
-const DUSK = new THREE.Color(0.32, 0.38, 0.5);
-function updateWeather(dt) {
-  const w = (S.latest && S.latest.weather) || { rain: 0, wetness: 0 };
-  const tRain = WX.force != null ? WX.force : w.rain || 0, tWet = WX.force != null ? Math.min(1, WX.force * 1.1) : w.wetness || 0;
-  WX.rain += (tRain - WX.rain) * Math.min(1, dt * 0.6);
-  WX.wet += (tWet - WX.wet) * Math.min(1, dt * 0.4);
-  const r = WX.rain, wt = WX.wet, gloom = Math.min(1, r * 1.2), winter = v3.festive?.overcast() || 0;   // festive: a dimmer winter sun
+function updateWeather() {
+  // Use the server snapshot directly. No local weather, speed or time of
+  // day controls, including preferences and URLs from older versions.
+  const w=S.latest?.weather;
+  const r=WX.rain=w?.rain ?? 0, wt=WX.wet=w?.wetness ?? 0;
+  const gloom=Math.min(1,r*1.2);
   if (WX.drops) {
     WX.drops.visible = r > 0.02;
     WX.drops.material.uniforms.inten.value = r;
@@ -1185,26 +1201,21 @@ function updateWeather(dt) {
   WX.cover.value = gloom;
   WX.roadWet.value = wt;
   if (v3.grass) v3.grass.U.uWet.value = wt;
-  if (sunLight) sunLight.intensity = sunLight.userData.base * (1 - (hyper ? 0.96 : 0.72) * gloom) * (1 - 0.55 * winter);
-  if (WX.hemi) { WX.hemi.intensity = WX.hemi.userData.base + (hyper ? 0.48 : 0.25) * gloom; WX.hemi.color.setRGB(0.66 + 0.1 * gloom, 0.78 - 0.04 * gloom, 1.0 - 0.18 * gloom); }
-  if (scene.fog && WX.fog0) { scene.fog.density = WX.fog0 * (1 + 3.5 * gloom); scene.fog.color.setRGB(0.765 - 0.24 * gloom, 0.824 - 0.25 * gloom, 0.878 - 0.24 * gloom); }
-  // Rain obscures distant stands even on circuits with a large bounding box.
-  if (hyper && scene.fog) {
-    scene.fog.density = Math.hypot(WX.fog0 * (1 + 1.65 * gloom), 0.0037 * gloom);
-    scene.fog.color.setRGB(0.765 - 0.425 * gloom, 0.824 - 0.409 * gloom, 0.878 - 0.363 * gloom);
-    renderer.toneMappingExposure = 0.89 - 0.085 * gloom;
-  }
   for (const [m, dry, wetR, dark, env] of WX.mats) {   // wet track: darker with a soft sheen (not a mirror)
     m.roughness = dry + (wetR - dry) * wt;
     m.color.setScalar((m.userData.tint ?? 1) * (1 - dark * wt));
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
-  if (sky?.material.uniforms.turbidity) sky.material.uniforms.turbidity.value = (hyper ? 3.4 : 3.8) + 10 * gloom;
-  // festive: a winter dusk (lower light, a darker blue-grey haze) so the Christmas lights glow against it
-  renderer.toneMappingExposure = (hyper ? 0.89 - 0.085 * gloom : PHOTO ? 0.72 : 0.66) * (1 - 0.24 * winter);
-  if (WX.hemi) WX.hemi.intensity *= 1 - 0.35 * winter;   // (both of these are set afresh above, every frame)
-  if (scene.fog && WX.fog0 && winter) scene.fog.color.multiplyScalar(1 - 0.3 * winter).lerp(DUSK, 0.25 * winter);
+  v3.sun=v3.rig.update(serverNow(),gloom,wt,scene,WX.fog0);
+  WX.daylight.value=v3.sun.day;
+  WX.paintCover.value=v3.sun.day*gloom;
+  if (broadcast && v3.temporal) {
+    const u=v3.temporal.uniforms, { x,y,z,day,dusk,direct }=v3.sun;
+    u.airLight.value.copy(scene.fog.color).multiplyScalar(0.47+0.13*day);
+    u.sunRay.value.set(x,y,z,direct*(1-gloom));
+    u.airDensity.value=0.00047+0.00023*day+0.00057*dusk+0.00042*gloom;
+  }
 }
 
 function buildFx() {
@@ -1224,7 +1235,7 @@ function buildFx() {
     gl_FragColor = vec4(tint, density * vA);`,
     THREE.NormalBlending, `uniform float time; ${GLSL_NOISE}`);
   smoke.pts.material.uniforms.time = TIME;
-  const sprayCap = MOBILE ? 1400 : 4800;
+  const sprayCap = MOBILE ? 900 : BALANCED ? 2200 : 4800;
   const spray = {
     pts: hyper ? hyper.sprayMist(sprayCap, GLSL_NOISE) : new THREE.InstancedMesh(
       new THREE.SphereGeometry(1, 10, 8),
@@ -1244,7 +1255,7 @@ function buildFx() {
     ior: 1.333, envMapIntensity: 1.45, transparent: true, opacity: 0.72,
     depthWrite: false, side: THREE.DoubleSide,
   });
-  const sheetCap = MOBILE ? 64 : 128;
+  const sheetCap = MOBILE ? 24 : BALANCED ? 48 : 96;
   const sheetState = hyper
     ? { sheets: hyper.splashMesh(sheetCap, sheetMaterial, GLSL_NOISE) }
     : buildLegacySheets(sheetCap, sheetMaterial);
@@ -1348,6 +1359,10 @@ function updateFx(cars, dt) {
   const waves = WX.wet > 0.06 && v3.reflection?.waves;
   const focus = waves && cars.find(c => c.id === S.selected);
   const wakeTime = performance.now() / 1000;
+  // Only run the individual spray and splash simulation where droplets
+  // resolve. A telephoto lens can still see them from farther away. Keep
+  // recording tyre trails around the focus and leave plume history intact.
+  const dropRange = broadcast ? Math.max(64,Math.min(210,52*camera.projectionMatrix.elements[5])) : Infinity;
   const windX = 1.6 + 0.85 * Math.sin(0.81 * wakeTime);
   const windZ = 0.9 + 0.65 * Math.cos(0.54 * wakeTime);
   if (waves) {
@@ -1410,7 +1425,10 @@ function updateFx(cars, dt) {
     }
     // Wet tyres throw an outward splash fan and a trail of smaller airborne drops.
     const sprayPower = WX.wet * Math.min(1, v / 60);
-    if (sprayPower > 0.12 && v > 12) {
+    const nearbyDrops = !broadcast || c.id===S.selected ||
+      (c.x-camera.position.x)**2 + (c.y+camera.position.z)**2 < dropRange*dropRange;
+    const nearTrail = focus && (c.x-focus.x)**2+(c.y-focus.y)**2 < 110*110;
+    if (sprayPower > 0.12 && v > 12 && (nearbyDrops || nearTrail)) {
       const emit = fx.sprayEmit.get(c.id) || [0, 0, 0, 0];
       const puddleEmit = fx.puddleEmit.get(c.id) || { phase: [0, 0, 0, 0], inside: [false, false, false, false] };
       fx.sprayEmit.set(c.id, emit);
@@ -1425,7 +1443,6 @@ function updateFx(cars, dt) {
         const localZ = Math.abs(axle[2]) * side;
         const wx = c.x + ch * axle[0] + sh * localZ;
         const wy = c.y + sh * axle[0] - ch * localZ;
-        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
         if (waves) {
           // Sweep the contact patch between snapshots. Never bridge a teleport.
           const tracks = puddleEmit.tracks ??= [];
@@ -1445,6 +1462,12 @@ function updateFx(cars, dt) {
           }
           last.x = wx; last.z = -wy;
         }
+        if (!nearbyDrops) {
+          emit[index] = puddleEmit.phase[index] = 0;
+          puddleEmit.inside[index] = false;
+          continue;
+        }
+        const puddleStrength = PH?.puddleAt(wx, -wy, WX.wet, 0.5, !!hyper) ?? 0;
         if (puddleStrength > 0.22) {
           if (!puddleEmit.inside[index]) puddleEmit.phase[index] = 1;
           puddleEmit.inside[index] = true;
@@ -1573,7 +1596,7 @@ function updateFx(cars, dt) {
           // Match sprayMist's packed matrix directly, without composing a
           // quaternion or copying a temporary matrix for each droplet.
           const data = pool.pts.instanceMatrix.array, i = n * 16;
-          data[i] = p.s;
+          data[i] = broadcast && !p.drop ? p.s*0.54 : p.s;
           data[i + 1] = p.vx;
           data[i + 2] = p.vy;
           data[i + 4] = p.vz;
@@ -1666,10 +1689,57 @@ function loadCar() {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  }, MOBILE ? 1 : 0);   // phones never select the 1 MB close-up model
+  }, MOBILE ? 1 : 0, finish?.loadVisibility());   // phones never select the 1 MB close-up model
 }
-function buildCarMeshes(m, color) {
-  buildNova(m, color, m.livTex);
+// Each model owns its paint, trim and instrument materials. The streamed
+// LOD geometry, wheel covers, pit lights and uploaded textures are shared.
+function discardCarParts(m) {
+  m.reflected = null;
+  if (m.mats) {
+    for (const mat of Object.values(m.mats)) if (mat?.isMaterial) mat.dispose();
+    for (const wing of m.mats.wings.values()) wing.dispose();
+  } else if (m.body?.isMesh) {
+    m.body.geometry.dispose();
+    m.body.material.dispose();
+  }
+  m.trim?.dispose();
+  m.print?.dispose();
+}
+// Distant cars subtend only a few pixels in the mirror atlas and the
+// rough road reflection. Reuse the streamed far model and the exact same
+// livery materials. No rig reparenting, GPU uploads or new paint textures.
+function secondaryCars(active,onboard) {
+  const near=5.4/Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
+  for (const m of v3.cars.values()) {
+    if (!active) {
+      if (m.reflected?.visible) {
+        m.reflected.visible = false;
+        m.hi.visible = true;
+      }
+      continue;
+    }
+    if (!m.hi?.visible || m.lod===2 || !m.lodMeshes[2].length ||
+        (m!==onboard && (m===v3.cars.get(S.selected) || camera.position.distanceToSquared(m.g.position)<near*near))) continue;
+    if (!m.reflected) {
+      m.reflected = new THREE.Group();
+      for (const part of m.lodMeshes[2]) {
+        const mesh = new THREE.Mesh(part.geometry,part.material);
+        mesh.matrixAutoUpdate = false;
+        m.reflected.add(mesh);
+      }
+      m.g.add(m.reflected);
+    }
+    m.reflected.visible = true;
+    m.hi.visible = false;
+  }
+}
+function buildCarMeshes(m, c) {
+  discardCarParts(m);
+  if (finish) {
+    m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
+  }
+  buildNova(m, m.color, m.livTex || m.trim, finish &&
+    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
@@ -1681,7 +1751,7 @@ function contactShadow(m) {   // soft dark footprint: grounds the car at every d
     x.setTransform(1, 0, 0, 0.5, 0, h / 4); x.fillStyle = g; x.fillRect(0, 0, w, w);
   }, false);
   const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.75 }), 6));
-  s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
+  s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035-carDatum, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
   const g = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.7, 1.9), std({ color, roughness: 0.5 }));
@@ -1701,34 +1771,45 @@ function newCar(c) {
   return m;
 }
 function syncCars(cars, dt) {
-  const seen = new Set();
+  const seen = new Set(), exposure = exposureSeconds();
+  const focus=cars.find(c=>c.id===S.selected);
+  const halfView=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
   for (const c of cars) {
     seen.add(c.id);
     let m = v3.cars.get(c.id);
     if (!m) { m = newCar(c); v3.cars.set(c.id, m); }
     if (c.color && c.color !== m.color) { m.color = c.color; m.dirty = true; m.tag = ""; }   // recoloured live
     const liv = c.liv || null;
-    if (liv !== m.liv) {   // a new livery (or none): paint it once its texture is in
+    if (liv !== m.liv || c.owner !== m.owner) {
+      if (c.owner !== m.owner) { m.owner=c.owner; m.livTex=null; m.dirty=true; }
       m.liv = liv;
       if (!liv) { m.livTex = null; m.dirty = true; }
-      else liveryTexture(`${S.api || ""}/api/livery/${encodeURIComponent(c.owner)}.png?v=${liv}`).then((t) => { if (m.liv === liv) { m.livTex = t; m.dirty = true; } });
+      else liveryTexture(`${S.api || ""}/api/livery/${encodeURIComponent(c.owner)}.png?v=${liv}`).then((t) => {
+        if (m.liv === liv && m.owner === c.owner) { m.livTex = t; m.dirty = true; }
+      });
     }
-    if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, m.color); else if (!m.body) simpleCar(m, m.color); }
+    if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, c); else if (!m.body) simpleCar(m, m.color); }
     m.g.visible = true;
-    m.g.position.set(c.x, 0, -c.y);
+    m.g.position.set(c.x, carDatum, -c.y);
     m.g.rotation.y = c.h;
     const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
-      const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      const k = camera.position.distanceTo(m.g.position)*halfView;
+      // On a telephoto shot, metres from the focus plane matter as well as
+      // projected size. Reserve the full rig for cars in the actual battle.
+      const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
+      m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
-      novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", v3.low || MOBILE ? 1 : 0);   // no helmet in the onboard camera's face
+      const mid=MOBILE || (!isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18)));
+      novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0);
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
           hyper.receiveShadows(mesh);
         }
       }
+      if(gfx.shadows) carShadows(m,k,isSel,separation);
       poseNova(m, c, dt);
       m.xrayK = Math.max(0, Math.min(1, (m.xrayK || 0) + (isSel && v3.xray ? dt : -dt) * 2.5));
       if (m.xrayK > 0 || m.inside) setXray(m, m.xrayK);
@@ -1737,17 +1818,20 @@ function syncCars(cars, dt) {
     }
     const v = c.v || 0;
     // body pitch under braking/throttle, roll with lateral load
-    const pitchT = (c.brk || 0) * 0.012 - (c.thr || 0) * 0.004, rollT = -(c.str || 0) * Math.min(1, (v / 70) ** 2) * 0.018;
+    const pitchT = (c.brk || 0) * 0.0058 - (c.thr || 0) * 0.0022, rollT = -(c.str || 0) * Math.min(1, (v / 70) ** 2) * 0.012;
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
+    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2);
+    if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
-    if (m.brake) m.brake.material.emissiveIntensity = (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
+    if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
-      m.discMat.emissiveIntensity = m.heat * m.heat * 24;
+      // A rotor only glows at the hot end of its temperature range.
+      m.discMat.emissiveIntensity = finish ? 3.1*Math.pow(m.heat,5) : m.heat*m.heat*24;
     }
-    m.label.visible = !c.victory && S.opts.labels && !(isSel && ["cockpit", "tcam", "wheel"].includes(curShot()));
+    m.label.visible = !c.victory && S.opts.labels && !(isSel && ["cockpit", "tcam", "rear", "wheel"].includes(curShot()));
     if (m.label.visible) {
       const tag = `${c.pos ?? ""}|${c.name}|${isSel}`;
       if (tag !== m.tag) { m.tag = tag; drawTag(m, c, isSel); }
@@ -1756,7 +1840,15 @@ function syncCars(cars, dt) {
   for (const [id, m] of v3.cars) if (!seen.has(id)) {
     // The rest of the field is still present on the server. Reuse its painted models after the lap.
     if (cars[0]?.victory) m.g.visible = false;
-    else { scene.remove(m.g); v3.cars.delete(id); }
+    else {
+      discardCarParts(m);
+      m.shadow?.geometry.dispose();
+      m.shadow?.material.dispose();
+      m.label.material.map.dispose();
+      m.label.material.dispose();
+      scene.remove(m.g);
+      v3.cars.delete(id);
+    }
   }
 }
 function drawTag(m, c, isSel) {
@@ -1776,12 +1868,28 @@ function drawTag(m, c, isSel) {
 }
 
 // ---------------------------------------------------------- pit crews: mechanics with wheel guns change all four tyres in the box
-// Pure client-side theatre. The server only says "this car is in its box"; the crew, guns, jacks and tyres are drawn here,
-// timed to the 2.4 s stop. People are a CC0 rigged human posed by a small IK rig; tools and tyres are instanced.
-const CREW_MAX = MOBILE ? 2 : 4;                 // crews drawn at once (the ones nearest the camera): 17 skinned people each
+// Box position, service and release come from separate game messages. Estimate
+// the work only until the event arrives (or when joining halfway through).
+const CREW_MAX = MOBILE ? 1 : BALANCED ? 2 : 4;                 // crews drawn at once (the ones nearest the camera): 17 skinned people each
 const crews = new Map();                         // car id -> crew state
+const stopPlans = new Map();
+on("events", events => {
+  for (const e of events) {
+    if (e.kind !== "pit" || e.car == null) continue;
+    const plan = service?.stopPlan(e);
+    if (plan) stopPlans.set(e.car, plan);
+  }
+});
+on("session", () => {
+  for (const id of crews.keys()) {
+    for (const w of v3.cars.get(id)?.wheels || []) w.spin.visible = true;
+  }
+  crews.clear();
+  stopPlans.clear();
+});
 let crewGfx = null;
-const HUB_Y = PIV.F[1], LIFT = 0.085;
+let fullKit = true;
+const HUB_Y = PIV.F[1]+carDatum, LIFT = 0.085;
 // FL FR RL RR, same order as m.wheels: [x, side (+1 = garage side), +1 front / -1 rear, hub z]
 const WHEELS = [[PIV.F[0], -1, 1, PIV.F[2]], [PIV.F[0], 1, 1, PIV.F[2]], [PIV.R[0], -1, -1, PIV.R[2]], [PIV.R[0], 1, -1, PIV.R[2]]];
 const ROLES = [["gun", 0], ["gun", 1], ["gun", 2], ["gun", 3], ["off", 0], ["off", 1], ["off", 2], ["off", 3],
@@ -1794,7 +1902,8 @@ function buildCrewGfx() {
   const N = CREW_MAX * ROLES.length;
   const mk = (geo, mat, n, cast = true) => {
     const im = new THREE.InstancedMesh(geo, mat, n);
-    im.castShadow = cast; im.frustumCulled = false; im.count = 0;
+    im.castShadow = cast; im.count = 0;
+    if (service) { im.receiveShadow=true; hyper.receiveShadows(im); }
     im.setColorAt(0, new THREE.Color(1, 1, 1));   // create the colour buffer before the first compile
     scene.add(im); return im;
   };
@@ -1815,7 +1924,18 @@ function buildCrewGfx() {
     tyre: mk(tyreG, std({ color: 0x151515, roughness: 0.88 }), CREW_MAX * 8),
     ring: mk(ringG, std({ color: 0xffffff, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.15 }), CREW_MAX * 8, false),
   };
+  if (service) Object.assign(crewGfx,service.equipment(mk,CREW_MAX,N));
   crewGfx.list = Object.values(crewGfx);
+  if (service) {
+    crewGfx.heroHelmet=crewGfx.helmet.geometry;
+    crewGfx.heroWheel=crewGfx.wheel.geometry;
+  }
+}
+
+function secondaryCrew(active) {
+  if (!service || !crewGfx?.active) return;
+  crewGfx.helmet.geometry=active ? crewGfx.helmetWide.geometry : crewGfx.heroHelmet;
+  crewGfx.wheel.geometry=active ? crewGfx.wheelWide.geometry : crewGfx.heroWheel;
 }
 
 // ---- tiny rig: everything is computed in the box's frame (x = car forward, z = garage side), then mapped to the world
@@ -1837,6 +1957,12 @@ function limb(p0, p1, r, col) {
 function at(p, yaw, im, col, tilt = 0, roll = 0) {
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(roll, yaw, tilt, "YZX"));
   put(im, new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)), col);
+}
+const patchPose=new THREE.Matrix4(), patchSize=new THREE.Vector3(), patchTone=new THREE.Color();
+function crewContact(x,z,yaw,length,width,strength) {
+  const y=z>3.4 ? 0.068 : 0.029;
+  patchPose.makeRotationY(yaw).scale(patchSize.set(length,1,width)).setPosition(x,y,z);
+  put(crewGfx.footprint,patchPose,patchTone.setRGB(strength,0,0));
 }
 function twoBone(a, b, L1, L2, pole) {   // returns [joint, end] for a two-segment limb reaching from a toward b, bending toward pole
   const dir = b.clone().sub(a); let d = dir.length(); dir.divideScalar(d || 1);
@@ -1889,20 +2015,29 @@ function prepMan(root) {
   const tex = (u, srgb) => { const t = tl.load(u); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   manTex = { shade: tex("/assets/mech_shade.jpg", true), normal: tex("/assets/mech_normal.jpg", false) };
   return { root, rest, leftSign: Math.sign(W("thighL").sub(W("hips")).applyQuaternion(corr).z) || -1,
+    skull: box.max.y - W("head").y - 0.139,
     hipH: W("hips").y - floor, ankle: W("footL").y - floor,
     thigh: len("thighL", "shinL"), shin: len("shinL", "footL"), upper: len("upperL", "foreL"), fore: len("foreL", "handL") + 0.07 };
 }
 function ensureMen(count) {
-  for (let j = manMats.length; j < count; j++) manMats.push({
-    body: new THREE.MeshStandardMaterial({ color: 0xffffff, map: manTex.shade, normalMap: manTex.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.78 }),
-    head: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
-    set(c) { this.body.color.set(c); this.head.color.set(c); },
-  });
+  for (let j = manMats.length; j < count; j++) {
+    manMats.push({
+      body: new THREE.MeshStandardMaterial({ color: 0xffffff, map: manTex.shade, normalMap: manTex.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.78 }),
+      head: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
+      set(c) { this.body.color.set(c); this.head.color.set(c); },
+    });
+    service?.raceSuit(manMats[j].body);
+  }
   for (let i = men.length; i < count * ROLES.length; i++) {
     const o = skClone(manProto.root), b = findBones(o), mm = manMats[Math.floor(i / ROLES.length)];
     for (const m of b.__meshes) {
       m.material = /head/i.test(m.material.name) ? mm.head : mm.body;
-      m.castShadow = true; m.frustumCulled = false;
+      if (service && m.material === mm.head) m.visible = false;
+      m.castShadow = true;
+      if (service) { m.receiveShadow=true; hyper.receiveShadows(m); }
+      // A skinned mesh's bind-pose bounds are invalid once the hips have
+      // moved to the pit box. Track a conservative sphere around the suit.
+      m.boundingSphere=new THREE.Sphere();
     }
     o.visible = false; o.updateMatrixWorld(true);
     men.push({ o, b });
@@ -1913,7 +2048,8 @@ function setBone(bone, qB, posB) {   // orientation (and optionally position) gi
   if (posB) bone.position.copy(par.worldToLocal(posB.clone().applyMatrix4(_F)));
   par.getWorldQuaternion(_pq);
   bone.quaternion.copy(_pq.invert().multiply(_qBox.clone().multiply(qB)));
-  bone.updateMatrixWorld(true);
+  // getWorldPosition/Quaternion refresh just the ancestor chain during
+  // IK. The main scene traversal updates the full rig once before drawing.
 }
 function aim(man, n, dirB, posB) {   // point bone n along dirB, twisting as little as possible from its rest pose
   const r = manProto.rest[n];
@@ -1927,20 +2063,39 @@ function poseMan(man, f, suit) {
   _yq.setFromAxisAngle(_UP, f.yaw);
   const fwd = V(Math.cos(f.yaw), 0, -Math.sin(f.yaw)), lat = V(Math.sin(f.yaw), 0, Math.cos(f.yaw));
   const root = V(f.x, 0, f.z), walking = f.walk != null;
-  const stride = walking ? Math.sin(f.walk) * 0.26 : 0, bob = walking ? Math.abs(Math.cos(f.walk)) * 0.03 : 0;
-  const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob;
+  const stride = walking ? Math.sin(f.walk)*0.26 : f.stagger || 0;
+  const bob = walking ? Math.abs(Math.cos(f.walk))*0.03 : 0;
+  const floor=service ? 0.022+0.035*seg(f.z,3.27,3.59) : 0;
+  const crouch = f.crouch || 0, hipH = M.hipH * (1 - crouch * 0.44) + bob + floor;
   const lean = f.lean || 0, tdir = _UP.clone().multiplyScalar(Math.cos(lean)).addScaledVector(fwd, Math.sin(lean));
   man.o.visible = true;
-  man.o.updateMatrixWorld(true);
+  for(const m of man.b.__meshes) {
+    if(!m.visible) continue;
+    const bounds=m.boundingSphere;
+    bounds.center.set(f.x,0.91-crouch*0.24,f.z).applyMatrix4(_F);
+    bounds.radius=1.55;
+    bounds.applyMatrix4(_m4.copy(m.matrixWorld).invert());
+  }
   aim(man, "hips", tdir, root.clone().setY(hipH).addScaledVector(fwd, -crouch * 0.06));
+  if (service) {
+    const center=boneB(man,"head").addScaledVector(tdir,M.skull).addScaledVector(fwd,0.022);
+    at(center,f.yaw+f.glance,fullKit?crewGfx.helmet:crewGfx.helmetWide,suit,
+      -0.08-0.62*lean-0.29*crouch+f.chin);
+    // Broad occlusion under the torso, biased away from the nearest boom.
+    const dx=f.x-(f.x< -0.5?-2.3:1.3), dz=f.z-THREE.MathUtils.clamp(f.z,-1.32,1.32);
+    crewContact(f.x+0.062*dx,f.z+0.092*dz,Math.atan2(-dz,dx),1.73,1.24,0.44+0.11*crouch);
+  }
   for (const sd of [-1, 1]) {
     const n = sd === M.leftSign ? "L" : "R";
     const hip = boneB(man, "thigh" + n);
-    const foot = root.clone().addScaledVector(lat, sd * 0.12).addScaledVector(fwd, sd * stride + crouch * 0.22).setY(M.ankle);
+    const swing=walking ? Math.max(0,sd*Math.cos(f.walk)) : 0;
+    const foot = root.clone().addScaledVector(lat, sd*(0.12+0.079*crouch))
+      .addScaledVector(fwd,sd*stride+crouch*0.16).setY(M.ankle+floor+swing*0.092);
     const [knee, end] = twoBone(hip, foot, M.thigh, M.shin, fwd.clone().addScaledVector(lat, sd * 0.15));
     aim(man, "thigh" + n, knee.clone().sub(hip));
     aim(man, "shin" + n, end.clone().sub(knee));
     setBone(man.b["foot" + n], _yq.clone().multiply(M.rest["foot" + n].q));
+    if(service) crewContact(end.x+0.067*fwd.x,end.z+0.067*fwd.z,f.yaw,0.57,0.303,0.82-0.5*swing);
   }
   const hands = [];
   [-1, 1].forEach((sd, i) => {
@@ -1956,7 +2111,7 @@ function poseMan(man, f, suit) {
 }
 
 // where each mechanic stands, what they hold, at time s into the stop (s < 0: waiting for the car; rel >= 0: car released)
-function crewPose(role, k, s, D, rel, lift) {
+function crewPose(role, k, s, D, rel, lift, swing) {
   const R = { tyres: [] };
   const relK = rel >= 0 ? ease(rel / 0.45) : 0;
   if (role === "gun") {
@@ -1975,7 +2130,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const [wx, sd, e, hz] = WHEELS[k];
     const u = seg(s, TL.offA, TL.offB);
     const hub = V(wx, HUB_Y + lift, sd * hz);
-    const tp = hub.clone().add(V(e * 0.75 * u, 0.12 * u, sd * 1.15 * u));
+    const tp = hub.clone().add(V(e * 0.78 * seg(u,0.28,1), 0.12 * u, sd * 1.15 * u));
     const x = wx + e * (0.72 + 0.55 * u + relK * 0.3), z = sd * (1.5 + 0.85 * u + relK * 0.3);
     R.fig = { x, z, yaw: yawTo(tp.x - x, tp.z - z), crouch: 0.45 - 0.2 * u, lean: 0.3 };
     if (s >= TL.offA) {
@@ -1987,6 +2142,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const u = seg(s, TL.onA, TL.onB), back = Math.max(seg(s, TL.onB + 0.1, TL.onB + 0.45), relK);
     const hub = V(wx, HUB_Y + lift, sd * hz), ready = V(wx - e * 0.65, HUB_Y + 0.14, sd * 1.8);
     const tp = ready.clone().lerp(hub, u);
+    tp.x = ready.x + (hub.x-ready.x)*seg(u,0,0.69);
     const x = wx - e * (1.0 - 0.4 * u + 0.35 * back), z = sd * (2.05 - 0.45 * u + 0.5 * back);
     R.fig = { x, z, yaw: yawTo(tp.x - x, tp.z - z), crouch: (0.35 + 0.15 * u) * (1 - back), lean: 0.3 * (1 - back) };
     if (s < TL.onB) {
@@ -1997,7 +2153,7 @@ function crewPose(role, k, s, D, rel, lift) {
     const inK = seg(s, 0, 0.12), up = lift / LIFT;
     const cradle = V(3.25 - 0.6 * inK, 0.1 + lift * 1.1, 0);
     const a = 0.55 - 0.3 * up, dir = V(Math.cos(a), Math.sin(a), 0);
-    const aside = relK;
+    const aside = Math.max(relK, seg(s,D-0.28,D+0.18));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const off = V(0.3 * aside, 0, 2.6 * aside);
     R.jack = { p: cradle.clone().add(off), dir };
@@ -2005,21 +2161,27 @@ function crewPose(role, k, s, D, rel, lift) {
       hands: [handle.clone().add(V(0, 0, -0.2)).add(off), handle.clone().add(V(0, 0, 0.2)).add(off)] };
   } else if (role === "rjack") {
     const inK = seg(s, 0, 0.3), up = lift / LIFT, back = relK;
-    const cradle = V(-2.95, 0.12 + lift * 1.1, 0), a = 0.55 - 0.3 * up, dir = V(-Math.cos(a), Math.sin(a), 0);
+    const co=Math.cos(swing), si=Math.sin(swing);
+    const cradle=V(-2.95,0.12+lift*1.1,0), a=0.55-0.3*up;
+    const dir=V(-co*Math.cos(a),Math.sin(a),si*Math.cos(a));
     const handle = cradle.clone().addScaledVector(dir, 1.6);
     const wait = V(-4.6, 0, 2.6);
-    const home = V(handle.x - 0.55 - back * 0.6, 0, 0);
+    const home=V(handle.x-0.55*co-back*0.6,0,handle.z+(0.55+back*0.75)*si);
     const p = wait.clone().lerp(home, inK);
-    R.fig = { x: p.x, z: p.z, yaw: 0, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
-    if (inK >= 1) { R.jack = { p: cradle, dir }; R.fig.hands = [handle.clone().add(V(0, 0, -0.2)), handle.clone().add(V(0, 0, 0.2))]; }
+    R.fig = { x: p.x, z: p.z, yaw: swing, crouch: 0.15 + 0.45 * up, lean: 0.25 + 0.35 * up, walk: inK > 0 && inK < 1 ? s * 18 : null };
+    if (inK >= 1) {
+      R.jack={p:cradle,dir};
+      R.fig.hands=[-0.2,0.2].map(d=>handle.clone().add(V(si*d,0,co*d)));
+    }
   } else if (role === "lolli") {
-    const go = rel >= 0 || s >= D - 0.12;
+    const go = rel >= 0;
     const tilt = go ? 0 : 1.05, aside = relK;
     const x = 6.3 + aside * 0.4, z = -0.3 + aside * 2.6;
     const hand = V(x - 0.38, 1.12, z);
     const pdir = V(-Math.sin(tilt), Math.cos(tilt), 0);
     R.pole = { a: hand.clone().addScaledVector(pdir, -0.25), b: hand.clone().addScaledVector(pdir, 1.55), green: go };
     R.fig = { x, z, yaw: Math.PI, crouch: 0, lean: 0.08, hands: [hand.clone().add(V(0, -0.05, -0.06)), hand.clone().addScaledVector(pdir, 0.3).add(V(0, 0, 0.06))] };
+    if (service) R.fig = { x:3.35, z:2.26, yaw:yawTo(-3.35,-2.26), lean:0.09 };
   } else if (role === "hold") {
     const sd = k, back = relK;
     R.fig = { x: -0.35, z: sd * (1.45 + 0.45 * back), yaw: yawTo(0, -sd), crouch: 0.3 * (1 - back), lean: 0.42 * (1 - back) };
@@ -2029,6 +2191,28 @@ function crewPose(role, k, s, D, rel, lift) {
 }
 
 const _tc = new THREE.Color();
+// The game reports a count, not individual wheel IDs. A two-wheel
+// service is staged at the rear. Never remove a wheel during a penalty.
+function changeWheel(cr,k) {
+  return cr.changes == null || cr.changes === 4 || (cr.changes === 2 && k >= 2);
+}
+function workTime(cr,k) {
+  if (cr.relT >= 0) return Math.max(cr.stopT,cr.dur);
+  if (!service || k == null || k < 0) return cr.stopT;
+  return Math.max(0,cr.stopT-[0.05,0.11,0.08,0.025][k])*(cr.changes===2 ? 1.25 : 1);
+}
+function airLine(grip,k,now) {
+  const [x,sd] = WHEELS[k];
+  const end=V(x-modelOffset,3.49,sd*1.94);
+  const control=V(x+0.46*Math.sign(x),0.89,sd*(3.38+0.08*Math.sin(now*0.003+k)));
+  let last=grip;
+  for(let j=1;j<=9;j++) {
+    const u=j/9;
+    const p=grip.clone().multiplyScalar((1-u)**2).addScaledVector(control,2*u*(1-u)).addScaledVector(end,u*u);
+    limb(last,p,0.016,_tc.set(j===2 || j===8 ? 0xf0c246 : 0x191c20));
+    last=p;
+  }
+}
 function drawCrew(cr, now, slot) {
   const b = cr.frame;
   _F.makeRotationY(b.h).setPosition(b.x, 0, -b.y); _Finv.copy(_F).invert(); _qBox.setFromAxisAngle(_UP, b.h);
@@ -2037,7 +2221,9 @@ function drawCrew(cr, now, slot) {
   const s = cr.stopT, D = cr.dur, rel = cr.relT;
   const lift = cr.lift;
   ROLES.forEach(([role, k], i) => {
-    const P0 = crewPose(role, k, s, D, rel, lift);
+    const corner = role==="gun" || role==="off" || role==="on";
+    if (corner && !changeWheel(cr,k)) return;
+    const P0 = crewPose(role, k, corner ? workTime(cr,k) : s, D, rel, lift,cr.jackSwing||0);
     let f = P0.fig, dx = 0, dz = 0;
     // walking out of the garage before the car arrives, and back in afterwards
     const spawn = V(f.x * 0.55 + (i % 3 - 1) * 0.6, 0, 4.6 + (i % 2) * 0.8);
@@ -2054,43 +2240,86 @@ function drawCrew(cr, now, slot) {
     }
     const sh = V(dx, 0, dz);
     if (f.hands) f.hands = f.hands.map((h) => h && h.clone().add(sh));
+    if (cr.serving) {
+      f.z+=Math.sign(f.z)*0.38;
+      f.lean=0.08;
+      f.hands=null;
+    }
+    if(service) {
+      // A wheel operator braces one boot ahead and turns to see the car
+      // coming into the box. Keep both hands on the tool through the turn.
+      const offset=(cr.id||0)*0.73+i*3.81, breath=Math.sin(offset+now*0.0027);
+      const waiting=cr.relT<0 && s<=0 && !cr.serving && w===1;
+      f.stagger=Math.sin(offset)*0.087;
+      f.lean=(f.lean||0)+0.029*Math.sin(offset)+0.016*breath;
+      f.glance=waiting && corner ? Math.sign(f.z)*(0.25+0.091*breath) : 0.045*breath;
+      f.chin=0.028*Math.sin(offset*1.39)+0.015*breath+(waiting&&corner ? 0.105 : 0);
+    }
     const man = men[slot * ROLES.length + i];
     const hands = poseMan(man, f, suit);
     const mid = hands[0].clone().add(hands[1]).multiplyScalar(0.5);
     if (P0.gun) {
-      const g = P0.gun, p = w < 1 ? hands[0].clone() : g.p.clone();
+      const g = P0.gun, p = w < 1 || cr.serving ? hands[0].clone() : g.p.clone();
       const jit = g.spin ? Math.sin(now * 0.09 + i) * 0.006 : 0;
-      at(p.add(V(jit, jit, 0)), w < 1 ? f.yaw : (g.dir > 0 ? -Math.PI / 2 : Math.PI / 2), crewGfx.gun, suit, 0, g.spin ? now * 0.05 : 0);
+      at(p.add(V(jit, jit, 0)), w < 1 ? f.yaw : (g.dir > 0 ? -Math.PI / 2 : Math.PI / 2), crewGfx.wrench || crewGfx.gun, suit, 0, jit*4);
+      if (service) { airLine(p,k,now); return; }
       // air line down to the floor and away to the garage
       const back = p.clone().add(V(0, -0.02, g.dir < 0 ? 0.05 : -0.05)), fl = V(p.x, 0.03, p.z + 0.35);
       limb(back, fl, 0.022, _tc.set(0x111111)); limb(fl, V(p.x + 0.4, 0.03, 4.2), 0.022, _tc.set(0x111111));
     }
-    if (P0.jack && w >= 1) {
-      const j = P0.jack, q = _Q.setFromUnitVectors(V(1, 0, 0), j.dir.clone().normalize());
+    if (P0.jack && w >= 1 && !cr.serving) {
+      const j=P0.jack, q=_Q.setFromEuler(new THREE.Euler(0,Math.atan2(-j.dir.z,j.dir.x),Math.asin(j.dir.y),"YZX"));
       put(crewGfx.jack, new THREE.Matrix4().compose(j.p, q, new THREE.Vector3(1, 1, 1)), suit);
     }
-    if (P0.pole) {
+    if (P0.pole && service) {
+      const panel=V(2.51-modelOffset,2.63,0);
+      limb(V(panel.x,3.87,0.26),panel,0.031,_tc.set(0x343438));
+      at(panel,0,crewGfx.panel);
+      for (const z of [-0.212,0,0.212]) at(V(panel.x,2.63,z),0,crewGfx.light,_tc.set(P0.pole.green ? 0x00ff62 : 0xff2415));
+    } else if (P0.pole) {
       const pl = P0.pole;
       if (w < 1) { pl.a = pl.a.clone().add(sh); pl.b = pl.b.clone().add(sh); }
       limb(pl.a, pl.b, 0.022, _tc.set(0x1a1a1a));
       at(pl.b, Math.PI, crewGfx.disc, _tc.set(pl.green ? 0x22dd55 : 0xff2a2a));
     }
     for (const t of P0.tyres) {
-      const p = w < 1 ? mid.clone().add(V(0, -0.12, 0)) : t.p;
+      const p = w < 1 || cr.serving ? mid.clone().add(V(0, -0.12, 0)) : t.p;
       const comp = t.old ? cr.oldTyre : cr.newTyre;
+      if (service) {
+        const transform=new THREE.Matrix4().makeScale(1,1,k<2 ? 0.86 : 1.13).setPosition(p);
+        put(fullKit?crewGfx.wheel:crewGfx.wheelWide,transform,_tc.setHex(TYRE_HEX[comp] || 0xffd21f));
+        const clearance=THREE.MathUtils.clamp((p.y-0.36)*2.9,0,1);
+        crewContact(p.x,p.z,0,0.68+clearance,0.62+0.45*clearance,0.79-0.47*clearance);
+        continue;
+      }
       at(p, 0, crewGfx.tyre);
       at(p, 0, crewGfx.ring, _tc.setHex(TYRE_HEX[comp] || 0xffd21f));
     }
   });
 }
 
-function updateCrews(cars, dt, now) {
+function updateCrews(cars, dt, now, clock) {
   if (!T || !T.pit || !T.pit.boxes) return;
   const srvNow = Date.now() / 1000 + (S.race.skew || 0);
   // only the grid waits for lights out. In quali S.race.at is when the session ENDS, so it's always ahead: holding on it
   // froze every crew for the whole session (cars parked, nobody moved)
   const gridHold = S.race.phase !== "quali" && S.race.at && S.race.at > srvNow;
   const seen = new Set();
+  // Team-mates share one crew. Give the box to the stopped car, then
+  // to the nearest arrival. A queued car must not spawn another 17 people.
+  const serving = new Map();
+  for (const c of cars) {
+    const box = T.pit.boxes[c.slot];
+    if (!box || !["pit_in","boxed"].includes(c.st)) continue;
+    const d = c.st === "boxed" ? 0 : Math.hypot(c.x-box.x,c.y-box.y);
+    if (d < (serving.get(c.slot)?.d ?? 160)) serving.set(c.slot,{id:c.id,d});
+  }
+  for (const c of cars) {
+    const cr = crews.get(c.id);
+    if (cr?.stopT && cr.relT < 0.55 && c.st === "pit_out" && serving.get(c.slot)?.d > 0) {
+      serving.set(c.slot,{id:c.id,d:0});
+    }
+  }
   for (const c of cars) {
     const b = c.slot != null && T.pit.boxes[c.slot];
     if (!b) continue;
@@ -2098,29 +2327,48 @@ function updateCrews(cars, dt, now) {
     let cr = crews.get(c.id);
     const inPit = c.st === "pit_in" || c.st === "boxed";
     if (inPit || c.pitreq) loadCrew();
+    if (serving.has(c.slot) && serving.get(c.slot).id !== c.id) continue;
     if (!cr) {
       if (!(c.st === "boxed" || (c.st === "pit_in" && d < 160))) continue;
-      cr = { id: c.id, frame: { x: b.x, y: b.y, h: b.heading }, outT: c.st === "boxed" && d < 2 ? 99 : 0, stopT: 0, relT: -1, backT: -1,
+      cr = { id: c.id, frame: { x: b.x, y: b.y, h: b.heading }, outT: d < 45 ? 99 : 0, stopT: 0, relT: -1, backT: -1,
         dur: 2.4, color: c.color || "#888", oldTyre: c.tyre, newTyre: c.next, cued: false, lift: 0 };
       crews.set(c.id, cr);
     }
     seen.add(c.id);
     cr.color = c.color || cr.color;
-    cr.outT += dt;
+    // A skipped interval in a replay (or a restored background tab) can
+    // carry a car all the way from the pit entry to the jacks. Never start
+    // a wheel change with the operators still walking through the vehicle.
+    cr.outT += Math.max(dt,clock-(cr.lastTime??clock));
+    cr.lastTime=clock;
     const held = gridHold;
     const stopped = inPit && v < 0.4 && d < 2.5;
     if (cr.relT < 0 && cr.backT < 0) {
-      if (!cr.cued && c.st === "pit_in" && d < 45 && v > 0.4 && !held) {   // the car's arriving: tell the director
+      if (!S.latest?.pitReplay && !cr.cued && c.st === "pit_in" && d < 45 && v > 0.4 && !held) {   // the car's arriving: tell the director
         cr.cued = true;
         director.events.push({ kind: "stop", id: c.id, at: now, prio: 4, text: `${dname(c)} · PIT STOP${c.pen > 0.05 && S.race.phase === "race" ? ` · ${Math.round(c.pen)}s PENALTY TO SERVE` : ""}` });
       }
       if (stopped) {
+        cr.outT=Math.max(cr.outT,WALK_T+ROLES.length*0.045);
+        if(service) cr.jackSwing=Math.max(cr.jackSwing||0,service.jackSwing(c,cars));
         cr.frame.x = c.x; cr.frame.y = c.y; cr.frame.h = c.h;   // lock exactly onto where the car stopped
         if (cr.stopT === 0) { cr.oldTyre = c.tyre; cr.newTyre = TYRE_HEX[c.next] ? c.next : "medium"; cr.dur = 2.4 + 6 * (c.dmg || 0); }
+        const plan = stopPlans.get(c.id);
+        if (plan && Math.abs(clock-plan.t) < 30) {
+          cr.dur = plan.seconds;
+          cr.changes = plan.tyres;
+          cr.newTyre = plan.tyres===4 ? plan.compound : cr.oldTyre;
+          cr.parkedAt = plan.t;
+        }
         // serving a time penalty: the crew stands back until it's done (the stop clock on screen says why)
         if (c.psv > 0) { cr.penT = (cr.penT || 0) + dt; cr.stopT = Math.max(cr.stopT, 1e-6); cr.serving = true;
           if (S.selected === c.id && director.shot.startsWith("pit") && c.psv < 20) director.until = Math.max(director.until, now + 1500); }
-        else if (!held) { cr.serving = false; cr.stopT += dt; }
+        else if (!held) {
+          cr.serving = false;
+          cr.started ??= clock;
+          const from = cr.parkedAt != null && !cr.penT ? cr.parkedAt : cr.started;
+          cr.stopT = Math.max(1e-6, clock - from);
+        }
       } else if (cr.stopT > 0 && (v > 0.4 || c.st === "pit_out" || c.st === "track")) {
         cr.relT = 0;
         if (S.selected === c.id && director.shot.startsWith("pit")) director.until = Math.min(director.until, now + 1600);
@@ -2135,13 +2383,17 @@ function updateCrews(cars, dt, now) {
     if (!manProto) continue;
     // the car itself: up on the jacks, wheels off while the tyres are swapped
     const { stopT: s, dur: D, relT: rel } = cr;
-    cr.lift = LIFT * (s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
+    cr.lift = LIFT * (cr.changes !== 0 && s > 0 ? seg(s, 0.1, 0.28) * (1 - seg(s, D - 0.32, D - 0.08)) : 0) * (rel >= 0 ? 1 - seg(rel, 0, 0.1) : 1);
     const m = v3.cars.get(c.id);
     if (m && cr.stopT > 0 && cr.relT < 0) {
       m.g.position.y += cr.lift;
       m.wheels.forEach((w, i) => {
-        w.spin.visible = !(cr.stopT >= TL.offA && cr.stopT < TL.onB);
-        if (cr.stopT >= TL.onB) w.ring.material.color.setHex(TYRE_HEX[cr.newTyre] || 0xffffff);
+        const work = workTime(cr,i);
+        w.spin.visible = !changeWheel(cr,i) || work < TL.offA || work >= TL.onB;
+        if (changeWheel(cr,i) && work >= TL.onB) {
+          w.ring.material.color.setHex(TYRE_HEX[cr.newTyre] || 0xffffff);
+          if(m.tread) m.tread.value = cr.newTyre==="wet" ? 1 : cr.newTyre==="inter" ? 0.58 : 0;
+        }
       });
     } else if (m && cr.relT >= 0) {
       m.g.position.y += cr.lift;
@@ -2151,7 +2403,10 @@ function updateCrews(cars, dt, now) {
   for (const [id, cr] of crews) if (!seen.has(id)) { const m = v3.cars.get(id); if (m) for (const w of m.wheels) w.spin.visible = true; crews.delete(id); }
 }
 
-const crewFrustum = new THREE.Frustum(), crewBounds = new THREE.Sphere(new THREE.Vector3(), 16);
+// The same ordered list can reuse its skeletons, hose and tool buffers
+// between updates. Always solve the close-up action at the full frame rate.
+let posedAt = -Infinity, posedCrews = [];
+const crewFrustum = new THREE.Frustum(), crewBounds = new THREE.Sphere(new THREE.Vector3(), 7.5);
 function renderCrews(now) {
   if (!manProto || (!crews.size && !crewGfx?.active)) return;
   // Keep stop timing running off camera, but pose only crews the current shot
@@ -2162,14 +2417,26 @@ function renderCrews(now) {
     .filter(([cr, dd]) => {
       crewBounds.center.set(cr.frame.x, 1, -cr.frame.y);
       return dd < 420 && crewFrustum.intersectsSphere(crewBounds);
-    }).sort((a, b) => a[1] - b[1]).slice(0, v3.low ? 1 : CREW_MAX);
+    }).sort((a,b) => (b[0].id===S.selected)-(a[0].id===S.selected) || a[1]-b[1])
+    .slice(0, CREW_MAX);
   if (!list.length && !crewGfx?.active) return;
+  if (service && list.length && posedCrews.length === list.length && list.every(([cr,dd],i) => {
+    if (cr !== posedCrews[i]) return false;
+    const waiting = cr.outT>WALK_T+0.8 && cr.stopT===0 && cr.backT<0;
+    return now-posedAt < (waiting ? 100 : dd>42 ? 65 : dd>22 ? 32 : 0);
+  })) return;
+  posedAt=now;
+  posedCrews=list.map(([cr])=>cr);
   if (!crewGfx) buildCrewGfx();
   crewGfx.active = list.length > 0;
   for (const im of crewGfx.list) im.count = 0;
   ensureMen(list.length);
   for (const m of men) m.o.visible = false;
-  list.forEach(([cr], j) => drawCrew(cr, now, j));
+  const halfAngle=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
+  list.forEach(([cr,dd], j) => {
+    fullKit=cr.fullKit=dd*halfAngle<(cr.fullKit?12:10);
+    drawCrew(cr, now, j);
+  });
   // Detached skeletons stay reusable without updating thousands of idle bones.
   for (const { o } of men) {
     if (o.visible && !o.parent) scene.add(o);
@@ -2177,7 +2444,11 @@ function renderCrews(now) {
   }
   for (const im of crewGfx.list) {
     im.visible = im.count > 0;
-    if (im.visible) { im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
+    if (im.visible) {
+      im.instanceMatrix.needsUpdate = true;
+      im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+    }
   }
 }
 v3.crews = crews;
@@ -2197,7 +2468,11 @@ function resetDirector() {
 }
 on("session", resetDirector);
 on("lock", () => { director.until = 0; });   // locked: cut to the car now; unlocked: the director picks the action now
-function curShot() { return v3.cam === "auto" ? director.shot : v3.cam; }
+function curShot() {
+  if (v3.cam !== "auto") return v3.cam;
+  if (S.latest?.pitReplay && director.shot === "tcam" && PQ.get("camera")==="cockpit") return "cockpit";
+  return broadcast ? broadcast.directorShot(director.shot) : director.shot;
+}
 const dname = (c) => (multi() ? c.name : c.owner || c.name || "").toUpperCase();
 function detectEvents(cars, now) {
   const byPos = new Map(cars.map((c) => [c.pos, c]));
@@ -2237,14 +2512,15 @@ const SHOTS = {
   grid: { shots: ["heli", "tv"], hold: 7000 }, solo: { shots: ["tv", "chase", "heli", "tcam"], hold: 8000 },
 };
 function pickShot(kind) {
-  const opts2 = SHOTS[kind].shots.filter((s) => s !== director.shot && !director.recent.slice(-1).includes(s));
-  const list = opts2.length ? opts2 : SHOTS[kind].shots;
+  const choices = broadcast ? SHOTS[kind].shots.map(broadcast.directorShot) : SHOTS[kind].shots;
+  const opts2 = choices.filter((s) => s !== director.shot && !director.recent.slice(-1).includes(s));
+  const list = opts2.length ? opts2 : choices;
   return list[Math.floor(Math.random() * list.length)];
 }
 function cutTo(car, kind, now, prio, text, cars) {
   const shot = pickShot(kind), prevSel = cars.find((c) => c.id === S.selected);
   // nearby action: pan the camera there instead of a hard cut
-  const pan = camera && prevSel && car.id !== prevSel.id && Math.hypot(car.x - prevSel.x, car.y - prevSel.y) < 220 && (kind === "slide" || kind === "contact" || kind === "off" || kind === "pass");
+  const pan = !broadcast && camera && prevSel && car.id !== prevSel.id && Math.hypot(car.x - prevSel.x, car.y - prevSel.y) < 220 && (kind === "slide" || kind === "contact" || kind === "off" || kind === "pass");
   if (pan) director.pan = { p: camera.position.clone(), t: smooth ? smooth.t.clone() : P(prevSel.x, prevSel.y), start: now, dur: 850 };
   else director.pan = null;
   select(car.id, "director"); director.shot = shot; director.recent = director.recent.concat(shot).slice(-3);
@@ -2257,15 +2533,22 @@ function runDirector(cars, now) {
   if (!cars.length) return;
   // Pit-box teleports and the parade are not overtakes. Keep the user's lock for the next grid.
   if (v3.cam === "orbit" && now > director.manual) setCam("auto");
+  const cue = S.latest?.pitReplay;
+  if (cue && v3.cam === "auto" && S.locked == null) {
+    if (cue.id !== S.selected) select(cue.id, "director");
+    director.shot = cue.shot;
+    return;
+  }
   if (["results", "break", "overnight"].includes(S.race.phase)) return;
   // Stay with the first car home during runoff. Penalties can still change the official winner.
   const first = S.latest?.race?.flag_car;
   if (first && v3.cam === "auto" && S.locked == null) {
     const car = cars.find(c => c.name === first && c.st === "track");
     if (car) {
-      if (S.selected !== car.id || director.shot !== "chase") resetDirector();
+      const finishShot = broadcast ? "tv" : "chase";
+      if (S.selected !== car.id || director.shot !== finishShot) resetDirector();
       select(car.id, "director");
-      director.shot = "chase";
+      director.shot = finishShot;
       return;
     }
   }
@@ -2307,11 +2590,21 @@ function showCaption(text, kind) {
 
 // ---------------------------------------------------------- cameras
 const tmp = new THREE.Vector3();
-function place(c, dt) {
+function place(c, dt, cars) {
+  camera.up.set(0,1,0);
   const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
   const pos = c ? P(c.x, c.y) : null;
   let fov = 60, want, target, lerpK = 1;
-  const shot = c?.victory && v3.cam === "auto" ? "parade" : c ? curShot() : "orbit";
+  let shot = c?.victory && v3.cam === "auto" ? (broadcast ? "tv" : "parade") : c ? curShot() : "orbit";
+  let frame;
+  if (shot === "tv" && v3.trackside) {
+    frame = v3.trackside(c,cars,pos,camera.aspect,dt,v3.audioShot!=="tv");
+    if (!frame) shot = "tcam";
+  }
+  // The temporary loading box is centred above the ground and has no sprung frame.
+  const mount = broadcast && c && v3.cars.get(c.id);
+  const body = mount?.lodMeshes && mount.body;
+  v3.audioShot=shot;
   switch (shot) {
     case "parade": {
       const angle = 0.52 * Math.sin(performance.now() / 5400);
@@ -2333,20 +2626,61 @@ function place(c, dt) {
       if (!hyper && v3.cam === "auto") lerpK = 1 - Math.exp(-dt * 7);
       break;
     }
-    case "cockpit": want = pos.clone().addScaledVector(fwd, 0.02).add(tmp.set(0, 0.8, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -0.6, 0)); fov = 74 + Math.min(8, (c.v || 0) / 12); break;   // want = the NOVA driver's eyes
-    case "tcam": want = pos.clone().addScaledVector(fwd, -1.05).add(tmp.set(0, 1.32, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -1.1, 0)); fov = 64; break;
-    case "wheel": want = pos.clone().addScaledVector(fwd, -0.9).addScaledVector(side, 1.05).add(tmp.set(0, 0.42, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, 0.1, 0)); fov = 70; break;
+    case "cockpit": case "wheel": {
+      const wheel = shot === "wheel";
+      const eye = wheel ? new THREE.Vector3(-0.9, 0.42, 1.05) : new THREE.Vector3(0.02, 0.8, 0);
+      const sight = new THREE.Vector3(20, wheel ? 0.1 : -0.6, 0);
+      fov = wheel ? 70 : 74 + Math.min(8, (c.v || 0) / 12);
+      if (body) {
+        ({want, target} = finish.mountedView(body, c.h, mount.g.position, camera.up, eye, sight, fov));
+      } else {
+        want = pos.clone().addScaledVector(fwd, eye.x).addScaledVector(side, eye.z).setY(eye.y);
+        target = want.clone().addScaledVector(fwd, sight.x).setY(want.y + sight.y);
+      }
+      break;
+    }
+    case "rear": case "tcam": {
+      const reverse = shot === "rear";
+      if (body) {
+        ({want,target,fov}=finish.onCar(body,c.h,reverse,mount.g.position,camera.up,camera.aspect));
+        break;
+      }
+      want = pos.clone().addScaledVector(fwd, -1.05).setY(1.32);
+      const reach = reverse ? -20 : 20;
+      target = want.clone().addScaledVector(fwd, reach).add(tmp.set(0, -(reverse ? 1.9 : 1.1), 0));
+      fov = reverse ? 57 : 64;
+      break;
+    }
     case "pitcam": case "pitwide": case "pitfront": {   // fixed cameras on the pit box: the car drives into frame
       const cr = crews.get(c.id), bx = T.pit && T.pit.boxes && T.pit.boxes[c.slot];
       const b = cr ? cr.frame : bx ? { x: bx.x, y: bx.y, h: bx.heading } : { x: c.x, y: c.y, h: c.h };
       const o = P(b.x, b.y), bf = new THREE.Vector3(Math.cos(b.h), 0, -Math.sin(b.h)), bs = new THREE.Vector3(Math.sin(b.h), 0, Math.cos(b.h));
-      if (shot === "pitcam") { want = o.clone().addScaledVector(bf, 7.2).addScaledVector(bs, -6.2).add(tmp.set(0, 1.8, 0)); target = o.clone().addScaledVector(bf, -0.4).addScaledVector(bs, 0.6).add(tmp.set(0, 0.5, 0)); fov = 44; }
-      else if (shot === "pitwide") { want = o.clone().addScaledVector(bf, -7.5).addScaledVector(bs, -8.5).add(tmp.set(0, 5.2, 0)); target = o.clone().addScaledVector(bf, 0.6).addScaledVector(bs, 0.6).add(tmp.set(0, 0.3, 0)); fov = 46; }
+      if (shot === "pitcam") { want = o.clone().addScaledVector(bf, 7.2).addScaledVector(bs, broadcast ? -8.3 : -6.2).add(tmp.set(0, broadcast ? 2.85 : 1.8, 0)); target = o.clone().addScaledVector(bf, -0.4).addScaledVector(bs, 0.6).add(tmp.set(0, 0.5, 0)); fov = broadcast ? 34 : 44; }
+      else if (shot === "pitwide") { want = o.clone().addScaledVector(bf, -6.2).addScaledVector(bs, -9.5).add(tmp.set(0, 4.7, 0)); target = o.clone().addScaledVector(bf, 0.6).addScaledVector(bs, 0.6).add(tmp.set(0, 0.3, 0)); fov = broadcast ? 32 : 46; }
       else { want = o.clone().addScaledVector(bf, 13).addScaledVector(bs, -4.4).add(tmp.set(0, 1.05, 0)); target = o.clone().addScaledVector(bs, 0.3).add(tmp.set(0, 0.55, 0)); fov = 27; }
       break;
     }
-    case "heli": want = pos.clone().addScaledVector(fwd, -45).addScaledVector(side, 18).add(tmp.set(0, 42, 0)); target = pos.clone().addScaledVector(fwd, 12); fov = 42; lerpK = 1 - Math.exp(-dt * 2.2); break;
+    case "heli": {
+      if (broadcast) {
+        // A stabilized long lens. Drift on a fixed course between cuts,
+        // independent of changes in speed and heading on the ground.
+        if (!smooth || !v3.aerial || v3.aerial.p.distanceTo(pos) > 182) {
+          v3.aerial = { p: pos.clone().addScaledVector(side,58).addScaledVector(fwd,72).setY(88),
+            velocity: fwd.clone().multiplyScalar(18) };
+          v3.mbLast = null;
+        }
+        want = v3.aerial.p.addScaledVector(v3.aerial.velocity,dt);
+        target = pos.clone().addScaledVector(fwd,6);
+        fov = 15; break;
+      }
+      want = pos.clone().addScaledVector(fwd, -45).addScaledVector(side, 18).add(tmp.set(0, 42, 0)); target = pos.clone().addScaledVector(fwd, 12); fov = 42; lerpK = 1 - Math.exp(-dt * 2.2); break;
+    }
     case "tv": {
+      if (frame) {
+        if (frame.cut) v3.mbLast = null;
+        want = frame.station; target = frame.target; fov = frame.fov;
+        break;
+      }
       let best = tvCams[0], bd = 1e9;
       for (const p of tvCams) { const d = p.distanceTo(pos); if (d < bd) { bd = d; best = p; } }
       want = best.clone(); target = pos.clone().add(tmp.set(0, 0.7, 0));
@@ -2371,19 +2705,24 @@ function place(c, dt) {
       camera.position.copy(pn.p).lerp(smooth.p, Math.min(1, e * 1.15)); camera.lookAt(tp);
     }
   }
-  // subtle camera shake on onboard shots at speed
-  if (c && (shot === "cockpit" || shot === "tcam" || shot === "wheel")) {
+  // Broadcast mounts already inherit the suspension and steering load.
+  if (!broadcast && c && (shot === "cockpit" || shot === "tcam" || shot === "rear" || shot === "wheel")) {
     const k = Math.min(1, (c.v || 0) / 90) * 0.0018, t = performance.now() / 1000;
-    camera.rotation.x += Math.sin(t * 37) * k; camera.rotation.z += Math.sin(t * 23 + 1) * k;
+    camera.rotateX(Math.sin(t * 37) * k);
+    camera.rotateZ(Math.sin(t * 23 + 1) * k);
   }
   // depth precision: near plane scales with how far away we're looking (onboard shots keep it tight)
-  const near = ["cockpit", "tcam", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
+  if (broadcast) {
+    const far = Math.max(430+1020*WX.daylight.value, 2.5 * camera.position.distanceTo(smooth.t) + 120);
+    if (Math.abs(camera.far - far) > 40) { camera.far = far; camera.updateProjectionMatrix(); }
+  }
+  const near = ["cockpit", "tcam", "rear", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
   if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
   const zoom = !hyper && (shot === "tv" || shot === "chase" || shot === "cockpit");
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
   if (v3.shadows) {
-    v3.shadows.update(smooth.t);
+    v3.shadows.update(broadcast && pos ? pos : smooth.t);
     return;
   }
   // shadow box follows what we're looking at
@@ -2404,7 +2743,7 @@ function updateGantry() {
 
 // ---------------------------------------------------------- loop
 let drawWidth, drawHeight, drawRatio, uhdLimit;
-function onResize() { resizeView(renderer?.getPixelRatio()); }
+function onResize() { resizeView(drawRatio ?? renderer?.getPixelRatio()); }
 function resizeView(adaptiveRatio) {
   if (!renderer || !v3.on) return;
   const r = stage.getBoundingClientRect();
@@ -2412,13 +2751,21 @@ function resizeView(adaptiveRatio) {
   // In fixed mode the target dimensions are physical pixels already. The
   // canvas still fills the CSS stage, so overlays and pointer picking stay put.
   const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
+  if (broadcast && !gfx.uhd) {
+    const scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
+    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1), scale, MOBILE || BALANCED);
+    // Start at the ceiling on resize or an explicit preference change.
+    if (adaptiveRatio == null || width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
+    Object.assign(gov, budget);
+  }
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
   camera.aspect = r.width / r.height;
   camera.updateProjectionMatrix();
   if (drawWidth === width && drawHeight === height && drawRatio === ratio) return;
   const ratioChanged = drawRatio !== ratio;
   drawWidth = width; drawHeight = height; drawRatio = ratio;
-  renderer.setDrawingBufferSize(width, height, ratio);
+  const output = broadcast && !gfx.uhd ? gov.max : ratio;
+  renderer.setDrawingBufferSize(width, height, output);
   // Set the smaller multiplier first to avoid allocating an intermediate
   // 4K target at the previous high-DPI scale.
   if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
@@ -2430,53 +2777,23 @@ window.addEventListener("resize", onResize);
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 
 // quality governor: scale render resolution with measured frame time (ignores throttled/background frames)
-const gov = { ema: 16, at: 0, max: MOBILE ? 1.5 : Math.min(2, window.devicePixelRatio || 1), min: MOBILE ? 0.75 : 1, aoOff: false };
-gov.hi = { max: gov.max, min: gov.min };
-gov.lo = { max: MOBILE ? 0.75 : 1, min: MOBILE ? 0.6 : 0.75 };
+const gov = v3.gov = {ema:16,at:0};
 function govern(dt, now) {
-  if (gfx.uhd || dt <= 0 || dt > 0.1 || document.hidden) return;
-  gov.ema += (dt * 1000 - gov.ema) * 0.05;
-  if (now - gov.at < 1500) return;
-  const pr = renderer.getPixelRatio();
-  let next = pr;
-  if (gov.ema > 21 && pr > gov.min) next = Math.max(gov.min, pr - 0.25);
-  else if (gov.ema < 13 && pr < gov.max) next = Math.min(gov.max, pr + 0.25);
-  if (gov.ema > 19 && v3.ao && v3.ao.enabled) { v3.ao.enabled = false; gov.aoOff = true; gov.at = now; return; }   // AO goes before resolution does
-  if (next !== pr) { gov.at = now; resizeView(next); v3.bloom && (v3.bloom.enabled = next >= 1 && !v3.low && gfx.bloom); }
-  else if (now - gov.at > 1500) gov.at = now - 1000;
+  if (gfx.uhd || document.hidden) return;
+  const next = broadcast.adapt(gov,dt,now,drawRatio);
+  if (next !== drawRatio) resizeView(next);
 }
-v3.gov = gov;
-// v3.low is the old lighter-picture tier: lower resolution, no shadow map, ambient occlusion, bloom or speed blur, the
-// low-poly car at every distance, one pit crew drawn. Stream quality (js/quality.js) is about the feed and no longer
-// sets it: a slow connection says nothing about the GPU, and the frame-time governor above already backs the
-// resolution and AO off on a slow machine. How the picture is drawn is the graphics settings panel's job
-// (js/graphics.js): a preset and its resolution scale rescale the governor's own min/max, and shadows/AO/bloom can
-// each be forced off. Nothing sets v3.low now.
 function applyQuality() {
-  v3.low = false;
-  if (gov.preset !== gfx.preset || gov.uhd !== gfx.uhd) { gov.preset = gfx.preset; gov.uhd = gfx.uhd; gov.aoOff = false; }   // a newly picked preset gets its AO back; the governor may drop it again
-  const base = v3.low ? gov.lo : gov.hi, scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
-  gov.max = base.max * scale; gov.min = Math.min(gov.max, base.min * scale);
   if (!renderer) return;
-  const pr = renderer.getPixelRatio(), next = Math.max(gov.min, Math.min(gov.max, v3.low ? pr : gov.max));
-  resizeView(next);
-  if (v3.shadows) v3.shadows.setEnabled(!v3.low && gfx.shadows);
-  else if (sunLight) sunLight.castShadow = !v3.low && gfx.shadows;
-  if (v3.ao) v3.ao.enabled = !v3.low && !gov.aoOff && gfx.ao;
-  if (v3.bloom) v3.bloom.enabled = !v3.low && renderer.getPixelRatio() >= 1 && gfx.bloom;
-  if (v3.grass) v3.grass.group.visible = !v3.low;   // photo: blade grass and motion blur go with the shadows on Low
-  if (v3.mb) v3.mb.enabled = !v3.low;
-  if (sunLight) {   // the quality preset's shadow map size; a new size needs a new map, which three allocates on the next render
-    const sz = shadowSize();
-    if (sunLight.shadow.mapSize.x !== sz) { sunLight.shadow.mapSize.set(sz, sz); if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; } }
-  }
-  if (v3.smaa) v3.smaa.enabled = gfxPreset().smaa;
+  v3.shadows.setEnabled(gfx.shadows);
+  resizeView(gov.max);
 }
-// sun shadow map size from the quality preset (Potato/Low 1024, Medium 2048, High and Photo 4096, Ultra/Hyper 8192); phones get half, at most 2048
-function shadowSize() { const r = gfxPreset().shadowRes; return MOBILE ? Math.min(2048, r / 2) : r; }
-onGraphics(applyQuality);
-onGraphics(() => { if (sceneMode(PQ) !== MODE) location.reload(); });
-applyQuality();
+// Changing the effective level changes streamed geometry and GPU targets.
+// Only a switch that changes the rig needs to rebuild the scene.
+onGraphics(() => {
+  if (gfx.tier !== TIER) location.reload();
+  else applyQuality();
+});
 // Avoid running the full broadcast behind the film or a second WebGL renderer.
 const signingIn = document.getElementsByClassName("auth-form");
 const settingUp = document.getElementsByClassName("first-drive");
@@ -2509,7 +2826,7 @@ function renderDecision(sel, cars) {
   drawDecision(ctx, sel, cars, d, project);
   // In-car cameras cannot see the car centre. Keep the controls below
   // the horizon there, and above the timing sheet on narrow screens.
-  const onboard = ["cockpit", "tcam", "wheel"].includes(curShot());
+  const onboard = ["cockpit", "tcam", "rear", "wheel"].includes(curShot());
   const anchor = onboard ? null : project(sel.x, sel.y);
   const x = w <= 1024 ? w/2 : Math.max(416, Math.min(w-516, anchor?.[0] ?? w/2));
   const y = w <= 1024 ? Math.min(130, h*.28)
@@ -2526,43 +2843,88 @@ function loop(now) {
   if (!v3.built) { if (T) build(); else return; }
 
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
-  const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001)).map(modelPose);
+  const clock = simNow - S.netDelay * Math.max(S.clock.rate, 0.0001);
+  const cars = interpCars(clock).map(modelPose);
   if (v3.parade !== !!cars[0]?.victory) {
     v3.parade = !!cars[0]?.victory;
     resetDirector();
   }
   runDirector(cars, now);
+  updateWeather();
   syncCars(cars, dt);
-  updateCrews(cars, dt, now);
+  updateCrews(cars, dt, now, clock);
   if (!hyper) updateFx(cars, dt);
-  updateWeather(dt);
-  v3.festive?.update(camera, renderer, scene.fog, WX.rain);
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
-  place(sel, dt);
+  // The feed runs ahead of the interpolation buffer. Expose the camera
+  // car at presentation time for the instantaneous dashboard readings.
+  v3.frameCar = sel;
+  place(sel, dt, cars);
+  v3.paddock?.(cars,now/1000);
+  v3.audience?.update(camera,canvas.height,sel);
+  const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
+  v3.jets?.(nearby, WX.wet, PH.puddleAt);
+  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", PH.puddleAt);
   if (hyper) updateFx(cars, dt);
   renderCrews(now);
   TIME.value = now / 1000;
-  if (clouds) clouds.position.copy(camera.position);
-  if (v3.trees) v3.trees.update(camera.position);
+  if (v3.trees) v3.trees.update(camera.position,canvas.height*camera.projectionMatrix.elements[5]/2);
   if (v3.grass) {
     const subject = sel && curShot() !== "orbit" && v3.cars.get(sel.id);
-    v3.grass.update(camera, subject ? subject.g.position : smooth.t, subject ? sel.h : null);
+    // Long-lens shots also resolve the foreground at the base of the rig.
+    const station = broadcast && curShot() === "tv" && subject;
+    const focus = subject ? subject.g.position : smooth.t;
+    v3.grass.update(camera, station ? tmp.copy(focus).lerp(camera.position,0.5) : focus,
+      subject && !station ? sel.h : null);
   }
   if (v3.grade) {
     const u = v3.grade.uniforms, shot = sel ? curShot() : "orbit";
-    u.blur.value = !v3.low && !hyper && ["chase", "cockpit", "tcam", "wheel"].includes(shot) && sel ? Math.max(0, Math.min(1, ((sel.v || 0) - 45) / 45)) * (shot === "chase" ? 0.006 : 0.01) : 0;
-    const sp = _v.copy(camera.position).addScaledVector(sunDirV, 3000).project(camera);
+    u.blur.value = !hyper && ["chase", "cockpit", "tcam", "wheel"].includes(shot) && sel ? Math.max(0, Math.min(1, ((sel.v || 0) - 45) / 45)) * (shot === "chase" ? 0.006 : 0.01) : 0;
+    const sp = _v.copy(camera.position).addScaledVector(sky.material.uniforms.solar.value, 3000).project(camera);
     const on = sp.z < 1 && Math.abs(sp.x) < 1.6 && Math.abs(sp.y) < 1.6;
-    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on ? Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
+    u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && v3.sun.direct ? v3.sun.direct * Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
+    if (broadcast) {
+      const heat=shot === "tv" ? v3.sun.direct*(1-WX.cover.value)*(1-WX.wet) : 0;
+      v3.motion.uniforms.heat.value.set(heat,TIME.value);
+      u.barrel.value = shot==="tcam" ? 0.046 : shot==="rear" ? 0.028 : shot==="cockpit" ? 0.055 : 0;
+      u.sensorTime.value = TIME.value;
+      u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
+      u.visor.value = v3.visor.texture;
+      u.glassWet.value = v3.visor.update(sel,cars,shot,dt,WX.rain,WX.wet,camera.aspect);
+    }
   }
   updateGantry();
+  const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
+  if (secondary) {
+    secondaryCars(true,onboard);
+    secondaryCrew(true);
+    v3.trees?.secondary(true);
+    v3.audience?.secondary(true);
+  }
   if (hyper) scene.updateMatrixWorld();
-  if (v3.reflection) {
-    camera.updateMatrixWorld();
-    v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
+  try {
+    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors();
+    v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
+    // Only the inside edge of each mirror sees our own rear wheel. Put
+    // the articulated rig back before rendering the wet surface below it.
+    if(onboard?.reflected?.visible) {
+      onboard.reflected.visible=false;
+      onboard.hi.visible=true;
+    }
+    if (v3.reflection) {
+      camera.updateMatrixWorld();
+      v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
+    }
+  } finally {
+    if (secondary) {
+      secondaryCars(false);
+      secondaryCrew(false);
+      v3.trees?.secondary(false);
+      v3.audience?.secondary(false);
+    }
   }
   v3.temporal?.jitter(camera);
   renderMotionBlur(sel, dt);

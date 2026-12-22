@@ -337,7 +337,15 @@ function checkTrack(s) {
 export async function start() {
   if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
-  if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
+  if (q.get("broadcast") !== "live") {
+    if (q.get("broadcast") === "pit" || q.get("pitReplay") === "1") {
+      S.sample = true;
+      setConn("fixtures");
+      const { playPitReplay } = await import("./pit-replay.js");
+      return playPitReplay();
+    }
+    if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
+  }
   S.api = await resolveApi();
   for (let tries = 0; ; tries++) {
     try { await loadTrack(); break; } catch {

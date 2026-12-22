@@ -1,5 +1,6 @@
 // Extra rendering for the Hyper preset. The circuit is flat, so one reflected
 // camera covers all puddles, including objects outside the driver's view.
+import { circuitGLSL, circuitLight } from "./circuit-light.js";
 import { Waves, TyreWake, RainField, Splash } from "./waves.js";
 import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
@@ -7,7 +8,7 @@ import { Reflector } from "three/addons/objects/Reflector.js";
 export { flyDrop } from "./waves.js";
 export { treeModels } from "./woodland.js";
 
-export function roadReflection(mobile, time) {
+export function roadReflection(mobile, time, maxSize = 1536) {
   // Use the Three reflector for its mirrored frustum and oblique near plane.
   // The visible surface is still the normal asphalt mesh, with its own BRDF.
   const mirror = new Reflector(new THREE.PlaneGeometry(), { multisample: 0, textureWidth: 1, textureHeight: 1 });
@@ -178,7 +179,7 @@ export function roadReflection(mobile, time) {
       if (!strength.value) return;
       rain.value = drops?.visible ? drops.material.uniforms.inten.value : 0;
       renderer.getDrawingBufferSize(size);
-      const scale = Math.min(mobile ? 0.65 : 0.75, (mobile ? 640 : 1536) / Math.max(1, size.x, size.y));
+      const scale = Math.min(mobile ? 0.65 : 0.75, (mobile ? 640 : maxSize) / Math.max(1, size.x, size.y));
       target.setSize(Math.max(1, Math.round(size.x * scale)), Math.max(1, Math.round(size.y * scale)));
       // Don't sample the target while rendering to it, or reflect name tags.
       const hidden = [...roads, grass, drops].filter(o => o?.visible);
@@ -293,35 +294,6 @@ export function contactPatch(ctx, w, h, wheels) {
   for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.54, 0.37);
 }
 
-// The tread runs around the wheel's local Z axis. Noise across its width
-// makes the polished bands continuous as it spins. Fade out subpixel detail.
-export function slickMaterial(wet) {
-  const mat = new THREE.MeshStandardMaterial({ name: "Slick", color: 0x323235, roughness: 0.72 });
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.wetRoad = wet;
-    shader.vertexShader = "varying vec3 tyrePos;\n" + shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n tyrePos = position;");
-    shader.fragmentShader = `
-      varying vec3 tyrePos;
-      uniform float wetRoad;
-      float rubberNoise(float x) {
-        float i = floor(x), f = smoothstep(0.0, 1.0, fract(x));
-        vec2 pair = fract(43758.5453 * sin(vec2(i,i+1.0) * 17.71));
-        return mix(pair.x,pair.y,f);
-      }
-    ` + shader.fragmentShader
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        float tread = smoothstep(0.31, 0.35, length(tyrePos.xy));
-        float z = tyrePos.z;
-        float grain = 1.0 - smoothstep(0.001, 0.006, fwidth(z));
-        float polish = 0.55 * rubberNoise(z * 48.0) + 0.45 * mix(0.5, rubberNoise(z * 240.0), grain);
-        diffuseColor.rgb *= mix(0.78, 0.96 + 0.62 * polish, tread) * (1.0 - wetRoad * 0.26);`)
-      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor -= tread * (0.27 * polish + wetRoad * 0.19);`);
-  };
-  return mat;
-}
-
 // Each batch is shared across every garage. Recessed bays, overhead lighting
 // and a glazed timing gallery give the pit wall real depth from moving cameras.
 export function garageParts(merge) {
@@ -356,16 +328,26 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
-export function shadowRanges(scene, light, mobile) {
+let stadium=false;
+export function shadowRanges(scene, light, mobile, broadcast = false) {
+  stadium=broadcast;
+  // Broadcast crops the high-resolution range to the car and its immediate
+  // surroundings. Keep phone rendering to one map on this preset.
+  const wide = !broadcast || !mobile;
   const far = new THREE.DirectionalLight(0xffffff, 0);
-  far.castShadow = true;
+  far.castShadow = wide;
   // Render both maps once per frame and reuse them during the AO pass.
   light.shadow.autoUpdate = far.shadow.autoUpdate = false;
   const size = mobile ? 1024 : 2048;
   far.shadow.mapSize.set(size, size);
-  far.shadow.bias = -0.00012;
-  far.shadow.normalBias = 0.075;
-  scene.add(far, far.target);
+  far.shadow.bias = broadcast ? -0.000063 : -0.00012;
+  far.shadow.normalBias = broadcast ? 0.06 : 0.075;
+  if (wide) scene.add(far, far.target);
+  if (broadcast) {
+    light.shadow.bias = mobile ? -0.000025 : -0.000009;
+    light.shadow.normalBias = mobile ? 0.022 : 0.006;
+  }
+  const sun=light.userData.dir;
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
   const up = new THREE.Vector3().crossVectors(sun, right);
   function place(source, radius, focus) {
@@ -386,11 +368,14 @@ export function shadowRanges(scene, light, mobile) {
     source.shadow.needsUpdate = true;
   }
   return {
+    far:wide ? far : null,
     update(focus) {
-      place(light, 44, focus);
-      place(far, 256, focus);
+      right.crossVectors(light.up,sun).normalize();
+      up.crossVectors(sun,right);
+      place(light, broadcast && wide ? 19 : 44, focus);
+      if (wide) place(far, broadcast ? 158 : 256, focus);
     },
-    setEnabled(enabled) { light.castShadow = far.castShadow = enabled; },
+    setEnabled(enabled) { light.castShadow = enabled; far.castShadow = wide && enabled; },
   };
 }
 
@@ -415,6 +400,37 @@ const shadowGLSL = `
     }
     return sum / 12.0;
   }
+  // The near cascade covers 38 metres and spans 899 metres in depth.
+  // Estimate the caster-to-receiver distance with four taps, then open
+  // the kernel with that distance. A tyre touching the road keeps its
+  // edge while a fence or tree several metres above casts a soft shadow.
+  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres) {
+    if (metres>=0.5) return sampleRange(depths,s,coord,footprint,metres);
+    vec2 texel=1.0/s.shadowMapSize;
+    vec3 p=coord.xyz/coord.w;
+    p.z+=s.shadowBias;
+    float blocked=0.0, separation=0.0;
+    for (int j=0;j<4;j++) {
+      vec2 dir=vec2((j==0 || j==2)?1.0:-1.0,j<2?1.0:-1.0);
+      float depth=unpackRGBAToDepth(texture2D(depths,p.xy+dir*texel*1.34));
+      float delta=clamp((p.z-depth)*899.0,0.0,20.0);
+      float hit=smoothstep(0.07,0.21,delta);
+      separation+=delta*hit;
+      blocked+=hit;
+    }
+    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/38.0,0.0,3.25);
+    // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
+    // the same tap budget distributed over a disc in light space.
+    if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+    float total=texture2DCompare(depths,p.xy,p.z);
+    vec2 v=vec2(0.9659,0.2588);
+    for(int j=0;j<12;j++) {
+      vec2 offset=texel*v*(radius+0.63)*sqrt((float(j)+0.5)/12.0);
+      total+=texture2DCompare(depths,p.xy+offset,p.z);
+      v=mat2(-0.73737,0.67549,-0.67549,-0.73737)*v;
+    }
+    return total/13.0;
+  }
   float trackShadow() {
     #if NUM_DIR_LIGHT_SHADOWS == 1
       DirectionalLightShadow s = directionalLightShadows[0];
@@ -427,7 +443,7 @@ const shadowGLSL = `
     float metres = length(dFdy(vViewPosition));
     float closeVisibility = 1.0, distantVisibility = 1.0;
     if (blend < 1.0) {
-      closeVisibility = sampleRange(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
+      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
     }
     if (blend > 0.0 && fade < 1.0) {
       distantVisibility = sampleRange(directionalShadowMap[1], directionalLightShadows[1], vDirectionalShadowCoord[1], farStep, metres);
@@ -445,18 +461,34 @@ const lighting = THREE.ShaderChunk.lights_fragment_begin.replace(
   /getShadow\( directionalShadowMap\[ i \][^)]*\)/,
   "(UNROLLED_LOOP_INDEX == 0 ? trackShadow() : 1.0)"
 );
+// Use one world-space light field on both sides of the shadow-map split.
+// The second directional light exists only to deliver its depth texture.
+const dayLighting = lighting.replace("getDirectionalLightInfo( directionalLight, directLight );", `
+  getDirectionalLightInfo( directionalLight, directLight );
+  #if UNROLLED_LOOP_INDEX == 0
+    directLight.color *= sunTransmission(receiverPoint);
+  #endif
+`);
 export function receiveShadows(mesh) {
   if (!mesh.receiveShadow) return;
   for (const mat of [].concat(mesh.material || [])) {
     if (!mat.isMeshStandardMaterial || receivers.has(mat)) continue;
     receivers.add(mat);
     const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-    mat.customProgramCacheKey = () => key + ":shadowRanges";
+    mat.customProgramCacheKey = () => key + (stadium ? ":stadiumRanges" : ":shadowRanges");
     mat.onBeforeCompile = function(shader, renderer) {
       compile.call(this, shader, renderer);
+      if(stadium) {
+        Object.assign(shader.uniforms,circuitLight);
+        shader.fragmentShader = circuitGLSL+"\n"+shader.fragmentShader
+          .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+            reflectedLight.indirectDiffuse += material.diffuseColor*workLight(receiverPoint,normal*mat3(viewMatrix));
+          `);
+      }
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL)
-        .replace("#include <lights_fragment_begin>", lighting)
+        .replace("#include <lights_fragment_begin>", stadium ?
+          "vec3 receiverPoint=cameraPosition-vViewPosition*mat3(viewMatrix);\n"+dayLighting : lighting)
         .replace(/getShadow\(directionalShadowMap\[0\], directionalLightShadows\[0\][^)]*\)/, "trackShadow()");
     };
   }
@@ -551,6 +583,7 @@ export function preparePostEffects(bloom, smaa, webgl2) {
     target.depthBuffer = false;
   }
 
+  if (!smaa) return;
   // The weights shader samples only horizontal and vertical edge flags.
   // Retain half-float filtering precision, dropping the two unused channels.
   if (webgl2) smaa.edgesRT.texture.format = THREE.RGFormat;
@@ -614,12 +647,12 @@ export function rearLamp(body, cover) {
 
 // A stepped seating bank with aisles and guardrails. The shaded risers and
 // steelwork are static batches. Coats and heads share two instance draws.
-export function seating(stand, merge, random, steel) {
+export function seating(stand, merge, steel) {
   const concrete = [], rails = [];
   const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w,h,d).translate(x,y,z);
-  for (let row = 0; row < 8; row++) {
-    concrete.push(box(70, 0.22, 1.9, 0, row + 0.89, row * 1.9));
-    concrete.push(box(70, 0.8, 0.16, 0, row + 0.4, row * 1.9 - 0.86));
+  for (let row = 0; row < 16; row++) {
+    concrete.push(box(70, 0.15, 0.95, 0, row*0.5 + 0.925, row*0.95 - 0.4));
+    concrete.push(box(70, 0.36, 0.11, 0, row*0.5 + 0.675, row*0.95 - 0.82));
   }
   for (let x = -34; x <= 34; x += 17) {
     for (let row = 0; row < 8; row++) {
@@ -640,28 +673,6 @@ export function seating(stand, merge, random, steel) {
   const steps = new THREE.Mesh(merge(concrete), new THREE.MeshStandardMaterial({ color: 0x424851, roughness: 0.94 }));
   steps.receiveShadow = steps.castShadow = true;
   stand.add(steps, new THREE.Mesh(merge(rails), steel));
-
-  const cloth = new THREE.MeshStandardMaterial({ roughness: 0.88 });
-  const coats = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.20,0.235,0.59,6), cloth, 800);
-  const heads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.135,0), cloth, 800);
-  const jackets = [0x28334a,0x1b2029,0x98382f,0x53677c,0x323337,0xc39b45,0x294838,0x68636a,0xbac4c8];
-  const hats = [0x353e4b,0x9b382d,0xbf9273,0x885e45,0x59433c,0x272832,0xa7afb2];
-  const transform = new THREE.Matrix4(), tint = new THREE.Color();
-  let n = 0;
-  for (let row = 0; row < 8; row++) for (let col = 0; col < 100; col++) {
-    const x = (col - 49.5) * 0.68;
-    if (Math.abs(x - 17 * Math.round(x / 17)) < 0.85 || random() < 0.12) continue;
-    const y = row + 1.55 + random() * 0.18, z = row * 1.9 - 0.34 + random() * 0.25;
-    coats.setMatrixAt(n, transform.makeRotationX(-random() * 0.25).setPosition(x,y,z));
-    heads.setMatrixAt(n, transform.makeTranslation(x,y+0.41,z-0.075));
-    const shade = 1 - row * 0.055;
-    coats.setColorAt(n, tint.setHex(jackets[Math.floor(random() * jackets.length)]).multiplyScalar(shade));
-    heads.setColorAt(n, tint.setHex(hats[Math.floor(random() * hats.length)]).multiplyScalar(shade));
-    n++;
-  }
-  coats.count = heads.count = n;
-  coats.receiveShadow = heads.receiveShadow = true;
-  stand.add(coats, heads);
 }
 
 export function rainLines(count, intensity) {
@@ -764,8 +775,11 @@ export function splashMesh(cap, material, noise) {
     }
     mesh.visible = count > 0;
     if (!count) return;
-    // Three computes normals over the full index buffer, including unused slots.
-    triangles.array.fill(0, count);
+    // Three computes normals over index.count even with a draw range.
+    // Leave the allocation in place and expose only the live triangles.
+    triangles.count = count;
+    triangles.clearUpdateRanges();
+    triangles.addUpdateRange(0,count);
     geometry.setDrawRange(0, count);
     geometry.computeVertexNormals();
     triangles.needsUpdate = pos.needsUpdate = color.needsUpdate = true;

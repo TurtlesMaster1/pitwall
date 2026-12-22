@@ -5,21 +5,29 @@ import { CopyShader } from "three/addons/shaders/CopyShader.js";
 // Resolve in linear HDR before the lens and bloom passes. Store depth in
 // history alpha so a car revealing the track cannot leave a trail behind it.
 export class TemporalPass extends ShaderPass {
-  constructor(composer, lens, rain, time) {
+  constructor(composer, lens, rain, time, spray, motion) {
     super({
       uniforms: {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
         pixel: { value: new THREE.Vector2() }, valid: { value: false },
         invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
         eye: { value: new THREE.Vector3() },
+        airLight: { value: new THREE.Color(0,0,0) },
+        sunRay: { value: new THREE.Vector4(0,1,0,0) },
+        airDensity: { value: 0 },
       },
       vertexShader: CopyShader.vertexShader,
       fragmentShader: `
+        ${motion?.glsl || ""}
         varying vec2 vUv;
+        ${spray ? "uniform sampler2D spray;" : ""}
         uniform sampler2D tDiffuse, history, tDepth;
         uniform vec2 pixel;
         uniform mat4 invVP, prevVP;
         uniform vec3 eye;
+        uniform vec3 airLight;
+        uniform vec4 sunRay;
+        uniform float airDensity;
         uniform bool valid;
         uniform float rain, time, cameraNear, cameraFar;
         float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
@@ -28,7 +36,8 @@ export class TemporalPass extends ShaderPass {
           float depth = meters(z);
           vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
           world /= world.w;
-          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          vec4 surface = texture2D(tDiffuse, vUv);
+          vec3 c = surface.rgb;
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
@@ -42,6 +51,23 @@ export class TemporalPass extends ShaderPass {
             bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);
           }
           c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));
+          // Integrate a shallow aerosol layer along the reconstructed
+          // camera ray. The exponential density falls off with height.
+          // The sky already contains its own scattering. Restrict the
+          // extra layer to opaque geometry before resolving the spray.
+          if (airDensity>0.0 && z<1.0) {
+            vec3 ray=world.xyz-eye;
+            float distanceM=max(0.01,length(ray));
+            float a=max(0.0,eye.y)*0.057;
+            float b=max(0.0,world.y)*0.057;
+            float average=abs(b-a)<0.001 ? exp(-0.5*(a+b)) : (exp(-a)-exp(-b))/(b-a);
+            float amount=1.0-exp(-airDensity*max(0.0,distanceM-3.0)*(0.27+0.73*average));
+            float alignment=max(0.0,dot(ray/distanceM,sunRay.xyz));
+            float forward=alignment*alignment;
+            forward*=forward;
+            vec3 scattered=airLight+vec3(0.74,0.55,0.38)*sunRay.w*forward*(0.29+forward*forward);
+            c=mix(c,scattered,amount);
+          }
           // Integrate low drifting mist only along the visible part of the ray.
           if (rain > 0.01 && depth > 3.0) {
             vec3 ray = world.xyz - eye;
@@ -52,22 +78,30 @@ export class TemporalPass extends ShaderPass {
               float wind = sin(p.x * 0.085 + time * 0.55) * sin(p.z * 0.13 + time * 0.24);
               mass += exp(-max(p.y, 0.0) * 0.25) * (1.0 + wind * 0.48);
             }
-            c = mix(c, vec3(0.48,0.54,0.60), 1.0 - exp(-mass * length(ray) * rain * 0.00023));
+            c = mix(c, ${spray ? "vec3(0.17,0.19,0.22)" : "vec3(0.48,0.54,0.60)"}, 1.0 - exp(-mass * length(ray) * rain * 0.00023));
           }
+          ${spray ? `
+          vec4 cloud = texture2D(spray, vUv);
+          float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
+          c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
           vec3 lighting = c - original;
-          vec4 prior = prevVP * world;
+          vec4 prior = prevVP * ${motion ? "priorSurface(world, surface.a < 6.0)" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
-            float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(old.a - prior.w) / prior.w);
+            float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(abs(old.a) - prior.w) / prior.w);
+            ${motion ? "if ((old.a<0.0) != vehiclePixel) matchDepth = 0.0;" : ""}
             float motion = length((uv - vUv) / pixel);
             c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth * mix(0.78,0.24,smoothstep(1.0,20.0,motion)));
           }
-          gl_FragColor = vec4(c, depth);
+          // Use the sign bit of history depth to carry the motion group
+          // into the lens pass without a separate mask render target.
+          gl_FragColor = vec4(c, ${motion ? "vehiclePixel ? -depth : depth" : "depth"});
         }`,
     });
     for (const name of ["invVP", "prevVP", "tDepth", "cameraNear", "cameraFar"]) this.uniforms[name] = lens.uniforms[name];
-    Object.assign(this.uniforms, { rain, time });
+    Object.assign(this.uniforms, { rain, time }, motion?.uniforms);
+    if (spray) this.uniforms.spray = { value: spray };
     this.composer = composer;
     this.lens = lens;
     this.needsSwap = false;

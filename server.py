@@ -4191,7 +4191,7 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for sl in rows:
                 row = {k: sl[k] for k in ("race_id", "quali_at", "reveal_at", "type") if k in sl}
-                row.update({k: sl[k] for k in ("state", "phase", "start_at", "end_at", "est", "nominal") if sl.get(k) is not None})
+                row.update({k: sl[k] for k in ("state", "phase", "start_at", "end_at", "est", "nominal", "hold_until") if sl.get(k) is not None})
                 meta = d.store.load_race(sl["race_id"], "meta") if d is not None else None
                 if meta:   # revealed: name, length and corners are public now
                     row.update({k: meta[k] for k in ("name", "length_km", "turns", "outline") if k in meta})

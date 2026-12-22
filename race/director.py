@@ -57,6 +57,7 @@ class Director:
         self.last_results = None
         self.pending = {}           # owner -> script path: joins at the next qualifying
         self.levels = {}            # owner -> division (1, 2, 3) this weekend
+        self.hold_until = None      # latest qualifying start while waiting for division results
         self.called = None          # race_id whose qualifying called the F2 and F3 races still running
         self.split_quali = False    # this qualifying runs per division (False: one session that seeds them)
         self.weather_cells = weather_cells   # tests: force a rain script [(start_s, dur_s, peak)]
@@ -146,16 +147,17 @@ class Director:
                     self.save()
             if nxt and now >= nxt["reveal_at"] and self.revealed != nxt["race_id"]:
                 self.reveal(nxt)
-            elif self.phase == "break" and self.schedule.is_overnight(now) and not (self.slot and self.slot["quali_at"] > now
-                                                                                    and now >= self.slot["reveal_at"]):
+            elif self.phase == "break" and self.schedule.is_overnight(now) and not self.slot:
                 self.go_overnight()
             if (self.parked and self.slot and self.revealed == self.slot["race_id"]
                     and now >= self.slot["quali_at"] - BOT_WAKE_S):
                 self.wake_bots()
             if self.slot and self.revealed == self.slot["race_id"]:
-                due = max(self.slot["quali_at"], getattr(self, "requali_at", 0.0))
-                if now >= due and not self.wait_for_divisions(now, due):
-                    self.start_quali()
+                due = self.slot["quali_at"]
+                if now >= due:
+                    self.hold_until = self.division_deadline(now, due)
+                    if self.hold_until is None:
+                        self.start_quali()
         elif self.phase == "quali":
             if self.quali_over():
                 times = self.division_times()     # None: F2 or F3 are still on their last laps
@@ -201,23 +203,25 @@ class Director:
         hook = getattr(self, "on_divisions_racing", None)
         return bool(getattr(self, "divisions", False) and hook is not None and hook())
 
-    def wait_for_divisions(self, now, due):
-        """Hold qualifying while F2 or F3 still race. Past the limit their race is called, and qualifying still waits for
-        that result: start_quali promotes on all three, so one missing result would hold every team back a round."""
+    def division_deadline(self, now, due):
+        """Latest possible start, or None when qualifying can begin. Allow called races
+        time to save their results so all three divisions can promote together."""
         if not self.divisions_racing():
-            return False
-        if now < due + DIVISION_RACE_WAIT_S:
-            return True
+            return None
         hook = getattr(self, "on_call_divisions", None)
+        call_at = due + DIVISION_RACE_WAIT_S
+        deadline = call_at + (DIVISION_CALL_S if hook is not None else 0)
+        if now < call_at:
+            return deadline
         if hook is None:
-            return False
+            return None
         if self.called != self.slot["race_id"]:
             self.called = self.slot["race_id"]
             try:
                 hook()
             except Exception:
                 self.S.traceback.print_exc()
-        return now < due + DIVISION_RACE_WAIT_S + DIVISION_CALL_S
+        return deadline if now < deadline else None
 
     def division_times(self):
         """F2's and F3's qualifying times, {} if only this session ran, None while one of them is still running."""
@@ -740,9 +744,8 @@ class Director:
                     moved["quali_at"], SCHED.TZ).strftime("%H:%M"))
                 return
         if st.get("phase") in ("quali", "grid") and slot and down < 600:
-            self.slot = slot                     # quick restart before lights out: run qualifying again,
-            self.reveal(slot)                    # once the teams have loaded (a short break, so they can join)
-            self.requali_at = now + 15.0
+            # Use the same deadline for the restart and every client countdown.
+            self.reveal(dict(slot, nominal=slot.get("nominal", slot["quali_at"]), quali_at=now + 15.0))
             self.S.event("info", "Race control: server restarted, qualifying restarts in 15 seconds")
             return
         if st.get("phase") in ("quali", "grid", "race") and slot:
@@ -778,7 +781,7 @@ class Director:
         sim = self.S.SIM
         now = sim.clock()
         lead = max((c.laps for c in sim.cars.values()), default=0)
-        nxt = self.schedule.next_slot(now)
+        nxt = self.slot if self.phase in ("break", "overnight") and self.slot else self.schedule.next_slot(now)
         return {"phase": self.phase, "race_id": self.slot["race_id"] if self.slot else None,
                 "type": self.slot["type"] if self.slot else None, "laps_total": self.laps_total,
                 "lap": min(lead + 1, self.laps_total) if self.phase == "race" else None,
@@ -788,6 +791,7 @@ class Director:
                 "flag": self.flag_t is not None if self.phase == "race" else False,
                 **({"flag_car": next(iter(self.finish))} if self.phase == "race" and self.flag_t is not None and self.finish else {}),
                 "next": dict({"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "type": nxt["type"]},
+                             **({"hold_until": self.hold_until} if self.hold_until is not None else {}),
                              **({k: self.next_meta[k] for k in ("name", "length_km", "turns")}
                                 if self.next_meta and self.next_meta.get("race_id") == nxt["race_id"] else {})) if nxt else None,
                 "results": self.last_results if self.phase in ("results", "break") else None}

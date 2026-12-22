@@ -257,7 +257,7 @@ export function detailPanel(mat, wear, wet, wing, print) {
   });
 }
 
-export function updateWear(m,c,dt=0) {
+export function updateWear(m,c,dt=0,shutter=0.004) {
   // Telemetry is already present in replays as well as live snapshots.
   const clamp = THREE.MathUtils.clamp;
   const wear = clamp(c.wear || 0,0,1);
@@ -268,9 +268,13 @@ export function updateWear(m,c,dt=0) {
   m.stint.value.x = clamp(exposure+0.15*wear+m.vergeDirt,0,1);
   m.stint.value.y = clamp(c.dmg || 0,0,1);
   m.stint.value.z = wear;
-  m.tyreMotion.value = clamp((c.v || 0)/60,0,1);
-  // A local preview of rain may leave the field on slicks. Tyre changes
-  // belong to the race, while the water film follows the displayed road.
+  const speed=c.v || 0;
+  const radians=(m.angularSpeed ?? speed/0.36)*shutter;
+  m.tyreMotion.value=clamp(1.5*radians,0,1);
+  m.sweep.value=clamp(radians/(2*Math.PI),0,1);
+  // Locking a wheel does not stop the air or rain across the visor.
+  m.airSpeed.value=clamp(speed/60,0,1);
+  // Tyre choice comes from the race. The water film follows the road.
   m.tread.value = c.tyre === "wet" ? 1 : c.tyre === "inter" ? 0.58 : 0;
 }
 
@@ -308,7 +312,7 @@ export function tyreMaterial(m, wet) {
   });
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{
-      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion, treadDepth:m.tread,
+      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion, treadDepth:m.tread, wheelSweep:m.sweep,
       ink:{value:tyrePrint()}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color},
     });
@@ -324,7 +328,7 @@ export function tyreMaterial(m, wet) {
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;
-      uniform float wetRoad, rotationBlur, treadDepth;
+      uniform float wetRoad, rotationBlur, treadDepth, wheelSweep;
       uniform vec3 compound;
       uniform vec4 stint;
       uniform sampler2D transfer, ink;
@@ -349,12 +353,15 @@ export function tyreMaterial(m, wet) {
       float line = z+stint.w*0.11;
       float ripple = rubberNoise(line*168.0);
       float polish = 0.42*rubberNoise(line*53.0)+0.19*ripple+0.39*mix(0.5,rubberNoise(line*346.0),grain);
+      // The tread develops longitudinal grain and patchy pickup.
+      // Sidewalls retain thin concentric lettering and mould ridges.
+      float scrub = 0.5-abs(polish-0.5);
       float scuff = mix(grit.a-0.5,0.0,spin);
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
       pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z);
       float letteringU = -sign(z)*angle+0.25;
       vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
-      float blur = 0.139*rotationBlur;
+      float blur = wheelSweep;
       vec2 dx = dFdx(wrap), dy = dFdy(wrap);
       dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
       if (r>0.291 && r<0.339) {
@@ -369,7 +376,10 @@ export function tyreMaterial(m, wet) {
       float lip = 1.0-smoothstep(0.001,0.002+fwidth(r),seam);
       float mould = 1.0-smoothstep(0.0004,0.0014+fwidth(r),min(abs(r-0.258),abs(r-0.341)));
       float breakup = 0.26*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
-      diffuseColor.rgb *= mix(0.87+0.24*lip+0.37*mould,0.65+1.02*polish,tread)*(1.0-wetRoad*0.26+breakup);
+      float rimShadow=smoothstep(0.236,0.28,r);
+      float rib=0.5+0.5*sin(r*784.0+stint.w);
+      float sidewall=(0.63+0.115*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
+      diffuseColor.rgb *= mix(sidewall,0.54+1.18*polish,tread)*(1.0-wetRoad*0.26+breakup);
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
@@ -388,7 +398,9 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.305*polish+wetRoad*0.195+stint.z*0.057);
+      roughnessFactor -= tread*(0.345*polish+wetRoad*0.195+stint.z*0.057);
+      roughnessFactor += tread*(0.12*scrub+0.059*(ripple-0.5))*grain;
+      roughnessFactor += (1.0-tread)*(0.105*rimShadow-0.17*mould);
       roughnessFactor += 0.15*grooves+0.13*pickup;
     `);
   };

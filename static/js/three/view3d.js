@@ -1050,6 +1050,13 @@ function renderPackedDepth() {
   if (v3.grass) v3.grass.group.visible = true;
   scene.overrideMaterial = prevOverride; scene.background = prevBg; scene.fog = prevFog;
 }
+// The angular blur on the rims, sidewall print and road use the same
+// exposure in seconds, independently of the browser presentation rate.
+function exposureSeconds() {
+  const base=v3.mb?.shutter ?? 0.004;
+  return broadcast && !PQ.has("mblur")
+    ? base*(1.0+0.43*(v3.sun?.lamps ?? 0)+(curShot()==="tcam" ? 0.17 : 0)) : base;
+}
 function renderMotionBlur(sel, dt) {
   const mb = v3.mb;
   if (!mb || !mb.enabled) return;
@@ -1064,11 +1071,7 @@ function renderMotionBlur(sel, dt) {
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
-  // Longer integration under the lights. Work in seconds to keep the
-  // same exposure when the browser changes presentation rate.
-  const shutter = broadcast && !PQ.has("mblur")
-    ? mb.shutter * (1.0 + 0.43*v3.sun.lamps + (curShot()==="tcam" ? 0.17 : 0))
-    : mb.shutter;
+  const shutter = exposureSeconds();
   u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
@@ -1754,7 +1757,7 @@ function newCar(c) {
   return m;
 }
 function syncCars(cars, dt) {
-  const seen = new Set();
+  const seen = new Set(), exposure = exposureSeconds();
   for (const c of cars) {
     seen.add(c.id);
     let m = v3.cars.get(c.id);
@@ -1777,6 +1780,7 @@ function syncCars(cars, dt) {
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
       const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
+      m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
       novaLod(m, k, isSel && k < 20, isSel && curShot() === "cockpit", MOBILE || (broadcast && !isSel && (BALANCED || k > 4)) ? 1 : 0);   // no helmet in the onboard camera's face
       if (hyper && m.lod !== previousLod) {
@@ -1799,7 +1803,7 @@ function syncCars(cars, dt) {
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
     if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2);
-    if (m.lodMeshes) finish?.suspension(m, c, dt);
+    if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
     if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
@@ -2775,10 +2779,10 @@ function loop(now) {
     resetDirector();
   }
   runDirector(cars, now);
+  updateWeather();
   syncCars(cars, dt);
   updateCrews(cars, dt, now, clock);
   if (!hyper) updateFx(cars, dt);
-  updateWeather();
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);

@@ -5,6 +5,7 @@ export { bakeHorizon, locateProbe } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
+import { fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 import { applyRide, supportBody } from "./ride.js";
@@ -261,10 +262,11 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
     `);
 }
 
-export function suspension(m, car, dt) {
-  updateWear(m,car,dt);
+export function suspension(m, car, dt, exposure) {
+  updateWear(m,car,dt,exposure);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
+  if (m.fittings) for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
   // Look into the bend, then ease back to centre as the driver unwinds
   // the wheel. Pitch with braking independently of the sprung camera.
   if (m.lod===0) {
@@ -431,7 +433,7 @@ function wheelDisc(m,wet) {
     [0.19,0.003],[0.193,-0.001],[0.203,-0.001],[0.206,0.004],
     [0.211,0.004],[0.214,-0.003],[0.220,-0.003],[0.223,0.002],[0.227,0.002],[0.231,-0.004]];
   discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
-  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x444448, metalness:0.28, roughness:0.54 });
+  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x333335, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
@@ -459,13 +461,20 @@ function wheelDisc(m,wet) {
         float recess = 1.0-smoothstep(0.002,0.004+px,length(bolt));
         float spline = mix(smoothstep(0.0,0.7,cos(a*18.0)),0.38,spinning);
         float detail = (1.0-spinning)*(1.0-smoothstep(0.001,0.006,px));
-        float finish = 0.74+0.11*lathe+0.19*weave*detail+0.07*rotor+0.29*stint.x*dust;
-        diffuseColor.rgb *= finish*(1.0-0.91*outlet)*(1.0-0.8*recess*detail);
+        float finish = 0.64+0.14*lathe+0.20*weave*detail+0.16*rotor+0.32*stint.x*dust;
+        // The circumferential rubbing bands survive a fast shutter.
+        float lipShade=smoothstep(0.058,0.093,r)*(1.0-smoothstep(0.163,0.195,r));
+        float vents=1.0-smoothstep(0.006,0.012+px,abs(r-0.079));
+        float ports=mix(smoothstep(-0.26,0.53,cos(a*18.0+r*44.0)),0.455,spinning);
+        float slot=1.0-0.94*vents*ports;
+        diffuseColor.rgb *= finish*(1.0-0.91*outlet)*(1.0-0.8*recess*detail)
+          *slot*(0.48+0.68*lipShade);
+        diffuseColor.rgb += vec3(0.041,0.031,0.018)*lipShade*dust*stint.x;
         diffuseColor.rgb += vec3(0.28,0.27,0.24)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(0.51+0.09*dust+0.19*outlet-0.18*machined-0.12*discWet,0.23,0.87);
+        roughnessFactor = clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.18*machined-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
         metalnessFactor = mix(0.19,0.79,machined);
@@ -485,10 +494,16 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   m.shape=geometry=>bodyGeometry(geometry,design);
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
+  if(lights) {
+    m.fittings=fitAero(m,design,hyper.receiveShadows);
+    hyper.receiveShadows(m.pod);
+  }
   instruments(m);
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
   m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
   m.tyreMotion = {value:0};
+  m.sweep = {value:0};
+  m.airSpeed = {value:0};
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
@@ -520,7 +535,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   m.parts.head.position.copy(m.head.position).negate();
   m.body.add(m.head);
   m.head.add(m.parts.head);
-  helmet(m.mats,wet,m.tyreMotion,time,m.print,m.stint);
+  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

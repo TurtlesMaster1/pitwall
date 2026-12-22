@@ -385,7 +385,8 @@ export function poseNova(m, c, dt) {
   const lock = (c.brk || 0) > 0.85 && c.slide && v > 15;
   // At 300 km/h a wheel turns ~220 degrees per frame, which the eye reads as standing still or going backwards
   // (the wagon-wheel effect). Cap the step per frame so it always reads as spinning forwards, faster with speed.
-  const rotation = v/R_WHEEL*dt;
+  m.angularSpeed = lock ? 0 : v/R_WHEEL;
+  const rotation = m.angularSpeed*dt;
   if (!lock) m.spin = ((m.spin || 0) + (m.mats.slick ? rotation : Math.min(rotation,0.28))) % (Math.PI*2000);
   for (const w of m.wheels) {
     w.spin.rotation.z = -m.spin;

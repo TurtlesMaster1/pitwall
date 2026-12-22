@@ -29,7 +29,11 @@ function displace(d,x,y,z,out) {
   const s = Math.abs(z);
   if (x > 1.22) {
     const nose = ramp(1.22,1.67,x)*ramp(2.62,2.18,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
-    return out.set(y+d.rise*nose,z*(1+d.width*nose));
+    // Raise the outboard mainplane and open the slots progressively
+    // toward the trailing edge. The inboard nose mounting stays fixed.
+    const wing=ramp(2.0,2.118,x)*ramp(0.276,0.55,s)*ramp(0.46,0.34,y);
+    const flap=ramp(0.067,0.30,y)*ramp(2.67,2.285,x);
+    return out.set(y+d.rise*nose+wing*(0.012+(0.009+0.093*d.rake)*flap),z*(1+d.width*nose));
   }
 
   // Tuck the inlet under the upper lip. Blend to the sidepod shoulder
@@ -57,7 +61,7 @@ export function bodyGeometry(source,design) {
   let points, normals;
   for (let i=0;i<position.count;i++) {
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
-    if (y<=0.14 || x<=-2.13 || x>=2.62 || (x>=0.49 && x<=1.22) || Math.abs(z)>=0.81) continue;
+    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.49 && x<=1.22) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

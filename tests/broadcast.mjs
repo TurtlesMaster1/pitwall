@@ -15,6 +15,7 @@ import { updateWear } from "./wear.js";
 import { bayWidth } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
+import { fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 
@@ -348,7 +349,7 @@ jets([],0,()=>0);
 assert.ok(!lines.visible);
 
 // A new set of tyres clears tread wear, but does not erase body pickup.
-const rig={stint:{value:new Vector4(0,0,0,0.715)},tyreMotion:{value:0},tread:{value:0},
+const rig={stint:{value:new Vector4(0,0,0,0.715)},tyreMotion:{value:0},tread:{value:0},sweep:{value:0},airSpeed:{value:0},
   gauges:{value:new Vector4()}, pedals:{value:new Vector2()}};
 updateWear(rig,{});
 assert.deepEqual(rig.stint.value.toArray(),[0,0,0,0.715]);
@@ -356,6 +357,12 @@ updateWear(rig,{age:15,laps:20,wear:0.94,v:80,dmg:0.4});
 const used=rig.stint.value.x;
 assert.ok(used>0.8 && used<=1);
 assert.equal(rig.tyreMotion.value,1);
+assert.ok(Math.abs(rig.sweep.value-80*0.004/(2*Math.PI*0.36))<1e-6);
+const locked={...rig,angularSpeed:0};
+updateWear(locked,{v:80,slide:true,brk:1},1/60,0.005);
+assert.equal(locked.sweep.value,0);
+assert.equal(locked.tyreMotion.value,0);
+assert.equal(locked.airSpeed.value,1);
 updateWear(rig,{age:0,laps:20,wear:0,v:0,dmg:0.4});
 assert.ok(rig.stint.value.x>0.5 && rig.stint.value.x<used);
 assert.deepEqual(rig.stint.value.toArray().slice(1),[0.4,0,0.715]);
@@ -414,8 +421,29 @@ surface.setIndex([0,1,2]);
 const designs = new Set(Array.from({length:100},(_,i)=>bodyDesign({owner:"Team "+i})));
 assert.equal(designs.size,4);
 assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
+function aeroRig(design) {
+  const body=new Object3D();
+  const wheels=["FL","FR","RL","RR"].map(k=>({k,front:k[0]==="F",steer:new Object3D()}));
+  const parts=fitAero({body,wheels},design,()=>{});
+  assert.equal(parts.length,3);
+  assert.equal(parts[0].parent,body);
+  assert.equal(parts[1].parent,wheels[0].steer);
+  assert.equal(parts[2].parent,wheels[1].steer);
+  for(const p of parts) {
+    const g=p.geometry;
+    assert.ok(g.attributes.position.array.every(Number.isFinite));
+    assert.ok(g.attributes.normal.array.every(Number.isFinite));
+    g.computeBoundingBox();
+    assert.ok(g.boundingBox.min.y>0.025);
+  }
+  return parts;
+}
 const noses = new Set();
 for (const design of designs) {
+  const [body,left,right]=aeroRig(design);
+  assert.equal(body.geometry,aeroRig(design)[0].geometry);
+  assert.ok(Math.abs(left.geometry.boundingBox.max.z+right.geometry.boundingBox.min.z)<0.0001);
+  assert.ok(body.geometry.boundingBox.max.z<=1.001);
   const mesh = bodyGeometry(surface,design);
   assert.equal(mesh,bodyGeometry(surface,design));
   assert.notEqual(mesh,surface);

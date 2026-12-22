@@ -41,10 +41,15 @@ async function capture(browser) {
   const page=await browser.newPage({viewport:{width,height}});
   page.setDefaultTimeout(90000);
   const errors=[];
-  page.on("pageerror",e=>errors.push(e.message));
-  page.on("console",m=>{if(/GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID/i.test(m.text()))
-    errors.push(m.text());});
-  page.on("response",r=>{if(r.status()>=400 && /\.(webp|glb|js|bin|wasm|png|hdr)$/.test(r.url()))errors.push(r.url());});
+  const fault=message=>{
+    if(errors.length>=5 || errors.includes(message))return;
+    errors.push(message);
+    console.error(message);
+  };
+  page.on("pageerror",e=>fault(e.stack||e.message));
+  page.on("console",m=>{if(/GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID|too many.*samplers|feedback loop/i.test(m.text()))
+    fault(m.text());});
+  page.on("response",r=>{if(r.status()>=400 && /\.(webp|glb|js|bin|wasm|png|hdr)(?:\?|$)/.test(r.url()))fault(r.url());});
   await page.addInitScript(level=>{
     localStorage.pw_consent=JSON.stringify({v:1,media:false,analytics:false});
     localStorage.pw_gfx=JSON.stringify({level});
@@ -116,9 +121,9 @@ async function capture(browser) {
   for(const name of shots){
     const options=angles[name];
     await page.evaluate(opt=>{
-      prepare(opt);
-      for(let i=-24;i<0;i++)draw(Math.max(0,opt[3]+i/30),false);
-    },options);
+      prepare(opt.cue);
+      for(let i=-Math.ceil(0.8*opt.fps);i<0;i++)draw(Math.max(0,opt.cue[3]+i/opt.fps),false);
+    },{cue:options,fps});
     const folder=count>1?path.join(directory,name):directory;
     fs.mkdirSync(folder,{recursive:true});
     const frames=[];

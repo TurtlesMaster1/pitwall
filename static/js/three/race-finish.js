@@ -1,7 +1,7 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
-export { bakeHorizon, locateProbe } from "./local-light.js";
+export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
@@ -244,9 +244,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       slope=clamp(slope,vec3(-0.26),vec3(0.26));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.24+0.16*streaks+0.21*dirt+0.098*layup
+      material.clearcoatRoughness = clamp(0.162+0.145*streaks+0.25*dirt+0.113*layup
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.09+0.07*layup+0.39*paintWet)*(1.0-0.77*dirt)*(1.0-gap);
+      material.clearcoat = (0.21+0.11*layup+0.29*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>

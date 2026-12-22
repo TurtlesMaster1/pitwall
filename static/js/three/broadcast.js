@@ -512,6 +512,8 @@ export function trackside(track, offset, runs) {
   }
   const center=new THREE.Vector3(), aim=new THREE.Vector3(), last=new THREE.Vector3();
   const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
+  const velocity=new THREE.Vector3(), prediction=new THREE.Vector3(), bias=new THREE.Vector3();
+  const error=new THREE.Vector3(), residual=new THREE.Vector3();
   let active=null, subject=null, partner=null, zoom=0;
   return (car,cars,pos,aspect,dt,reset=false) => {
     if(reset) active=null;
@@ -544,22 +546,27 @@ export function trackside(track, offset, runs) {
     const span=2*Math.abs(framing.x*nx+framing.z*nz)/Math.max(1,distance);
     const across=Math.abs(vx*nx+vz*nz)/Math.max(1,distance);
     const lead=Math.min(0.59,speed*0.008)*(0.73+0.27*across);
-    // Integrate the first-order pan exactly for a target moving linearly
-    // between frames. Compensate for the tracking lag on a steady pass.
-    // A late brake or a change of direction then causes a small natural
-    // correction without a time-based wobble or a frame-rate dependency.
-    const response=0.039, anticipate=speed*response;
+    // The operator anticipates the car's motion, then a slightly
+    // underdamped fluid head corrects for a brake, slide or changing pair.
+    // Solve the second-order response to a moving target analytically so
+    // a steady pass has the same framing at 30 and 60 Hz.
+    prediction.set(vx*speed,0,vz*speed);
     center.copy(pos).add(framing).setY(0.71+0.13*smooth(distance,25,130));
-    center.x+=vx*(lead+anticipate);
-    center.z+=vz*(lead+anticipate);
+    center.x+=vx*lead;
+    center.z+=vz*lead;
     delta.copy(center).sub(last);
-    if(cut || delta.lengthSq()>225) {
+    if(cut || delta.lengthSq()>225 || dt>0.18) {
       aim.copy(center);
-      aim.x-=vx*anticipate;
-      aim.z-=vz*anticipate;
+      velocity.copy(prediction);
     } else if(dt>0) {
-      const k=dt/response, gain=-Math.expm1(-k);
-      aim.lerp(center,gain).addScaledVector(delta,1-gain-gain/k);
+      const decay=18, angular=15, square=decay*decay+angular*angular;
+      const k=Math.exp(-dt*decay), cos=k*Math.cos(angular*dt), sin=k*Math.sin(angular*dt)/angular;
+      delta.multiplyScalar(1/dt);
+      bias.copy(prediction).sub(delta).multiplyScalar(2*decay/square);
+      error.copy(aim).sub(last).sub(bias);
+      residual.copy(velocity).sub(delta);
+      aim.copy(center).add(bias).addScaledVector(error,cos+decay*sin).addScaledVector(residual,sin);
+      velocity.copy(delta).addScaledVector(residual,cos-decay*sin).addScaledVector(error,-square*sin);
     }
     last.copy(center);
     // Bound corrections when telemetry pauses, a battle breaks up or the
@@ -568,8 +575,14 @@ export function trackside(track, offset, runs) {
     if(delta.lengthSq()>1.21) aim.addScaledVector(delta,1.1/delta.length()-1);
     const halfHeight=Math.max(2.48,(4.39+0.39*across+0.55*span)/Math.max(aspect,0.2));
     const size=halfHeight*(0.925+0.39*smooth(distance,23,101));
-    const desired=clamp(2*Math.atan2(size,distance)*180/Math.PI,1.5,85);
-    zoom=cut ? desired : THREE.MathUtils.lerp(zoom,desired,-Math.expm1(-dt*7.6));
+    const radial=((pos.x-station.x)*vx+(pos.z-station.z)*vz)*speed/Math.max(1,distance);
+    const ahead=distance+clamp(radial*0.072,-0.14*distance,0.12*distance);
+    // Zoom motors move through a ratio of focal lengths. Begin opening
+    // a fraction early before a close pass so the car stays in frame.
+    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/240),Math.tan(85*Math.PI/360));
+    const lens=Math.tan(zoom*Math.PI/360);
+    const ratio=cut ? desired : lens*Math.exp(Math.log(desired/lens)*-Math.expm1(-dt*8.7));
+    zoom=Math.atan(ratio)*360/Math.PI;
     const minimum=2*Math.atan2((4.23+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
     return {station,target:aim,fov:zoom,cut};

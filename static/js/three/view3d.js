@@ -1827,7 +1827,7 @@ function syncCars(cars, dt) {
     m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
     m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
     if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
-    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2);
+    if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2,m.nearAero);
     if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
     if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
@@ -2724,7 +2724,9 @@ function place(c, dt, cars) {
   const near = ["cockpit", "tcam", "rear", "wheel"].includes(shot) ? 0.1 : Math.min(25, Math.max(0.1, camera.position.distanceTo(smooth.t) * 0.03));
   if (Math.abs(camera.near - near) / near > 0.15) { camera.near = near; camera.updateProjectionMatrix(); }
   const zoom = !hyper && (shot === "tv" || shot === "chase" || shot === "cockpit");
-  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
+  // A hundredth of a degree is several pixels on the longest lenses.
+  const tolerance=broadcast && shot==="tv" ? 0.00003*camera.fov : 0.01;
+  if (Math.abs(camera.fov - fov) > tolerance) { camera.fov = zoom ? camera.fov + (fov - camera.fov) * Math.min(1, dt * 4) : fov; camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
   if (v3.shadows) {
     v3.shadows.update(broadcast && pos ? pos : smooth.t);
@@ -2933,7 +2935,13 @@ function loop(now) {
   }
   v3.temporal?.jitter(camera);
   renderMotionBlur(sel, dt);
-  composer.render();
+  const trace=broadcast && TIER==="high" && v3.temporal?.enabled;
+  if(trace)finish.reflectionFrame(v3.temporal);
+  try {
+    composer.render();
+  } finally {
+    if(trace)finish.reflectionFrame(null);
+  }
   if (v3.temporal) camera.updateProjectionMatrix();
   renderDecision(sel, cars);
 }

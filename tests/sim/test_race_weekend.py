@@ -259,6 +259,8 @@ def test_restart_during_quali_lets_the_teams_back_in():
     S.SIM.director = d2
     S.SIM.clock.t += 30
     d2.restore(st)
+    assert d2.snapshot()["next"]["race_id"] == st["slot"]["race_id"]
+    assert d2.snapshot()["next"]["quali_at"] == S.SIM.clock.t + 15
     os.makedirs(os.path.dirname(S.SLOTS_FILE), exist_ok=True)
     for owner, path in paths.items():             # what scan_bots does right after start-up
         S.SIM.add_team(owner, path)

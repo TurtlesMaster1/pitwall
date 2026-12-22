@@ -22,6 +22,7 @@ function turbulence() {
 
 const vertex = `
   uniform vec4 flood[4];
+  uniform float daylight;
   attribute vec3 plume;
   attribute vec4 wake;
   varying vec3 exitPoint, eye, lamp, illumination, segment;
@@ -51,6 +52,9 @@ const vertex = `
     illumination = vec3(0.105,0.133,0.174) + vec3(0.95,0.97,1.0)*backlight;
     illumination += vec3(0.08,0.089,0.095)*smoothstep(0.36,1.05,wake.x);
     illumination = mix(illumination,vec3(0.05,0.065,0.09),smoothstep(80.0,220.0,length(ray)));
+    // Fill the cloud from the overcast sky when the mast lamps are off.
+    vec3 skylight = vec3(0.54,0.63,0.74)*(1.25+0.3*max(0.0,direction.y));
+    illumination = mix(illumination,skylight,daylight);
     vec4 view = viewMatrix * vec4(axes*position+center,1.0);
     exitDepth = -view.z;
     gl_Position = projectionMatrix * view;
@@ -132,7 +136,7 @@ const fragment = `
 // streams overlap. March one broad lobe for each further six metres.
 const paired = 16, segments = 36, diffuser = 6;
 const pair = [-1,1], triple = [-1,1,0], single = [0];
-export function sprayVolume(depth, time) {
+export function sprayVolume(depth, time, daylight = { value: 0 }) {
   const cap = 32 * (paired*2+diffuser+(segments-paired)/2);
   const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   // Circumscribe the analytic sphere with a tight hull. The coarsest
@@ -146,7 +150,7 @@ export function sprayVolume(depth, time) {
   const flood = Array.from({length:4}, () => new THREE.Vector4());
   const planes = new THREE.Vector2(), pixel = new THREE.Vector2();
   const mesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
-    uniforms: { depthMap: { value: depth }, flow: { value: turbulence() }, time,
+    uniforms: { depthMap: { value: depth }, flow: { value: turbulence() }, time, daylight,
       flood: { value: flood }, planes: { value: planes }, pixel: { value: pixel } },
     vertexShader: vertex, fragmentShader: fragment,
     side: THREE.BackSide, depthWrite: false, depthTest: false, transparent: true,

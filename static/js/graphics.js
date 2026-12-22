@@ -28,15 +28,27 @@ export function uhdSize(width, height, limit = 3840) {
     (landscape ? 2160 : 3840) / height, limit / Math.max(width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
-const DEFAULTS = { broadcastRain: true, uhd: false, preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
+const DEFAULTS = { broadcastDay: false, broadcastWeather: "rain", uhd: false, preset: "medium", shadows: true, ao: true, bloom: true, resolution: 1 };
 
 export const prefs = (() => {
-  try { return Object.assign({}, DEFAULTS, JSON.parse(local.get(KEY) || "{}")); } catch { return { ...DEFAULTS }; }
+  try {
+    const saved = JSON.parse(local.get(KEY) || "{}");
+    // Before separate weather controls, unchecking rain followed the server.
+    if (!["race", "clear", "rain"].includes(saved.broadcastWeather))
+      saved.broadcastWeather = saved.broadcastRain === false ? "race" : "rain";
+    saved.broadcastDay = saved.broadcastDay === true;
+    if (saved.preset === "broadcast" && typeof saved.shadows !== "boolean") saved.shadows = saved.broadcastDay;
+    delete saved.broadcastRain;
+    return { ...DEFAULTS, ...saved };
+  } catch { return { ...DEFAULTS }; }
 })();
 if (!PRESETS.some((p) => p.key === prefs.preset)) prefs.preset = DEFAULTS.preset;
 
 /** The active preset's full settings. */
-export const preset = () => PRESETS.find((p) => p.key === prefs.preset) || PRESETS.find((p) => p.key === "medium");
+function defaultsFor(p) {
+  return p.key === "broadcast" && prefs.broadcastDay ? { ...p, shadows: true } : p;
+}
+export const preset = () => defaultsFor(PRESETS.find(p => p.key === prefs.preset));
 export function sceneMode(query) {
   if (query.has("photo")) return query.get("photo") === "1" ? "photo" : "standard";
   const p = preset();
@@ -59,6 +71,11 @@ if (prefs.preset === "hyper" && prefs.resolution === 1.2 && prefs.shadows && pre
 }
 
 export function setGraphicsPref(k, v) {
+  if (k === "broadcastDay" && prefs.preset === "broadcast" && v !== prefs.broadcastDay) {
+    // Remember a shadow override separately for each lighting rig.
+    prefs[prefs.broadcastDay ? "dayShadows" : "nightShadows"] = prefs.shadows;
+    prefs.shadows = (v ? prefs.dayShadows : prefs.nightShadows) ?? v;
+  }
   prefs[k] = v;
   save();
   notify();
@@ -67,8 +84,13 @@ export function setGraphicsPref(k, v) {
 export function setPreset(key) {
   const p = PRESETS.find((x) => x.key === key);
   if (!p) return;
-  Object.assign(prefs, { uhd: false, preset: p.key, resolution: p.resolution, shadows: p.shadows, ao: p.ao, bloom: p.bloom });
+  Object.assign(prefs, { uhd: false, preset: p.key, resolution: p.resolution, shadows: defaultsFor(p).shadows, ao: p.ao, bloom: p.bloom });
   save();
   notify();
 }
-export const resetGraphics = () => { Object.assign(prefs, DEFAULTS); local.set(KEY, null); notify(); };
+export function resetGraphics() {
+  delete prefs.dayShadows; delete prefs.nightShadows;
+  Object.assign(prefs, DEFAULTS);
+  local.set(KEY, null);
+  notify();
+}

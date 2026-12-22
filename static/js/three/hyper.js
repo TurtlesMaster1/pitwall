@@ -293,46 +293,6 @@ export function contactPatch(ctx, w, h, wheels) {
   for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.54, 0.37);
 }
 
-// The tread runs around the wheel's local Z axis. Noise across its width
-// makes the polished bands continuous as it spins. Fade out subpixel detail.
-export function slickMaterial(wet, broadcast = false) {
-  const mat = new THREE.MeshStandardMaterial({ name: "Slick", color: 0x323235, roughness: 0.72 });
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.wetRoad = wet;
-    if (broadcast) shader.defines.RAIN_TREAD = 1;
-    shader.vertexShader = "varying vec3 tyrePos;\n" + shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n tyrePos = position;");
-    shader.fragmentShader = `
-      varying vec3 tyrePos;
-      uniform float wetRoad;
-      float rubberNoise(float x) {
-        float i = floor(x), f = smoothstep(0.0, 1.0, fract(x));
-        vec2 pair = fract(43758.5453 * sin(vec2(i,i+1.0) * 17.71));
-        return mix(pair.x,pair.y,f);
-      }
-    ` + shader.fragmentShader
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        float tread = smoothstep(0.31, 0.35, length(tyrePos.xy));
-        float z = tyrePos.z;
-        float grain = 1.0 - smoothstep(0.001, 0.006, fwidth(z));
-        float polish = 0.55 * rubberNoise(z * 48.0) + 0.45 * mix(0.5, rubberNoise(z * 240.0), grain);
-        diffuseColor.rgb *= mix(0.78, 0.96 + 0.62 * polish, tread) * (1.0 - wetRoad * 0.26);`)
-      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor -= tread * (0.27 * polish + wetRoad * 0.19);
-        #ifdef RAIN_TREAD
-          // Continuous drainage grooves with angled sipes between them.
-          float channel = abs(fract(z*15.0)-0.5);
-          float angle = atan(tyrePos.y,tyrePos.x);
-          float cut = abs(fract(angle*8.91268 + abs(z)*11.0)-0.5);
-          float grooves = (1.0-smoothstep(0.07,0.14,channel)) + 0.6*(1.0-smoothstep(0.035,0.1,cut));
-          grooves = min(1.0,grooves)*tread*wetRoad*(1.0-smoothstep(0.004,0.024,fwidth(z)));
-          diffuseColor.rgb *= 1.0-0.86*grooves;
-          roughnessFactor += 0.19*grooves;
-        #endif`);
-  };
-  return mat;
-}
-
 // Each batch is shared across every garage. Recessed bays, overhead lighting
 // and a glazed timing gallery give the pit wall real depth from moving cameras.
 export function garageParts(merge) {
@@ -625,12 +585,12 @@ export function rearLamp(body, cover) {
 
 // A stepped seating bank with aisles and guardrails. The shaded risers and
 // steelwork are static batches. Coats and heads share two instance draws.
-export function seating(stand, merge, random, steel) {
+export function seating(stand, merge, steel) {
   const concrete = [], rails = [];
   const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w,h,d).translate(x,y,z);
-  for (let row = 0; row < 8; row++) {
-    concrete.push(box(70, 0.22, 1.9, 0, row + 0.89, row * 1.9));
-    concrete.push(box(70, 0.8, 0.16, 0, row + 0.4, row * 1.9 - 0.86));
+  for (let row = 0; row < 16; row++) {
+    concrete.push(box(70, 0.15, 0.95, 0, row*0.5 + 0.925, row*0.95 - 0.4));
+    concrete.push(box(70, 0.36, 0.11, 0, row*0.5 + 0.675, row*0.95 - 0.82));
   }
   for (let x = -34; x <= 34; x += 17) {
     for (let row = 0; row < 8; row++) {
@@ -651,28 +611,6 @@ export function seating(stand, merge, random, steel) {
   const steps = new THREE.Mesh(merge(concrete), new THREE.MeshStandardMaterial({ color: 0x424851, roughness: 0.94 }));
   steps.receiveShadow = steps.castShadow = true;
   stand.add(steps, new THREE.Mesh(merge(rails), steel));
-
-  const cloth = new THREE.MeshStandardMaterial({ roughness: 0.88 });
-  const coats = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.20,0.235,0.59,6), cloth, 800);
-  const heads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.135,0), cloth, 800);
-  const jackets = [0x28334a,0x1b2029,0x98382f,0x53677c,0x323337,0xc39b45,0x294838,0x68636a,0xbac4c8];
-  const hats = [0x353e4b,0x9b382d,0xbf9273,0x885e45,0x59433c,0x272832,0xa7afb2];
-  const transform = new THREE.Matrix4(), tint = new THREE.Color();
-  let n = 0;
-  for (let row = 0; row < 8; row++) for (let col = 0; col < 100; col++) {
-    const x = (col - 49.5) * 0.68;
-    if (Math.abs(x - 17 * Math.round(x / 17)) < 0.85 || random() < 0.12) continue;
-    const y = row + 1.55 + random() * 0.18, z = row * 1.9 - 0.34 + random() * 0.25;
-    coats.setMatrixAt(n, transform.makeRotationX(-random() * 0.25).setPosition(x,y,z));
-    heads.setMatrixAt(n, transform.makeTranslation(x,y+0.41,z-0.075));
-    const shade = 1 - row * 0.055;
-    coats.setColorAt(n, tint.setHex(jackets[Math.floor(random() * jackets.length)]).multiplyScalar(shade));
-    heads.setColorAt(n, tint.setHex(hats[Math.floor(random() * hats.length)]).multiplyScalar(shade));
-    n++;
-  }
-  coats.count = heads.count = n;
-  coats.receiveShadow = heads.receiveShadow = true;
-  stand.add(coats, heads);
 }
 
 export function rainLines(count, intensity) {

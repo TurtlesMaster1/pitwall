@@ -62,11 +62,15 @@ function collect(gltf, prefix, lod = 0, visibility = null) {   // lod 2: one sta
     let n = o; while (n && !(n.name || "").startsWith(prefix)) n = n.parent;
     if (!n) return;
     let part = n.name.slice(prefix.length).replace(/\.\d+$/, "").replace(/_\d+$/, "");   // multi-material nodes: L0_body_1, ...
+    // The model has "SOFT" printed on every tyre and reuses the rear light
+    // on hub fasteners. Make these decisions before flattening the far rig.
+    if (PAINT.raceDetail && part.startsWith("spin_") && o.material?.name==="F1_White") return;
+    const hub = PAINT.hub && part!=="body" && o.material?.name==="F1_RainLight";
     if (flat || (lod === 1 && part === "swheel")) part = "body"; else if (part.startsWith("hub_")) part = "hubs";   // the four uprights share one transform
     const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld);
     const piv = flat ? null : pivotOf(part); if (piv) geo.translate(-piv.x, -piv.y, -piv.z);
     geo.computeBoundingSphere();
-    (out[part] = out[part] || []).push({ geo, name: (o.material && o.material.name) || "", src: o.material });
+    (out[part] = out[part] || []).push({ geo, name: o.material?.name || "", src: o.material, hub });
   });
   for (const k in out) out[k] = mergePlain(out[k], [KEEP, KEEP_MID, KEEP_FAR][lod], k === "body", lod > 0);
   return out;
@@ -87,8 +91,9 @@ function mergePlain(list, keepRe, isBody, coarse) {
   const keep = [], groups = new Map();
   for (const it of list) {
     const m = it.src;
-    // Keep the close-up slicks separate only when the preset supplies a tread material.
-    if (!coarse && PAINT.slick && it.name === "F1_Rubber") { keep.push(it); continue; }
+    // The detailed race rigs animate the tread and hands individually.
+    if (PAINT.raceDetail && it.name==="DRV_Glove" && !coarse) { keep.push(it); continue; }
+    if (PAINT.raceDetail && it.name === "F1_Rubber" && !isBody) { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
     const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
     const g = new THREE.BufferGeometry();
@@ -228,7 +233,11 @@ function matFor(name, src, M, part = "body") {
     const orig = name.slice(5), base = matFor(orig, src, M);
     if (!M.liv) return base;
     const key = orig + "|" + part;
-    if (!M.wings.has(key)) M.wings.set(key, wingLivery(base, M.liv, pivotOf(part) || ZERO));
+    if (!M.wings.has(key)) {
+      const mat = wingLivery(base, M.liv, pivotOf(part) || ZERO);
+      M.detailWing?.(mat);
+      M.wings.set(key, mat);
+    }
     return M.wings.get(key);
   }
   if (name === "F1_Livery") return M.livery;
@@ -238,6 +247,10 @@ function matFor(name, src, M, part = "body") {
   if (name === "F1_TyreStripe") return M.stripe;
   if (name === "F1_BrakeDiscMat") return M.disc;
   if (name === "F1_RainLight") return M.rain;
+  if (name === "F1_Screen" && M.screen) return M.screen;
+  if (name === "F1_MirrorGlass" && M.mirrors) return M.mirrors;
+  if (name.startsWith("F1_LED_") && M.leds) return M.leds;
+  if (name === "DRV_Glove" && M.gloves) return M.gloves;
   if (name === "DRV_Suit") return M.suit;
   if (name === "HLM_Livery") return M.helmet;
   return src && src.name && src.name.startsWith("NOVA_") ? src : sharedMat(src);
@@ -276,10 +289,8 @@ export function buildNova(m, color, liv, detailRig) {
 }
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
-  for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
-    const slick = name === "F1_Rubber" && part.startsWith("spin_") && PAINT.slick;
-    // The source model reuses the rain-light material on hub fasteners.
-    const hub = PAINT.hub && name === "F1_RainLight" && part !== "body";
+  for (const part of PARTS) for (const { geo, name, src, hub } of P[part] || []) {
+    const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
     const material = hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
     const mesh = new THREE.Mesh(geo, geo.attributes.skyAccess ? PAINT.shade(material) : material);
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
@@ -325,7 +336,8 @@ export function poseNova(m, c, dt) {
   const lock = (c.brk || 0) > 0.85 && c.slide && v > 15;
   // At 300 km/h a wheel turns ~220 degrees per frame, which the eye reads as standing still or going backwards
   // (the wagon-wheel effect). Cap the step per frame so it always reads as spinning forwards, faster with speed.
-  if (!lock) m.spin = ((m.spin || 0) + Math.min(v / R_WHEEL * dt, 0.28)) % (Math.PI * 2000);
+  const rotation = v/R_WHEEL*dt;
+  if (!lock) m.spin = ((m.spin || 0) + (m.mats.slick ? rotation : Math.min(rotation,0.28))) % (Math.PI*2000);
   for (const w of m.wheels) {
     w.spin.rotation.z = -m.spin;
     if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.k === "FL" ? aL : aR);

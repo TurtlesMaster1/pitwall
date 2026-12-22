@@ -1,0 +1,288 @@
+// Surface detail shared by the NOVA race cars. All masks are evaluated in
+// car space. Neither a camera cut nor a LOD transition moves a paint chip.
+import * as THREE from "three";
+
+let rubber, lettering;
+
+// Store the sparse impacts in a mipmapped texture. Step functions over
+// fractal noise alias badly on a long lens. R = rubber transfer, G = cuts
+// through paint, B = dry grit. Randomise projection per car, not per frame.
+function transferMap() {
+  if (rubber) return rubber;
+  const n = 512, pixels = new Uint8Array(n*n*4);
+  let seed = 9135;
+  const random = () => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0) / 4294967296);
+  function dab(x,y,r,stretch,angle,channel,strength) {
+    const length = Math.ceil(r*stretch), width = Math.ceil(r+length*Math.abs(angle));
+    for (let i=-length; i<=length; i++) for (let j=-width; j<=width; j++) {
+      const u = i/(r*stretch), v = (j-i*angle)/r;
+      const w = Math.min(1,1.7*(1-u*u-v*v));
+      if (w<=0) continue;
+      const p = 4*(((y+j)&511)*n + ((x+i)&511)) + channel;
+      pixels[p] = Math.max(pixels[p],255*w*strength);
+    }
+  }
+  for (let i=0; i<2950; i++) {
+    const x = random()*n, y = random()*n;
+    const radius = 0.65+Math.pow(random(),5)*2.55;
+    const slope = (random()-0.54)*0.36;
+    dab(x,y,radius,1+random()*1.5,slope,0,0.53+random()*0.47);
+    // Short tails and satellite marks follow the shear over the panel.
+    if (radius>1.7) for (let k=0;k<5;k++) {
+      const d = radius*(0.5+random()*6);
+      dab(x-d,y-d*slope+random()*5-2.5,0.74+random(),1+random()*3,slope,0,random()*0.83);
+    }
+  }
+  for (let i=0;i<215;i++) dab(random()*n,random()*n,0.7+random()*0.9,1+18*random(),(random()-0.5)*0.21,1,0.3+random()*0.7);
+  for (let i=0;i<8000;i++) dab(random()*n,random()*n,0.7+random(),1+random(),0,2,random());
+  rubber = new THREE.DataTexture(pixels,n,n,THREE.RGBAFormat);
+  rubber.wrapS = rubber.wrapT = THREE.RepeatWrapping;
+  rubber.generateMipmaps = true;
+  rubber.magFilter = THREE.LinearFilter;
+  rubber.minFilter = THREE.LinearMipmapLinearFilter;
+  rubber.anisotropy = 4;
+  rubber.needsUpdate = true;
+  return rubber;
+}
+
+export function layer(material, name, apply) {
+  const compile = material.onBeforeCompile, key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => name+"-"+key;
+  material.onBeforeCompile = function(shader, renderer) {
+    compile.call(this,shader,renderer);
+    apply(shader);
+  };
+}
+
+// Parameterise the halo by distance along the tube and angle about its
+// tangent. Both eyes of a camera facing forward see upright lettering.
+const haloTrim=`
+  vec3 p=bodyPoint;
+  if (p.x > -0.327 && p.x < 0.815 && p.y>0.692 && (p.x > -0.205 || abs(p.z)>0.249)) {
+    float arc=p.x-0.49*abs(p.z);
+    float edge=abs(arc-0.305);
+    float fade=smoothstep(0.69,0.731,p.y);
+    vec3 colour=mix(vec3(0.014,0.016,0.019),diffuseColor.rgb,0.18);
+    if(edge<0.021) colour=diffuseColor.rgb;
+    if(abs(edge-0.023)<0.003) colour=vec3(0.56);
+    // Keep the upright and its two junctions in satin carbon.
+    float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
+    float angle=atan(-facing,pn.y);
+    float u=sign(p.z)*(0.094-arc)*463.0;
+    float v=sign(p.z)*(angle-0.69)*14.0;
+    if(abs(u)<117.0 && abs(v)<15.5) {
+      vec2 mark=vec2(p.z<0.0?256.0:768.0,18.0)+vec2(u,v);
+      vec4 decal=texture2D(livMap,mark/1024.0);
+      colour=colour*(1.0-decal.a)+decal.rgb;
+    }
+    diffuseColor.rgb=mix(diffuseColor.rgb,colour,fade);
+    carbon=max(carbon,0.76*fade);
+  }
+`;
+
+export function bodySurface(shader, wear, stock) {
+  shader.uniforms.transfer = {value:transferMap()};
+  shader.uniforms.stint = wear;
+  if(stock) shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
+    .replace("#include <begin_vertex>", "#include <begin_vertex>\nbodyPoint=position;");
+  shader.fragmentShader = `
+    uniform sampler2D transfer;
+    uniform vec4 stint;
+    ${stock ? "varying vec3 bodyPoint;" : ""}
+  ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
+    #include <roughnessmap_fragment>
+    vec3 panel = vLivP;
+    vec3 pn = normalize(vLivN);
+    ${stock ? haloTrim : ""}
+    vec2 skin = vec2(panel.x+panel.z*0.28, panel.y+abs(panel.z)*0.8);
+    float footprint = max(0.00001,length(fwidth(panel)));
+    vec2 loc = skin+vec2(stint.w*1.61,stint.w);
+    vec3 flecks = texture2D(transfer,loc*vec2(0.83,1.03)).rgb;
+    vec3 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41).rgb;
+    // Airflow carries rubber from the front tyres towards the floor
+    // fences, with less contamination high on the airbox.
+    float floorDust = 1.0-smoothstep(0.07,0.54,panel.y);
+    float exposed = smoothstep(0.04,0.91,pn.x);
+    float flank = smoothstep(0.24,0.76,abs(panel.z))*(1.0-smoothstep(0.51,1.47,panel.x));
+    float thrown = min(1.0,0.77*floorDust+0.58*flank+0.61*exposed);
+    float wash = vn(loc*vec2(3.8,33.0)+vn(loc*12.0)*0.51);
+    float streaks = 0.58*vn(loc*vec2(5.6,92.0))+0.42*vn(loc*vec2(21.0,253.0));
+    float patina = 0.27+0.73*stint.x;
+    float grime = (0.06+0.27*floorDust+0.15*thrown)*(0.24+1.32*streaks)*patina;
+    float splats = max(flecks.r,fineMarks.r*0.73)*mix(0.35,1.52,thrown)*patina;
+    float scrape = flecks.g*(0.18+floorDust*0.43+stint.y*0.92)+fineMarks.b*thrown*0.48;
+    float dirt = clamp(grime+splats+0.11*thrown*wash*paintWet,0.0,0.94);
+    vec3 deposit = mix(vec3(0.028,0.023,0.021),vec3(0.011,0.012,0.014),splats);
+    diffuseColor.rgb = mix(diffuseColor.rgb,deposit,dirt);
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.27,0.245,0.20),min(0.84,scrape*patina));
+    // Wet paint has a discontinuous skin of water over the satin substrate.
+    // Hide individual beads as their footprint falls below a pixel.
+    vec2 grid = loc*vec2(76.0,118.0);
+    vec2 id = floor(grid);
+    vec2 point = fract(grid)-0.5+(vec2(h21(id),h21(id+19.7))-0.5)*0.38;
+    float bead = max(0.0,1.0-dot(point,point)*mix(9.0,54.0,h21(id-2.1)));
+    float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
+    float weave = sin(1370.0*(skin.x+skin.y))*sin(1370.0*(skin.x-skin.y));
+    float thread = weave*carbon*(1.0-smoothstep(0.0006,0.003,footprint));
+    diffuseColor.rgb *= 1.0+0.36*thread;
+    float relief = (bead*bead*0.00098+(streaks-0.5)*0.00026)*film
+      + ((wash-0.5)*0.00039*paintWet+0.0004*splats-0.00027*scrape+0.00007*thread)
+        *(1.0-smoothstep(0.005,0.022,footprint));
+  `);
+}
+
+// The underside of the front wing, endplates, mirror stalks and halo
+// are separate materials. Give these the same satin base and edge pickup.
+export function detailPanel(mat, wear, wet, wing) {
+  const coat = mat.isMeshPhysicalMaterial;
+  mat.roughness = coat ? 0.53 : 0.56;
+  mat.metalness = coat ? 0.04 : 0.14;
+  mat.envMapIntensity = 0.73;
+  if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
+  layer(mat, wing ? "aero" : "panel", shader=>{
+    shader.uniforms.transfer = {value:transferMap()};
+    shader.uniforms.stint = wear;
+    shader.uniforms.panelWet = wet;
+    if (!wing) {
+      shader.vertexShader = "varying vec3 panelPos;\n"+shader.vertexShader
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\n panelPos = position;");
+    }
+    shader.fragmentShader = `
+      uniform sampler2D transfer;
+      uniform vec4 stint;
+      uniform float panelWet;
+      ${wing ? "" : "varying vec3 panelPos;"}
+    ` + shader.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec3 surfaceP = ${wing ? "vLivP" : "panelPos"};
+        vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
+        vec3 marks = texture2D(transfer,along*1.13).rgb;
+        float proximity = 1.0-smoothstep(0.12,0.79,surfaceP.y);
+        float pickup = (0.36+0.64*stint.x)*(0.39+0.65*proximity);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.016),pickup*min(0.94,marks.r+0.15));
+        diffuseColor.rgb += (0.19*marks.g+0.09*marks.b)*pickup;
+      `)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor += marks.r*0.2-panelWet*0.14;
+      `)
+      .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+          material.clearcoat += 0.24*panelWet;
+          material.clearcoatRoughness -= 0.17*panelWet;
+        #endif
+      `);
+  });
+}
+
+export function updateWear(m,c) {
+  // Telemetry is already present in replays as well as live snapshots.
+  const clamp = THREE.MathUtils.clamp;
+  const wear = clamp(c.wear || 0,0,1);
+  const exposure = 1-Math.exp(-0.067*(c.laps || 0)-0.025*(c.age || 0));
+  m.stint.value.x = clamp(exposure+0.15*wear+(c.surf==="grass"?0.15:0),0,1);
+  m.stint.value.y = clamp(c.dmg || 0,0,1);
+  m.stint.value.z = wear;
+  m.tyreMotion.value = clamp((c.v || 0)/60,0,1);
+}
+
+// One unwrapped print for all four sidewalls. Its angular footprint widens
+// with the distance the wheel rolls while the shutter is open.
+function tyrePrint() {
+  if (lettering) return lettering;
+  const sheet = document.createElement("canvas");
+  sheet.width = 2048; sheet.height = 64;
+  const pen = sheet.getContext("2d");
+  pen.fillStyle = "black"; pen.fillRect(0,0,2048,64);
+  pen.fillStyle = "white";
+  pen.textAlign = "center"; pen.textBaseline = "middle";
+  for (let i=0;i<2;i++) {
+    pen.save();
+    pen.translate(1024*i+328,32);
+    pen.scale(1.87,1);
+    pen.font = "italic 900 49px Arial, sans-serif";
+    pen.fillText(i ? "RACING" : "NOVA",0,2);
+    pen.fillRect(-99,-21,198,2);
+    pen.restore();
+    pen.font = "bold 20px Arial, sans-serif";
+    pen.fillText("PITWALL   •   R18",1024*i+783,30);
+    for (let j=0;j<14;j++) pen.fillRect(1024*i+888+4*j,19,1+(j%3),20);
+  }
+  lettering = new THREE.CanvasTexture(sheet);
+  lettering.wrapS = THREE.RepeatWrapping;
+  lettering.anisotropy = 8;
+  return lettering;
+}
+
+export function tyreMaterial(m, wet) {
+  const mat = new THREE.MeshStandardMaterial({
+    name:"Race rubber",color:0x29292c,roughness:0.78,envMapIntensity:0.8,
+  });
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms,{
+      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion,
+      ink:{value:tyrePrint()}, transfer:{value:transferMap()},
+      compound:{value:m.mats.stripe.color},
+    });
+    shader.vertexShader = "varying vec3 tyrePos;\n"+shader.vertexShader
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        tyrePos = position;
+        // Match the contact patch in world space as the wheel spins.
+        vec3 localUp = vec3(modelMatrix[0].y,modelMatrix[1].y,modelMatrix[2].y);
+        float y = modelMatrix[3].y + dot(localUp,transformed);
+        float squash = 1.0-smoothstep(0.0,0.13,y);
+        transformed.z *= 1.0 + 0.042*squash;
+        transformed -= localUp*min(y-0.0008,0.012*squash);
+      `);
+    shader.fragmentShader = `
+      varying vec3 tyrePos;
+      uniform float wetRoad, rotationBlur;
+      uniform vec3 compound;
+      uniform vec4 stint;
+      uniform sampler2D transfer, ink;
+      float rubberNoise(float x) {
+        float i = floor(x), f = smoothstep(0.0,1.0,fract(x));
+        vec2 pair = fract(43758.5453*sin(vec2(i,i+1.0)*17.71));
+        return mix(pair.x,pair.y,f);
+      }
+    ` + shader.fragmentShader
+    .replace("#include <color_fragment>", `#include <color_fragment>
+      float r = length(tyrePos.xy), z = tyrePos.z;
+      float tread = smoothstep(0.327,0.355,r);
+      float a = atan(tyrePos.y,tyrePos.x);
+      float angle = a*0.15915494;
+      vec2 belt = vec2(angle*3.0,z*1.67+stint.w);
+      vec3 grit = texture2D(transfer,belt).rgb;
+      float grain = 1.0-smoothstep(0.002,0.018,fwidth(z));
+      float polish = 0.55*rubberNoise(z*43.0)+0.45*mix(0.5,rubberNoise(z*285.0),grain);
+      float edge = 0.5+0.5*abs(sin(161.0*z));
+      float pickup = smoothstep(0.26,0.88,grit.r+grit.b*0.4+0.12*edge)*(0.29+0.71*stint.z);
+      float letteringU = -sign(z)*angle+0.25;
+      vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
+      float blur = 0.14*rotationBlur;
+      vec2 dx = dFdx(wrap), dy = dFdy(wrap);
+      dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
+      if (r>0.291 && r<0.339) {
+        float paint = 0.0;
+        for (int j=-2; j<=2; j++) {
+          paint += textureGrad(ink,wrap+vec2(float(j)*0.2*blur,0),dx,dy).r;
+        }
+        float rub = 1.0-0.72*grit.r-0.24*stint.z;
+        diffuseColor.rgb += (compound*0.19+0.027)*rub*paint*0.2;
+      }
+      float seam = abs(r-0.331);
+      float lip = 1.0-smoothstep(0.001,0.002+fwidth(r),seam);
+      diffuseColor.rgb *= mix(0.83+0.18*lip,0.80+0.72*polish,tread)*(1.0-wetRoad*0.26);
+      diffuseColor.rgb += vec3(0.024,0.022,0.019)*pickup*tread;
+      float channel = abs(fract(z*15.0)-0.5);
+      float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
+      float grooves = (1.0-smoothstep(0.07,0.14,channel))+0.6*(1.0-smoothstep(0.035,0.1,cut));
+      grooves = min(1.0,grooves)*tread*wetRoad*(1.0-smoothstep(0.004,0.024,fwidth(z)));
+      diffuseColor.rgb *= 1.0-0.82*grooves;
+    `)
+    .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      roughnessFactor -= tread*(0.24*polish+wetRoad*0.195+stint.z*0.057);
+      roughnessFactor += 0.15*grooves+0.13*pickup;
+    `);
+  };
+  return mat;
+}

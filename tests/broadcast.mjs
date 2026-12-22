@@ -1,7 +1,13 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { Scene, Vector3 } from "three";
+import { Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
 import { adapt, directorShot, limits, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { audience, spectatorMesh } from "./audience.js";
+import { updateWear } from "./wear.js";
+import { bayWidth } from "./paddock.js";
+import { gridSlot } from "./starting-grid.js";
+import { instrumentPod, onCar } from "./rollhoop.js";
+import { updateDashboard } from "./cockpit.js";
 
 const budget = limits(1920,1080,2,1,false);
 assert.equal(budget.max,1);
@@ -132,3 +138,81 @@ jets([{c:racer}],0.9,()=>0);
 assert.deepEqual(row(1,2),[0,0,0,0],"no jets across teleports");
 jets([],0,()=>0);
 assert.ok(!lines.visible);
+
+// A new set of tyres clears tread wear, but does not erase body pickup.
+const rig={stint:{value:new Vector4(0,0,0,0.715)},tyreMotion:{value:0},
+  gauges:{value:new Vector4()}, pedals:{value:new Vector2()}};
+updateWear(rig,{});
+assert.deepEqual(rig.stint.value.toArray(),[0,0,0,0.715]);
+updateWear(rig,{age:15,laps:20,wear:0.94,v:80,dmg:0.4});
+const used=rig.stint.value.x;
+assert.ok(used>0.8 && used<=1);
+assert.equal(rig.tyreMotion.value,1);
+updateWear(rig,{age:0,laps:20,wear:0,v:0,dmg:0.4});
+assert.ok(rig.stint.value.x>0.5 && rig.stint.value.x<used);
+assert.deepEqual(rig.stint.value.toArray().slice(1),[0.4,0,0.715]);
+updateDashboard(rig,{v:88,thr:1,drsOpen:true});
+assert.equal(rig.gauges.value.x,317);
+assert.equal(rig.gauges.value.y,8);
+assert.equal(rig.gauges.value.w,1);
+updateDashboard(rig,{v:0,brk:1});
+assert.equal(rig.gauges.value.y,1);
+assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
+
+// Verify the cameras point through their respective pod apertures.
+// Both share chassis suspension travel and orientation.
+const chassis=new Object3D();
+const mount=instrumentPod({num:7});
+mount.geometry.computeBoundingBox();
+const up=new Vector3();
+const front=onCar(chassis,0,false,new Vector3(),up);
+const back=onCar(chassis,0,true,new Vector3(),up);
+assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
+assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
+assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
+assert.ok(front.want.x>back.want.x);
+chassis.position.y=0.04;
+chassis.rotation.x=0.12;
+const moved=onCar(chassis,Math.PI/2,false,new Vector3(6,0,-5),up);
+assert.ok(Math.abs(moved.want.y-(0.04+front.want.y*Math.cos(0.12)))<1e-6);
+assert.ok(moved.target.z<moved.want.z);
+assert.ok(Math.abs(up.x)>0.1);
+
+// Small and large meshes must agree on the local pose and stay finite.
+for (const stand of [true,false]) {
+  const dense=spectatorMesh(stand,true), wide=spectatorMesh(stand,false);
+  assert.ok(dense.index.count>wide.index.count);
+  for(const g of [dense,wide]) {
+    assert.equal(g.attributes.fanPart.count,g.attributes.position.count);
+    assert.ok(g.attributes.normal.array.every(Number.isFinite));
+    assert.ok(g.index.array.every(i=>i<g.attributes.position.count));
+  }
+}
+function section(mobile) {
+  const arena=new Scene();
+  let seed=1;
+  const fans=audience(arena,()=>((seed=seed*16807%2147483647)/2147483647),now,now,mobile);
+  fans.stand(new Matrix4(),{rows:6,columns:52,run:1.16,rise:0.66,base:1.3,front:5.38,covered:true});
+  const lens=new PerspectiveCamera(50,16/9,0.1,500);
+  const seats=arena.children.filter(c=>c.name.startsWith("Spectators"));
+  assert.equal(seats.length,mobile?1:2);
+  assert.equal(seats[0].count,6*(52-6),"three two-seat aisles");
+  lens.position.set(0,2,12);
+  fans.update(lens,720,racer);
+  assert.equal(seats.filter(m=>m.visible).length,1);
+  assert.equal(seats[0].visible,mobile);
+  lens.position.set(0,2,150);
+  fans.update(lens,720,racer);
+  assert.ok(seats[0].visible);
+  assert.equal(seats.filter(m=>m.visible).length,1);
+  return seats[0].instanceMatrix.array;
+}
+assert.deepEqual(section(true),section(false),"changing detail keeps the same seats");
+
+// The preview and a live grid use different bay spacings.
+assert.equal(bayWidth([{x:0,y:0},{x:12.5,y:0}],0),12.5);
+assert.equal(bayWidth([{x:0,y:0},{x:6,y:8}],1),10);
+const straight={s:[0,30,60,90],length:100,heading:[0,0,0,0],centerline:[[0,0],[-70,0],[-40,0],[-10,0]]};
+const pole=new Vector3().setFromMatrixPosition(gridSlot(straight,0));
+const second=new Vector3().setFromMatrixPosition(gridSlot(straight,1));
+assert.deepEqual([pole.x,pole.z,second.x,second.z],[-14,-3.2,-23,3.2]);

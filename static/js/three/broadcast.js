@@ -96,7 +96,7 @@ function buildMasts(scene, track, offset, clearOf) {
     next += 24;
   }
   const count = positions.length;
-  if (!count) return positions;
+  if (!count) return { positions };
   const metal = new THREE.MeshStandardMaterial({ color: 0x53606d, roughness: 0.48, metalness: 0.55 });
   const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.095, 0.23, 14.5, 8), metal, count);
   const bank = new THREE.InstancedMesh(new THREE.BoxGeometry(4.45, 1.26, 0.24), metal, count);
@@ -116,7 +116,7 @@ function buildMasts(scene, track, offset, clearOf) {
     }
   });
   scene.add(pole, bank, bulbs, glow);
-  return positions;
+  return { positions, bulbs, glow };
 }
 
 // Integrate the narrow reflected lamp over a wider footprint along the
@@ -171,35 +171,50 @@ export const panelLights = {
 };
 
 export function circuit(scene, track, offset, clearOf, reflection, motion) {
-  const banks = buildMasts(scene, track, offset, clearOf);
+  const {positions:banks, bulbs, glow} = buildMasts(scene, track, offset, clearOf);
+  let daylight;
   const lights = Array.from({length: 4}, () => new THREE.PointLight(0xfff7ed, 0, 66, 2));
   scene.add(...lights);
   const lamps = reflection ? wetLights(reflection) : [];
   const head = new THREE.Vector3();
   return {
     lights,
-    update(camera, target, cars, wet, fog) {
-      fog.color.copy(fogColor);
-      fog.density = Math.min(0.0038 + 0.003 * wet, 1.35 / Math.max(1, camera.position.distanceTo(target)));
-      // The fifth-nearest distance is a moving cutoff. A lamp leaving the
-      // budget fades to zero before the next one takes its slot.
-      for (const b of banks) b.d = b.pos.distanceTo(target);
-      banks.sort((a,b) => a.d - b.d);
-      const reach = Math.min(114,banks[8]?.d ?? 114);
-      for (const [i,center] of panelLights.bankCenter.value.entries()) {
-        const b = banks[i];
-        if (!b) { center.w=0; continue; }
-        center.set(b.pos.x,b.pos.y,b.pos.z,1-smooth(b.d,reach-22,reach));
-        panelLights.bankAxis.value[i].set(Math.cos(b.yaw),-Math.sin(b.yaw));
-      }
-      const limit = Math.min(65, banks[lights.length]?.d ?? 65);
-      for (const [i, light] of lights.entries()) {
-        const b = banks[i];
-        if (b) {
-          light.position.copy(b.pos);
-          light.updateMatrix();   // circuit transforms are frozen after construction
+    update(camera, target, cars, wet, fog, day = false) {
+      if (day !== daylight) {
+        daylight = day;
+        if (glow) {
+          glow.visible = !day;
+          bulbs.material.color.setRGB(...(day ? [0.36,0.38,0.4] : [28,27,25]));
         }
-        light.intensity = b ? 1450 * (1 - smooth(b.d, limit - 12, limit)) : 0;
+        for (const light of lights) {
+          light.visible = !day;
+          light.intensity = 0;
+        }
+        for (const center of panelLights.bankCenter.value) center.w = 0;
+      }
+      if (!day) {
+        fog.color.copy(fogColor);
+        fog.density = Math.min(0.0038 + 0.003 * wet, 1.35 / Math.max(1, camera.position.distanceTo(target)));
+        // The fifth-nearest distance is a moving cutoff. A lamp leaving the
+        // budget fades to zero before the next one takes its slot.
+        for (const b of banks) b.d = b.pos.distanceTo(target);
+        banks.sort((a,b) => a.d - b.d);
+        const reach = Math.min(114,banks[8]?.d ?? 114);
+        for (const [i,center] of panelLights.bankCenter.value.entries()) {
+          const b = banks[i];
+          if (!b) { center.w=0; continue; }
+          center.set(b.pos.x,b.pos.y,b.pos.z,1-smooth(b.d,reach-22,reach));
+          panelLights.bankAxis.value[i].set(Math.cos(b.yaw),-Math.sin(b.yaw));
+        }
+        const limit = Math.min(65, banks[lights.length]?.d ?? 65);
+        for (const [i, light] of lights.entries()) {
+          const b = banks[i];
+          if (b) {
+            light.position.copy(b.pos);
+            light.updateMatrix();   // circuit transforms are frozen after construction
+          }
+          light.intensity = b ? 1450 * (1 - smooth(b.d, limit - 12, limit)) : 0;
+        }
       }
       const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
         .filter(o => o.d < 85**2).sort((a,b) => a.d-b.d);
@@ -229,13 +244,17 @@ export function motion() {
     uniforms,
     glsl: `
       uniform vec4 carNow[4], carThen[4];
+      // Leave the road in the camera frame, even under the front wing.
+      // The lens can then reject foreground hits during a panning shot.
+      bool vehiclePixel = false;
       vec4 priorSurface(vec4 world) {
-        if (world.y < 0.055 || world.y > 1.18) return world;
+        if (world.y < 0.026 || world.y > 1.18) return world;
         for (int i = 0; i < 4; i++) {
           vec4 a = carNow[i], b = carThen[i];
           vec2 p = world.xz - a.xy;
           vec2 local = vec2(dot(p,a.zw), dot(p,vec2(-a.w,a.z)));
-          if (abs(local.x + 0.15) < 3.02 && abs(local.y) < 1.02) {
+          if (abs(local.x + 0.13) < 3.04 && abs(local.y) < 1.025) {
+            vehiclePixel = true;
             world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
             break;
           }

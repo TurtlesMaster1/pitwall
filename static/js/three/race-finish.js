@@ -1,99 +1,153 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
+import { bodySurface, detailPanel, layer, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
+import { instrumentPod } from "./rollhoop.js";
+import { instruments, updateDashboard } from "./cockpit.js";
+export { onCar } from "./rollhoop.js";
+export { mirrors } from "./cockpit.js";
 
-// Give cars without a custom skin a race number, engine cover graphics,
-// inspection marks and a contrasting lower sill. Both sides read forwards.
+// Paint the template in projection space, in px at the garage template's
+// native scale. Keep the sidepod opening (x=47..72) and cooling louvres
+// (x=-149..-81 on the top view) free of lettering. Custom skins bypass this.
 export function raceTrim(car) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = LIV.size;
-  const ctx = canvas.getContext("2d");
-  const number = String(car.num ?? (car.slot ?? 0)+1);
-  const name = String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
-  const ink = "#10141b", white = "#f4f5ee";
-  function label(text, x, y, h, w, color=white) {
-    ctx.font = 'italic 900 '+h+'px "Arial Black", Arial, sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.lineWidth = Math.max(1,h*0.075);
-    ctx.strokeStyle = ink;
-    ctx.strokeText(text,x,y,w);
-    ctx.fillStyle = color;
-    ctx.fillText(text,x,y,w);
-  }
-  for (const side of [1,-1]) {
+  const canvas=document.createElement("canvas");
+  // The extra half-resolution gives slanted microtype a useful mip level.
+  const scale=1.5;
+  canvas.width=canvas.height=LIV.size*scale;
+  const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
+  const number=String(car.num ?? (car.slot ?? 0)+1);
+  const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
+  const ink="#0d1219", white="#eceae2", alloy="#b0b6b8", signal="#ffc525";
+  const style = (Number(car.num) || Number(car.id) || 0)%3;
+  const line = [white,signal,"#d7e1e8"][style];
+  const partner = ["VECTOR","APEX","NOVA"][style];
+  function label(text,x,y,h,w,color=white,border=0,angle=0) {
     ctx.save();
-    const row = side === 1 ? LIV.right : LIV.left;
-    ctx.translate(LIV.ox + LIV.sc*(side === 1 ? -LIV.x0 : LIV.x1), row+LIV.sc*LIV.y1);
+    ctx.translate(x,y);
+    ctx.rotate(angle);
+    ctx.font='italic 900 '+h+'px "Arial Black", Arial, sans-serif';
+    ctx.textAlign="center";
+    ctx.textBaseline="middle";
+    ctx.scale(Math.min(w/ctx.measureText(text).width,1.46),1);
+    if(border) {
+      ctx.lineWidth=border;
+      ctx.strokeStyle=ink;
+      ctx.strokeText(text,0,0);
+    }
+    ctx.fillStyle=color;
+    ctx.fillText(text,0,0);
+    ctx.restore();
+  }
+  function panel(color,points) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    for (const [x,y] of points) ctx.lineTo(x,y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function bars(x,y,w,h,color) {
+    ctx.save();
+    ctx.transform(1,0,-0.34,1,x,y);
+    ctx.fillStyle=color;
+    for(let i=-1;i<=1;i++) ctx.fillRect(i*w*1.56,-h/2,w,h);
+    ctx.restore();
+  }
+  // The unused margin above the right flank carries a separate print
+  // for each curved arm of the halo. The stock body UVs stretch here.
+  for (const [x,text] of [[256,"PITWALL"],[768,partner]]) {
+    label(text,x,18,18,138,white);
+    bars(x-81,17,3.2,14,line);
+    ctx.fillStyle=white;
+    ctx.fillRect(x+75,11,16,2);
+    ctx.fillRect(x+75,16,14,2);
+    ctx.fillRect(x+75,21,11,2);
+  }
+  for(const side of [1,-1]) {
+    ctx.save();
+    const row=side===1 ? LIV.right : LIV.left;
+    ctx.translate(LIV.ox + LIV.sc*(side===1 ? -LIV.x0 : LIV.x1),row+LIV.sc*LIV.y1);
     ctx.save();
     ctx.scale(side,1);
-    for (const [offset,color] of [[0,white],[3,ink]]) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(-315,-97+offset); ctx.lineTo(-109,-52+offset);
-      ctx.lineTo(70,-59+offset); ctx.lineTo(240,-22+offset);
-      ctx.lineTo(-315,-10); ctx.fill();
-    }
-    // A satin sweep over the cooling outlets and a narrow contrasting
-    // stroke follow the engine cover down onto the rear shoulder.
-    ctx.beginPath();
-    ctx.moveTo(-299,-127); ctx.lineTo(-79,-170); ctx.lineTo(-100,-150);
-    ctx.quadraticCurveTo(-142,-107,-247,-97); ctx.lineTo(-293,-102); ctx.closePath();
-    ctx.fillStyle = "rgba(14,18,24,.87)"; ctx.fill();
-    ctx.lineWidth = 1.8; ctx.strokeStyle = "#d9e0e3"; ctx.stroke();
-    for (let k=0;k<6;k++) {
-      ctx.fillStyle = k%2 ? "#f4f5ee" : "#949499";
-      ctx.fillRect(-104+3*k,-142-3*k,2,8);
-    }
-    // Access panels, quick-release fasteners and scrutineering labels.
-    ctx.strokeStyle = "rgba(9,11,16,.65)";
-    ctx.lineWidth = 1.2;
-    for (const x of [-174,-50,64,172]) {
-      ctx.beginPath(); ctx.moveTo(x,-35); ctx.lineTo(x-12,-96);
-      ctx.lineTo(x+3,-120); ctx.stroke();
-      for (const y of [-95,-65,-43]) {
-        const u = x+(y+35)*0.19;
-        ctx.fillStyle = ink; ctx.fillRect(u-1.6,y-1.6,3.2,3.2);
-        ctx.fillStyle = "#b8b8b4"; ctx.fillRect(u-1,y-1,1.5,1.5);
+    // Two separate graphic sweeps follow the diffuser and the airbox.
+    panel(ink,[[-350,-81],[-232,-62],[-119,-53],[78,-62],[218,-28],[-350,0]]);
+    panel(line,[[-350,-84],[-218,-62],[-103,-51],[-210,-57]]);
+    panel(ink,[[-294,-137],[-79,-170],[-159,-122],[-260,-101],[-297,-99]]);
+    panel(line,[[-279,-101],[-169,-123],[-84,-169],[-106,-150],[-171,-120]]);
+    panel(ink,[[-500,-197],[-398,-197],[-398,-144],[-489,-165]]);
+    bars(-455,-88,2.9,12,line);
+    bars(-75,-134,2.2,11,line);
+    bars(119,-58,2.2,7,white);
+    bars(383,-26,3,8,white);
+    // Seams are interrupted where panels meet. Add countersunk fixings
+    // along the nose join, engine cover and removable sidepod skins.
+    ctx.strokeStyle="rgba(8,10,16,.73)";
+    ctx.lineWidth=0.9;
+    for (const [x,y,u,v] of [[-259,-106,-235,-58],[-171,-67,-158,-34],
+      [-57,-151,-85,-106],[42,-110,31,-62],[160,-112,168,-48],[315,-83,328,-41]]) {
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
+      for(let i=1;i<=3;i++) {
+        const a=x+(u-x)*i/4, b=y+(v-y)*i/4;
+        ctx.fillStyle=ink;
+        ctx.beginPath();ctx.arc(a,b,1.39,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle=alloy;ctx.fillRect(a-0.68,b-0.82,1.16,1.01);
       }
     }
-    ctx.fillStyle = "#efbb27"; ctx.fillRect(75,-91,12,9);
-    ctx.fillStyle = ink; ctx.fillRect(76,-88,10,2);
+    // Inspection stickers and the electrical cut-off triangle.
+    ctx.fillStyle=signal;ctx.fillRect(78,-89,11,8);
+    ctx.fillStyle=ink;ctx.fillRect(79,-86,9,2);
+    panel(white,[[84,-109],[77,-96],[92,-96]]);
+    panel("#1455b0",[[84,-107],[78.5,-97],[90.5,-97]]);
+    panel(signal,[[85,-106],[81,-101],[84,-101],[83,-97],[88,-103],[85,-103]]);
     ctx.restore();
-    label(number,-150*side,-132,38,62);
-    label(name,-83*side,-86,32,146);
-    label("PITWALL", -64*side,-38,14,96);
-    label("RACING",36*side,-89,12,51);
-
-    label("NOVA", 116*side,-77,12,51);
+    label(number,-143*side,-109,32,52,white,1.9,-0.18*side);
+    label(partner,-209*side,-91,12.5,59,white,0.85,-0.215*side);
+    label(name,-60*side,-78,30,152,white,1.35,-0.112*side);
+    label("PITWALL",-45*side,-47,10.5,67,white);
+    label("RACING",13*side,-48,7.5,36,alloy);
+    label("NOVA",124*side,-78,15,58,white,0.9);
+    label("MOTORSPORT",128*side,-66,6.5,48);
+    label("VECTOR",403*side,-26,8,31);
+    label("PW", -474*side,-148,13,30);
     ctx.restore();
   }
-  ctx.translate(LIV.ox - LIV.x0*LIV.sc, LIV.top - LIV.z0*LIV.sc);
+  ctx.translate(LIV.ox-LIV.x0*LIV.sc,LIV.top-LIV.z0*LIV.sc);
   for (const side of [-1,1]) {
     ctx.save();
-    ctx.translate(-102,side*105);
-    ctx.rotate(side < 0 ? Math.PI : 0);
-    label(name,0,0,29,155);
+    ctx.scale(1,side);
+    panel(ink,[[-273,113],[-153,126],[-70,124],[67,125],[17,149],[-236,157]]);
+    panel(line,[[-159,129],[-15,127],[49,125],[-9,132]]);
+    panel(ink,[[102,54],[237,36],[339,21],[375,28],[210,47]]);
+    panel(line,[[153,49],[254,33],[323,25],[183,47]]);
+    panel(ink,[[354,55],[444,58],[460,174],[372,196],[383,153]]);
+    panel(line,[[372,191],[385,109],[398,57],[381,183]]);
+    // Black margins around the real louvres avoid the look of a sticker
+    // running over a hole in the surface.
+    ctx.fillStyle=ink;ctx.fillRect(-149,89,68,32);
     ctx.restore();
-    ctx.fillStyle = ink;
-    ctx.fillRect(120,side*20,244,2);
+    label("PITWALL",-9,side*103,19,95,white,1.3,side<0 ? Math.PI : 0);
+    label("NOVA",-192,side*104,15,60,white,1.05,side<0 ? Math.PI : 0);
   }
-  ctx.rotate(Math.PI/2);
-  label(number,0,-282,50,41);
-  label("NOVA",0,-232,14,43);
-  // Pinstripes wrap over the stacked wing elements without duplicating
-  // lettering on the lower plane.
+  ctx.rotate(-Math.PI/2);
+  label(number,0,266,53,51,white,2);
+  label("NOVA",0,212,15,54,white,1);
+  label(partner,0,163,12,59,white,1);
+  bars(0,324,3.7,15,line);
   for (const side of [-1,1]) {
-    ctx.fillStyle = ink; ctx.fillRect(side*75-11,379,22,110);
-    ctx.fillStyle = white; ctx.fillRect(side*75-3,379,6,110);
+    label(partner,side*124,421,20,99,white);
+    bars(side*85,-448,3.5,17,line);
   }
+  // The moving DRS flap samples its rest pose, including when open.
+  label(name,0,-479,27,146,white,1.2);
   return prepTexture(new THREE.CanvasTexture(canvas));
 }
 
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-export function weatherPaint(shader, noise, lights) {
+function weatherPaint(shader, noise, lights, wear, stock) {
+  bodySurface(shader,wear,stock);
   Object.assign(shader.uniforms,lights);
   shader.fragmentShader = noise + `
     uniform vec4 bankCenter[8];
@@ -122,34 +176,12 @@ export function weatherPaint(shader, noise, lights) {
       return light;
     }
   ` + shader.fragmentShader
-    .replace("#include <roughnessmap_fragment>", `
-      #include <roughnessmap_fragment>
-      vec3 panel = vLivP;
-      vec2 skin = vec2(panel.x+panel.z*0.31, panel.y+abs(panel.z)*0.76);
-      float wash = vn(skin*vec2(4.6,40.0)+vn(skin*14.0)*0.62);
-      float wheelMist = (1.0-smoothstep(0.17,0.78,panel.y))*smoothstep(0.18,0.72,abs(panel.z));
-      float rivulet = smoothstep(0.68,0.85,wash)*wheelMist;
-      float footprint = max(0.00001,length(fwidth(panel)));
-      float streaks = vn(skin*vec2(5.0,85.0)) * 0.6 + vn(skin*vec2(18.0,205.0))*0.4;
-      float grime = (1.0-smoothstep(0.14,0.82,panel.y)) * (0.26+1.02*streaks);
-      float chips = smoothstep(0.68,0.91,vn(skin*165.0))*(1.0-smoothstep(0.004,0.018,footprint));
-      float dirt = clamp(grime*0.55 + chips*(0.39+grime)+rivulet*0.48,0.0,0.88);
-      float pinholes = smoothstep(0.75,0.96,vn(skin*57.0+streaks*0.43));
-      dirt += (1.0-dirt)*pinholes*(0.24+0.65*wheelMist);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.047,0.036,0.029),dirt);
-      vec2 grid = skin*vec2(64.0,98.0);
-      vec2 id = floor(grid);
-      vec2 point = fract(grid)-0.5 + (vec2(h21(id),h21(id+19.7))-0.5)*0.34;
-      float bead = max(0.0, 1.0-dot(point,point)*mix(10.0,48.0,h21(id-2.1)));
-      float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
-      float relief = (bead*bead*0.0011 + (streaks-0.5)*0.00021)*film
-        + (wash-0.5)*0.00042*paintWet*(1.0-smoothstep(0.006,0.02,footprint));
-      float weave = sin(1380.0*(skin.x+skin.y))*sin(1380.0*(skin.x-skin.y));
-      diffuseColor.rgb *= 1.0+0.3*weave*carbon*(1.0-smoothstep(0.0006,0.003,footprint));
-    `)
     .replace("#include <lights_physical_fragment>", `
-      metalnessFactor *= 0.73*(1.0-dirt);
-      roughnessFactor = clamp(roughnessFactor + dirt*0.22 + (streaks-0.5)*0.14,0.14,0.89);
+      // Pigments sit in a dielectric binder. Preserve the dark weave
+      // under the resin without turning painted panels into metal.
+      metalnessFactor = mix(0.032,0.12,carbon)*(1.0-dirt);
+      roughnessFactor = clamp(roughnessFactor+0.244-0.075*carbon+0.13*dirt
+        -0.13*paintWet+0.13*(streaks-0.5)+0.06*(wash-0.5),0.28,0.86);
       #include <lights_physical_fragment>
     `)
     .replace("#include <lights_fragment_begin>", `
@@ -158,8 +190,10 @@ export function weatherPaint(shader, noise, lights) {
       float jac = dot(dxP,du);
       vec3 slope = sign(jac)*(dFdx(relief)*du+dFdy(relief)*dv)/max(abs(jac),1e-10);
       clearcoatNormal = normalize(clearcoatNormal-slope);
-      material.clearcoatRoughness = clamp(0.082+0.075*streaks+0.17*dirt-0.065*film*bead,0.05,0.41);
-      material.clearcoat *= (1.0-0.6*dirt)*(0.69+0.31*paintWet);
+      normal = normalize(normal-slope*0.64);
+      material.clearcoatRoughness = clamp(0.33+0.13*streaks+0.17*dirt
+        -0.21*paintWet-0.058*film*bead,0.12,0.65);
+      material.clearcoat = (0.105+0.39*paintWet)*(1.0-0.77*dirt);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -168,15 +202,18 @@ export function weatherPaint(shader, noise, lights) {
       vec3 worldPoint = cameraPosition - vViewPosition*mat3(viewMatrix);
       float spread = max(0.6*material.clearcoatRoughness*material.clearcoatRoughness,
         min(0.13,0.36*length(fwidth(mirrorDir))));
-      float bank = panelReflection(worldPoint,mirrorDir,spread);
+      float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
       float fresnel = 0.04+0.96*pow(1.0-clamp(-dot(viewRay,clearcoatNormal),0.0,1.0),5.0);
-      clearcoatSpecularDirect += vec3(24.0,24.5,25.0)*bank*fresnel;
+      clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `);
 }
 
 // Contact patch vibration in road coordinates. The suspension rings briefly
 // after leaving a kerb. The onboard camera takes the same motion as the tub.
 export function suspension(m, car, dt) {
+  updateWear(m,car);
+  updateDashboard(m,car);
+  m.pod.visible = !m.xrayK;
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
   const speed = Math.min(1,(car.v || 0)/72);
   m.travel = ((m.travel || 0)+dt*(car.v || 0))%4096;
@@ -189,15 +226,24 @@ export function suspension(m, car, dt) {
 }
 
 function helmet({ helmet, pal }) {
+  helmet.color.copy(pal.primary).multiplyScalar(0.65);
+  helmet.metalness = 0.08;
+  helmet.roughness = 0.44;
+  helmet.clearcoat = 0.34;
+  helmet.clearcoatRoughness = 0.22;
   helmet.onBeforeCompile = shader => {
     shader.uniforms.trim = {value:pal.secondary};
     shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n shell=position;");
     shader.fragmentShader = "uniform vec3 trim; varying vec3 shell;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
+        float rim = shell.y-0.71+0.024*cos(shell.x*20.0);
         float line = abs(shell.z)+0.014*sin(14.0*shell.x+shell.y*24.0);
         float stripe = 1.0-smoothstep(0.022,0.024,abs(line-0.056));
         diffuseColor.rgb = mix(diffuseColor.rgb,trim,stripe);
+        float bar = 1.0-smoothstep(0.011,0.014,abs(rim-0.018));
+        float chevron = 1.0-smoothstep(0.004,0.006,abs(line-0.093-0.018*sin(shell.x*28.0)));
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.75),max(chevron,bar));
         float piping = 1.0-smoothstep(0.002,0.003,abs(abs(line-0.056)-0.023));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.012,0.014,0.018),piping);`);
   };
@@ -293,12 +339,40 @@ function wheelDisc() {
   };
   return new THREE.Mesh(g,material);
 }
-export function detailRig(m) {
+// Direct lighting in Photo and Hyper does not use the night stadium.
+const unlitPanels = {
+  bankCenter: {value:Array.from({length:8},()=>new THREE.Vector4())},
+  bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
+};
+
+export function detailRig(m, car, wet, noise, lights, hyper) {
+  const mats = m.mats;
+  m.pod=instrumentPod(car);
+  m.body.add(m.pod);
+  instruments(m);
+  const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
+  m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
+  m.tyreMotion = {value:0};
+  mats.slick = tyreMaterial(m,wet);
+  mats.livery.envMapIntensity = 0.84;
+  const stock=!!m.trim;
+  layer(mats.livery,stock?"satin-stock":"satin",shader=>{
+    if (!hyper) {
+      shader.uniforms.paintWet = wet;
+      shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
+    }
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,stock);
+  });
+  for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
+  mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true);
+
   if (m.trim) {
     // Keep bright complementary accents small on the default paint job.
     // Custom liveries use the same underlying palette as the garage.
-    m.mats.pal.secondary.lerp(new THREE.Color(0x202530),0.78);
-    m.mats.accent.color.copy(m.mats.pal.secondary);
+    mats.pal.primary.multiplyScalar(0.78);
+    mats.paint.color.copy(mats.pal.primary);
+    mats.pal.secondary.setHex(0x191c20);
+    mats.accent.color.copy(mats.pal.secondary);
   }
   helmet(m.mats);
   cover ??= wheelDisc();
@@ -312,8 +386,15 @@ export function detailRig(m) {
   // At speed the printed sidewall band blends into the rubber.
   m.mats.stripe.emissiveIntensity = 0;
   m.mats.stripe.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
-      diffuseColor.rgb *= 0.34;
-    `);
+    shader.uniforms.rotationBlur = m.tyreMotion;
+    shader.vertexShader = "varying vec2 sidewall;\n"+shader.vertexShader
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n sidewall=position.xy;");
+    shader.fragmentShader = "varying vec2 sidewall; uniform float rotationBlur;\n"+shader.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float radius = length(sidewall);
+        float w = max(0.0015,0.7*fwidth(radius));
+        float print = 1.0-smoothstep(0.006-w,0.006+w,abs(radius-0.276));
+        diffuseColor.rgb = mix(vec3(0.015),diffuseColor.rgb*(0.40-0.18*rotationBlur),print);
+      `);
   };
 }

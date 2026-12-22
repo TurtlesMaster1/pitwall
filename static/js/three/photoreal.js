@@ -448,6 +448,9 @@ float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a 
 const f1 = (v) => v.toFixed(3);
 function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
+  // The generated normal is a shader uniform, so the circuit's material
+  // texture sweep cannot see it. Each ground surface owns its own normal.
+  mat.addEventListener("dispose",()=>normal.dispose());
   // three reuses one compiled program for every material whose onBeforeCompile *text* is the same, and the text of this
   // arrow function never changes (only the values it interpolates do). Without a key of its own, grass, asphalt and gravel
   // all ran whichever of them was compiled first. Materials with identical code still share, because the key is the code.
@@ -1023,6 +1026,7 @@ export function makeMotionBlur(lens = false, motion) {
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + jitter) * 43758.5453); }
       void main(){
         vec4 c = texture2D(tDiffuse, vUv);
+        ${motion ? "bool car = c.a < 0.0; c.a = 1.0;" : ""}
         #ifdef LENS
           float z = texture2D(tDepth, vUv).r;
           float depth = linearDepth(z);
@@ -1057,10 +1061,17 @@ export function makeMotionBlur(lens = false, motion) {
             // edge to keep the car's silhouette from bleeding into the background.
             float angle = float(i) * 2.39996;
             uv += disk * sqrt(float(i) * 0.1) * vec2(cos(angle), sin(angle));
-            float sampleZ = linearDepth(texture2D(tDepth, uv).r);
+          #endif
+          vec4 tap = texture2D(tDiffuse,uv);
+          #ifdef LENS
+            ${motion ? `
+            // A dark tyre or a bright endplate can be centimetres from
+            // the asphalt. Depth alone cannot isolate it during a pan.
+            if ((tap.a < 0.0) != car) continue;
+            float sampleZ = abs(tap.a);` : "float sampleZ = linearDepth(texture2D(tDepth, uv).r);"}
             if (sampleZ < depth * 0.92 - 0.5) continue;
           #endif
-          acc += texture2D(tDiffuse, uv).rgb; wsum += 1.0;
+          acc += tap.rgb; wsum += 1.0;
         }
         gl_FragColor = vec4(acc / wsum, c.a);
       }`,

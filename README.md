@@ -63,18 +63,21 @@ Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing th
 
 Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
 
-## Watching a wet night race
+## Watching in Broadcast mode
 
 Open **Graphics** beside the camera controls and move **Quality** to **Broadcast**. The view reloads. Try **TV** for trackside shots, **T-cam** for the view over the halo, or **Rear** to look over the rear wing. **Director** cuts between trackside, onboard, pit and aerial cameras. You can still select **Chase** manually. Press **H** to hide the HUD.
 
-Broadcast lights the circuit at night and adds rain by default. Turn off **Rain effect** to show the actual race weather under the lights. The effect is local to your browser. Telemetry, grip, tyre strategy and race results always use the server's weather.
+Broadcast starts with **Night** and **Rain**. In **Graphics**, choose **Day** or **Night** independently of the weather. **Race** follows the server, **Clear** shows a dry track and **Rain** adds rain, standing water and tyre spray. Switch conditions during a race without reloading. The choices stay in your browser. Grip, tyre strategy, telemetry and results always use the server's weather.
+
+On desktop, try **Onboard** to check the mirrors, gear display and shift lights. The cockpit uses the same gearbox model as the audio. The detailed presets add a satin finish, race wear and moving spectators. Cars without an uploaded livery get a default race design on desktop.
 
 Leave **4K rendering** off to let resolution adapt toward 30 fps. At 100%, the pixel budget is up to 1920 × 1080 on desktop and 1280 × 720 on mobile. Performance depends on the GPU, browser and scene.
 
-With Chrome and Playwright installed, run the following against the local server to measure six camera modes with 24 simulated cars. Omit the query string to measure a running local race.
+With Chrome and Playwright installed, run the benchmark against a local server with 24 simulated cars. Omit the query string to measure a running local race. Add `--extra` for the cockpit and wheel cameras. The output includes frame rates, 95th and 99th percentile frame times, the smallest drawing buffer and the first car's displacement.
 
 ```sh
 node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=rain'
+node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=race' --day --weather=clear --extra
 ```
 
 After re-exporting the NOVA car meshes, rebuild the Broadcast lighting data with the static server running. The bake records how much light reaches each vertex at all three levels of detail. The graphics tests check that the resulting file still matches the meshes.

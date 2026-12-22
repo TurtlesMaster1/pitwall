@@ -1,6 +1,8 @@
 // Broadcast-only circuit dressing. All positions derive from the same racing
 // surface, barriers and pit exclusion map as the rest of the scene.
 import * as THREE from "three";
+export { paddock } from "./paddock.js";
+export { startingGrid, gantry } from "./starting-grid.js";
 
 export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   const { centerline: cl, s, curvature, half_width: hw, kerb, length } = track;
@@ -71,7 +73,7 @@ export function barrier(shader, noise) {
     diffuseColor.rgb *= surface;`);
 }
 
-export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial }) {
+export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial, audience }) {
   const { centerline: cl, wall, heading, s } = track;
   const steel = new THREE.MeshStandardMaterial({ roughness:0.62, metalness:0.26 });
   const emissive = new THREE.MeshBasicMaterial();
@@ -110,24 +112,15 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     p.setY(i,ridge*ridge*(0.86+0.16*Math.sin(5*x+2*z)+0.07*Math.cos(12*x-3*z)+0.09*rnd()));
   }
   hill.computeVertexNormals();
-  const coats = [0x29333c,0x1a263d,0xd3422b,0xcda54a,0x255477,0x745764,0x9f9c93,0x546458];
   function terrace() {
     const rows = mobile ? 5 : 6+Math.floor(6*rnd());
     const covered = rnd()<0.78;
     const roof = rows*0.66+4.1;
     const occupancy = 0.52+0.48*rnd();
-    const group = coats[Math.floor(rnd()*coats.length)];
+    audience.stand(frame,{ rows,columns:52,run:1.16,rise:0.66,base:1.3,front:5.38,covered,occupancy });
     for (let r=0; r<rows; r++) {
       const h = 1.3+r*0.66, z = 5.5-r*1.16;
       block(0x3b444b,0,h/2,z,35,h,1.18);
-      for (let j=-23;j<=23;j++) {
-        if (j%12 === 0 || rnd()>occupancy) continue;
-        const x = j*0.73+0.07*rnd(), top = h+0.72+rnd()*0.42;
-        const coat = rnd()<0.27 ? group : coats[Math.floor(rnd()*coats.length)];
-        part(barrel,steel,coat,x,top-0.48,z,0.54,0.68,0.47);
-        part(sphere,steel,rnd()<0.48 ? 0xc49878 : 0x28272a,x,top,z,0.34,0.39,0.34);
-        if (rnd()<0.055) lamp(white,x+0.17,top-0.09,z+0.27,0.073,0.102,0.025);
-      }
     }
     for (let x=-17; x<=17; x+=4.25) {
       if (covered) {
@@ -153,6 +146,7 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
     const bays = tower ? 5 : 8+Math.floor(rnd()*5);
     const span = bays*3.2;
     const decks = tower ? 6 : rnd()<0.5 ? 2 : 3;
+    const visitors = audience.batch(frame,true);
     const cladding = rnd()>0.5 ? 0x465569 : 0x8a8b84;
     block(dark,0,1.52,0,span,3.04,10);
     for (let r=0;r<decks;r++) {
@@ -174,13 +168,13 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
           lamp(lit<0.53 ? warm : white,x,y+2.9,2.64,2.57,0.105,0.08);
           const n = Math.floor(4*rnd());
           for (let k=0;k<n;k++) {
-            const u = x-1.01+k*0.88+0.25*rnd(), h = y+1.72+0.18*rnd();
-            part(barrel,steel,dark,u,h-0.65,3.35,0.43,1.03,0.36);
-            part(sphere,steel,0x4c413c,u,h,3.36,0.29,0.34,0.3);
+            const u = x-1.01+k*0.88+0.25*rnd();
+            visitors.add(u,y+0.15,3.35+rnd()*1.94,0.39);
           }
         }
       }
     }
+    visitors.build();
     const roof = 3.1+3.3*decks;
     block(0x939596,0,roof,0.5,span+2,0.41,13);
     lamp(tower ? red : white,0,roof-0.16,7.04,span+1.92,0.084,0.08);

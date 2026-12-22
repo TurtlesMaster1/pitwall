@@ -65,11 +65,14 @@ export class TemporalPass extends ShaderPass {
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
-            float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(old.a - prior.w) / prior.w);
+            float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(abs(old.a) - prior.w) / prior.w);
+            ${motion ? "if ((old.a<0.0) != vehiclePixel) matchDepth = 0.0;" : ""}
             float motion = length((uv - vUv) / pixel);
             c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth * mix(0.78,0.24,smoothstep(1.0,20.0,motion)));
           }
-          gl_FragColor = vec4(c, depth);
+          // Use the sign bit of history depth to carry the motion group
+          // into the lens pass without a separate mask render target.
+          gl_FragColor = vec4(c, ${motion ? "vehiclePixel ? -depth : depth" : "depth"});
         }`,
     });
     for (const name of ["invVP", "prevVP", "tDepth", "cameraNear", "cameraFar"]) this.uniforms[name] = lens.uniforms[name];

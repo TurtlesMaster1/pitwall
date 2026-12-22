@@ -2,7 +2,11 @@
 // and count actual TemporalPass frames, including camera cuts and resizes.
 // node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?fixtures&phase=rain'
 const { chromium } = require("playwright");
-const url = process.argv[2] || "http://127.0.0.1:4174/?fixtures&phase=rain";
+// Add --day and/or --weather=clear|race|rain to measure other lighting.
+const day = process.argv.includes("--day");
+const weather = process.argv.find(a=>a.startsWith("--weather="))?.slice(10) || "rain";
+if (!["clear","race","rain"].includes(weather)) throw new Error("Choose clear, race or rain");
+const url = process.argv.slice(2).find(arg=>!arg.startsWith("--")) || "http://127.0.0.1:4174/?fixtures&phase=rain";
 
 async function benchmark(browser) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
@@ -16,35 +20,49 @@ async function benchmark(browser) {
     localStorage.pw_quality = "high";
   });
   await page.goto(url);
-  await page.evaluate(async () => (await import("/js/graphics.js")).setPreset("broadcast"));
+  await page.evaluate(async ({day,weather}) => {
+    const gfx = await import("/js/graphics.js");
+    gfx.setGraphicsPref("broadcastDay",day);
+    gfx.setGraphicsPref("broadcastWeather",weather);
+    gfx.setPreset("broadcast");
+  },{day,weather});
   await page.reload();
   await page.waitForFunction(() => window.v3?.mist && v3.cars.size && v3.temporal.frame > 90, null, { timeout: 60000 });
   console.log(await page.evaluate(async () => {
     const { S } = await import("/js/store.js");
     const gl = v3.gfx.renderer.getContext();
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
-    return { gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), cars: v3.cars.size, feed:S.conn };
+    const { prefs } = await import("/js/graphics.js");
+    return { day:prefs.broadcastDay, weather:prefs.broadcastWeather, gpu: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), cars: v3.cars.size, feed:S.conn };
   }));
-  for (const cam of ["tv","chase","tcam","rear","heli","auto"]) {
+  const modes = ["tv","chase","tcam","rear","heli","auto"];
+  if (process.argv.includes("--extra")) modes.push("cockpit","wheel");
+  for (const cam of modes) {
     await page.evaluate(cam => v3.setCam(cam), cam);
     const sample = await page.evaluate(async () => {
       const next = () => new Promise(resolve => requestAnimationFrame(resolve));
       const start = await next(), frame = v3.temporal.frame;
       let last = start, rendered = frame;
       const intervals = [], canvas = v3.gfx.renderer.domElement;
+      let minWidth=canvas.width, minHeight=canvas.height;
+      const car=v3.cars.values().next().value.g;
+      const initial=car.position.clone();
       while (performance.now() < start + 8000) {
         const t = await next();
         if (rendered === v3.temporal.frame) continue;
         intervals.push(t-last);
+        minWidth=Math.min(minWidth,canvas.width);
+        minHeight=Math.min(minHeight,canvas.height);
         rendered = v3.temporal.frame;
         last = t;
       }
       intervals.sort((a,b) => a-b);
       const p = q => +intervals[Math.floor(q*intervals.length)].toFixed(1);
       return { fps: +((rendered-frame)*1000/(last-start)).toFixed(1), p95ms:p(0.95), p99ms:p(0.99),
-        endSize:[canvas.width,canvas.height] };
+        minSize:[minWidth,minHeight], endSize:[canvas.width,canvas.height],
+        movedM:Math.round(car.position.distanceTo(initial)) };
     });
-    console.log(cam, sample);
+    console.log(cam, JSON.stringify(sample));
     if (sample.fps < 30) errors.push(cam+" averaged below 30 fps");
     // Read the actual canvas between rendering and presentation, outside
     // the timing window. A running RAF alone can't detect a black shader.

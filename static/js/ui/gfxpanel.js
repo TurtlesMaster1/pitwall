@@ -29,6 +29,12 @@ export function closeGfxPanel() {
   open.anchor.setAttribute("aria-expanded", "false");
   open = null;
 }
+function choices(title, name, values) {
+  return `<div class="gfx__row"><span>${title}</span><div class="gfx__choices" role="radiogroup" aria-label="${title}">
+    ${values.map(([value, label]) => `<label><input type="radio" name="${name}" value="${value}"><span>${label}</span></label>`).join("")}
+  </div></div>`;
+}
+
 /** Open (or close) the graphics panel next to the button that was pressed. */
 export function toggleGfxPanel(anchor, host) {
   if (open) return closeGfxPanel();
@@ -39,8 +45,10 @@ export function toggleGfxPanel(anchor, host) {
     <div class="gfx__row"><span>Quality</span><b data-presetv>${presetLabel()}</b></div>
     <label class="slider gfx__q"><input type="range" min="0" max="${PRESETS.length - 1}" step="1" data-preset value="${pi}" style="--fill:${presetFill(pi)}" aria-label="Quality preset" aria-valuetext="${preset().name}"></label>
     <div class="gfx__ticks muted" aria-hidden="true">${PRESETS.map((p) => `<span>${p.name}</span>`).join("")}</div>
-    ${prefs.preset === "broadcast" ? `<div class="gfx__row"><span>Rain effect</span><label class="sw"><input type="checkbox" data-k="broadcastRain"${prefs.broadcastRain ? " checked" : ""} aria-label="Rain effect"><i></i></label></div>
-    <p class="snd__hint muted">Floodlit night racing targets 30 fps with adaptive resolution. Rain is visual only. Switch it off to follow race weather.</p>` : ""}
+    ${prefs.preset === "broadcast" ? `
+    ${choices("Lighting", "broadcastDay", [["day", "Day"], ["night", "Night"]])}
+    ${choices("Weather", "broadcastWeather", [["race", "Race"], ["clear", "Clear"], ["rain", "Rain"]])}
+    <p class="snd__hint muted">Race follows live weather. Clear and Rain only change what you see.</p>` : ""}
     <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${res - 50}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
     ${TOGGLES.map(([k, n]) => `<div class="gfx__row"><span>${n}</span><label class="sw"><input type="checkbox" data-k="${k}"${prefs[k] ? " checked" : ""} aria-label="${n}"><i></i></label></div>`).join("")}
     <div class="gfx__row"><span>Festive: snow &amp; lights</span><label class="sw"><input type="checkbox" data-festive${festive() ? " checked" : ""} aria-label="Festive: snow and lights"><i></i></label></div>
@@ -60,6 +68,11 @@ export function toggleGfxPanel(anchor, host) {
     if (e.target.closest("[data-preset]")) { const k = PRESETS[+qInput.value].key; act("graphics", { preset: k }); return setPreset(k); }
     if (e.target.closest("[data-res]")) return act("graphics", { resolution: +resInput.value });
     if (e.target.closest("[data-festive]")) { setFestive(e.target.checked); return act("graphics", { festive: e.target.checked }); }
+    if (e.target.type === "radio") {
+      const { name, value } = e.target;
+      setGraphicsPref(name, name === "broadcastDay" ? value === "day" : value);
+      return act("graphics", { [name]: value });
+    }
     const cb = e.target.closest("[data-k]");
     if (cb) { setGraphicsPref(cb.dataset.k, cb.checked); act("graphics", { [cb.dataset.k]: cb.checked }); }
   });
@@ -72,6 +85,10 @@ export function toggleGfxPanel(anchor, host) {
     resInput.disabled = prefs.uhd;
     resVal.textContent = prefs.uhd ? "4K" : resInput.value + "%";
     resInput.style.setProperty("--fill", (resInput.value - 50) / 100 * 100 + "%");
+    for (const input of el.querySelectorAll('input[type="radio"]')) {
+      const value = input.name === "broadcastDay" ? (prefs.broadcastDay ? "day" : "night") : prefs.broadcastWeather;
+      input.checked = input.value === value;
+    }
     TOGGLES.forEach(([k]) => { el.querySelector(`[data-k="${k}"]`).checked = prefs[k]; });
     el.querySelector("[data-festive]").checked = festive();
     paintGfxBtn(anchor);
@@ -81,7 +98,9 @@ export function toggleGfxPanel(anchor, host) {
   const r = anchor.getBoundingClientRect(), w = Math.min(370, innerWidth - 24);
   el.style.width = w + "px";
   el.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + "px";
-  if (r.top > innerHeight / 2) el.style.bottom = innerHeight - r.top + 8 + "px"; else el.style.top = r.bottom + 8 + "px";
+  const above=r.top>innerHeight/2;
+  el.style.maxHeight=Math.max(0,(above ? r.top : innerHeight-r.bottom)-20)+"px";
+  if (above) el.style.bottom = innerHeight - r.top + 8 + "px"; else el.style.top = r.bottom + 8 + "px";
   const away = (e) => { if (!el.contains(e.target) && !e.target.closest("[data-gfx]")) closeGfxPanel(); };   // the button toggles it itself
   const esc = (e) => { if (e.key === "Escape") closeGfxPanel(); };
   document.addEventListener("pointerdown", away, true);

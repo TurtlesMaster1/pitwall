@@ -91,6 +91,18 @@ assert.equal(fallback.prefs.shadows, true);
 assert.equal(gfx.sceneMode(params), "broadcast");
 gfx.setPreset("medium");
 assert.equal(gfx.sceneMode(params), "standard");
+const saved = data.get("pw_gfx");
+for (const mode of ["day","night"]) {
+  globalThis.location = new URL("https://example.test/?fixtures&phase=race&broadcast="+mode);
+  const preview = await import("./graphics.js?demo="+mode);
+  assert.equal(preview.sceneMode(location.searchParams),"broadcast");
+  assert.equal(preview.prefs.broadcastDay,mode==="day");
+  assert.equal(preview.prefs.shadows,mode==="day");
+  assert.equal(preview.prefs.broadcastWeather,mode==="day"?"clear":"rain");
+  assert.equal(data.get("pw_gfx"),saved);
+}
+globalThis.location = new URL("https://example.test/?broadcast=day");
+assert.equal((await import("./graphics.js?live")).preset().key,"medium");
 """], cwd=tmp_path, check=True)
 
 

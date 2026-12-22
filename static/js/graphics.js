@@ -61,7 +61,28 @@ const watchers = new Set();
 /** Call fn whenever a graphics setting changes. -> unsubscribe */
 export function onGraphics(fn) { watchers.add(fn); return () => watchers.delete(fn); }
 const notify = () => watchers.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
-const save = () => local.set(KEY, JSON.stringify(prefs));
+const save = () => {
+  // After a manual choice the quality slider may reload the scene. Let
+  // that choice take precedence over the initial demo on the next load.
+  if (demo && globalThis.history) {
+    const url = new URL(location.href);
+    url.searchParams.delete("broadcast");
+    history.replaceState(history.state, "", url);
+    demo = false;
+  }
+  local.set(KEY, JSON.stringify(prefs));
+};
+
+// Open a specific fixture shot without writing a visitor's graphics
+// settings or forcing a costly scene on the live race page.
+const query = new URLSearchParams(globalThis.location?.search);
+const lighting = query.get("broadcast");
+let demo = query.has("fixtures") && !query.has("photo") && ["day","night"].includes(lighting);
+if (demo) {
+  const day = lighting === "day";
+  Object.assign(prefs, DEFAULTS, { preset:"broadcast", broadcastDay:day,
+    broadcastWeather: day ? "clear" : "rain", shadows:day });
+}
 
 // Upgrade the untouched Hyper defaults saved by earlier versions without
 // overwriting users who changed a graphics setting themselves.

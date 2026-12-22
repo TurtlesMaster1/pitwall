@@ -75,6 +75,8 @@ The animated spectators use two original, AI-generated texture sheets of fiction
 
 Leave **4K rendering** off to let resolution adapt toward 30 fps. At 100%, the pixel budget is up to 1920 × 1080 on desktop and 1280 × 720 on mobile. Performance depends on the GPU, browser and scene.
 
+For a simulated race, open `/?fixtures&phase=race&broadcast=day` or `/?fixtures&phase=race&broadcast=night`. The links start in dry daylight or wet night conditions. Opening one leaves your saved graphics preferences untouched.
+
 With Chrome and Playwright installed, run the benchmark against a local server with 24 simulated cars. Omit the query string to measure a running local race. Add `--extra` for the cockpit and wheel cameras. The output includes frame rates, 95th and 99th percentile frame times, the smallest drawing buffer and the first car's displacement.
 
 ```sh

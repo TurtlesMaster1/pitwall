@@ -483,7 +483,9 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
   cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>46 && front.fov<49);
+assert.ok(front.fov>51 && front.fov<54);
+assert.ok(front.target.y>front.want.y-2.6 && front.target.y<front.want.y-2.3,
+  "the new sightline admits more road without moving the physical barrel");
 assert.ok(front.want.z<=-0.09 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);

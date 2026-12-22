@@ -656,7 +656,11 @@ export const lens = `
     vec2 field=2.0*vUv-1.0;
     vec3 slope=(b-a)*field.x+(d-c)*field.y;
     rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
-    return clamp(rgb+detail*(0.43-0.61*smoothstep(0.10,0.63,contrast)),0.0,1.0);
+    // Preserve local luminance while rolling off colour detail above
+    // the chroma sampling frequency, particularly on fine sponsor print.
+    vec3 luma=vec3(dot(detail,vec3(0.2126,0.7152,0.0722)));
+    float sharp=0.35-0.58*smoothstep(0.14,0.71,contrast);
+    return clamp(rgb+sharp*luma-0.46*(detail-luma),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
     if (glassWet>0.001) {
@@ -675,10 +679,10 @@ export const lens = `
       }
       scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
-    // Preserve shadow detail under the halo and roll off bright sources.
-    scene+=0.014*exp(-max(scene,vec3(0.0))*7.0);
-    vec3 headroom=max(scene-0.86,vec3(0.0));
-    scene-=headroom*headroom/(0.30+headroom);
+    // Very small output noise, independent of temporal accumulation.
+    scene+=vec3(0.012,0.014,0.019)*exp(-max(scene,vec3(0.0))*7.0);
+    vec3 headroom=max(scene-0.938,vec3(0.0));
+    scene-=headroom*headroom/(0.33+headroom);
     float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
     return scene+noise*mix(0.019,0.007,smoothstep(0.0,0.7,scene.g));
   }`;

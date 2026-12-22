@@ -15,6 +15,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { SensorPass } from "./sensor.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { S, interpCars, select, emit, on, serverNow } from "../store.js";
@@ -387,7 +388,7 @@ function buildCircuit() {
     g *= mix(0.68, 1.18, meadow) * mix(0.82, 1.16, clump);
     g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
-  if (hyper) grassMat.userData.tint = broadcast ? 0.44 : 0.68;
+  if (hyper) grassMat.userData.tint = broadcast ? 0.59 : 0.68;
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw);
   v3.groundMat = broadcast.markTrack(grassMat);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
@@ -434,7 +435,7 @@ function buildCircuit() {
   })();
   const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
-  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, size: hyper && !MOBILE ? 2048 : 1024, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
@@ -690,13 +691,13 @@ function buildCircuit() {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
-      clumps: !!broadcast, width: broadcast ? 0.49 : hyper ? 0.58 : 1, height: broadcast ? 0.315 : hyper ? 0.48 : 1 });
+      clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
     for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
     if (hyper) {
-      v3.grass.U.uGain.value.set(1.07, 1.24);
-      v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.44, 0.46, 0.45) : new THREE.Vector3(0.7, 0.84, 0.88));
+      v3.grass.U.uGain.value.set(1.11, 1.22);
+      v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.60, 0.60, 0.55) : new THREE.Vector3(0.7, 0.84, 0.88));
     }
   }
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
@@ -1004,12 +1005,12 @@ function build() {
     hyper.preparePostEffects(v3.bloom);
     composer.addPass(v3.bloom);
   }
-  composer.addPass(new OutputPass());
+  composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight)) : new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
     uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
-      sat: { value: broadcast ? 0.928 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.116 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.156 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
+      sat: { value: broadcast ? 0.96 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.085 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.137 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: broadcast ? 0.42 : PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
       ${broadcast?.lens || ""}
@@ -1030,9 +1031,6 @@ function build() {
         c.rgb = mix(vec3(l), c.rgb, sat);                                    // a touch more colour (less, in photo)
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
-        ${broadcast ? `// Soft shoulder on outlying channels, a small pedestal in shaded carbon.
-        vec3 peak = max(vec3(0.0),c.rgb-0.83);
-        c.rgb += 0.009*(1.0-smoothstep(0.0,0.14,l))-peak+peak/(1.0+1.08*peak);` : ""}
         vec2 d = vUv - 0.5; c.rgb *= 1.0-vig*smoothstep(0.3,0.85,length(d*vec2(1.0,0.8)));
         gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
   }));
@@ -1078,6 +1076,7 @@ function renderMotionBlur(sel, dt) {
   const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
+  v3.sensor?.update(dt,cut);
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };

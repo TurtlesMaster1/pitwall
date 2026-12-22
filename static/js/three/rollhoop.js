@@ -23,11 +23,11 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   eye.z=lensZ(reverse);
   // Frame the helmet crown and both mirrors at 16:9. Preserve most of
   // the horizontal field on a narrower screen, limiting edge stretch.
-  const halfAngle = (reverse ? 56 : 48.7) * Math.PI/360;
+  const halfAngle = (reverse ? 56 : 52.4) * Math.PI/360;
   const expand = Math.max(1,1.62/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -3.11,-4*eye.z), fov);
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -2.48,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering

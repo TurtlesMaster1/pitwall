@@ -2,6 +2,7 @@
 // Use that same coordinate frame for the workshop, pit marks and pit wall.
 // Local X follows traffic. Positive Z goes into the garage.
 import * as THREE from "three";
+import { weathering } from "./surfaces.js";
 
 export function bayWidth(boxes,i) {
   const here=boxes[i];
@@ -105,14 +106,15 @@ function serviceFloor(wet,noise) {
   const mat=new THREE.MeshStandardMaterial({roughness:0.86,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-6});
   mat.onBeforeCompile=sh=>{
     sh.uniforms.pitWet=wet;
+    sh.uniforms.apronScan=weathering();
     sh.vertexShader="varying vec3 slab;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
       slab=vec3(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz),
         fract(dot(instanceMatrix[3].xz,vec2(0.0251,0.0618))));`);
-    sh.fragmentShader=noise+"uniform float pitWet; varying vec3 slab;\n"+sh.fragmentShader
+    sh.fragmentShader=noise+"uniform float pitWet; varying vec3 slab; uniform sampler2D apronScan;\n"+sh.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         vec2 p=slab.xy+vec2(0.0,0.55), seed=p+slab.z*17.9;
         vec2 footprint=fwidth(p);
-        float grain=vn(seed*42.0);
+        float grain=texture2D(apronScan,seed/2.5).b;
         float oil=fbm(seed*vec2(1.9,3.1));
         float scuff=vn(seed*vec2(5.0,43.0));
         // Entry and exit arc toward the fast lane on the same side.
@@ -122,7 +124,7 @@ function serviceFloor(wet,noise) {
         float parked=1.0-smoothstep(0.21,0.68,abs(abs(p.x)-1.80));
         float rubber=tyre*(0.21+0.45*parked)*(0.58+0.58*scuff);
         float joint=abs(fract(p.x/2.5+0.5)-0.5);
-        float panel=(0.21+0.09*oil+0.076*grain)*(0.51+0.49*smoothstep(0.002,0.009,joint));
+        float panel=(0.15+0.09*oil+0.17*grain)*(0.51+0.49*smoothstep(0.002,0.009,joint));
         vec3 tint=vec3(panel)*(1.0-rubber);
         float aa=clamp(0.5*fwidth(p.y),0.004,0.17);
         float stop=max(abs(abs(p.x)-1.80)-0.045,abs(abs(p.y)-1.27)-0.38);

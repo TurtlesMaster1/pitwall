@@ -2468,9 +2468,11 @@ def trusted(user):
 
 
 def verified(user):
-    """A verified account: linked to a Google account (one per Pitwall account), trusted, or an admin."""
+    """A verified account: linked to a Google account (one per Pitwall account), trusted, an admin, or manually verified."""
     acc = ACCOUNTS.get(user) or {}
-    return bool(acc) and (bool(acc.get("google")) or bool(acc.get("admin")) or trusted(user))
+    # Only the existing sshd account, even if the name is later reused.
+    manual = user == "sshd" and acc.get("created", 0) < 1798002707
+    return bool(acc) and (manual or bool(acc.get("google")) or bool(acc.get("admin")) or trusted(user))
 
 
 def verify_deadline():

@@ -3026,6 +3026,8 @@ def kick_player(user, note=None):
             pass
     with ACC_LOCK:
         ACCOUNTS.pop(user, None)
+        if DISCORD_LINKS:
+            DISCORD_LINKS.unlink(user)
         save_json(ACCOUNTS_FILE, ACCOUNTS)
         banned = load_json(BANNED_FILE, [])
         if user not in banned:
@@ -3068,6 +3070,8 @@ def _user_files(user):
 def account_export(user):
     """-> everything stored about one player, as one JSON-able dict (GET /api/my/data)."""
     acc = {k: v for k, v in (ACCOUNTS.get(user) or {}).items() if k not in ACCOUNT_PRIVATE}
+    if DISCORD_LINKS:
+        acc["discord_id"] = DISCORD_LINKS.lookup(user)
     files = {}
     for fp in _user_files(user):
         if not os.path.isfile(fp) or fp.endswith(".png") or os.path.getsize(fp) > 2_000_000:
@@ -4793,6 +4797,12 @@ class Handler(BaseHTTPRequestHandler):
         user = session_user(self)
         if not user:
             return self._send(401, {"error": "log in first"})
+        if path == "/api/my/discord":
+            if not DISCORD_LINKS:
+                return self._send(503, {"error": "Discord linking is unavailable."})
+            if not isinstance(data, dict):
+                return self._send(400, {"error": "Invalid request."})
+            return self._send(*DISCORD_LINKS.handle(user, self.headers["Authorization"], data))
         if path == "/api/my/profile":
             try:
                 profile = team_profile(data)
@@ -5385,6 +5395,7 @@ def live_payload(last_ev):
     return snap, last_ev
 
 
+DISCORD_LINKS = None
 ACCOUNTS = {}
 SESSIONS = {}
 LIVE = {}
@@ -5427,6 +5438,7 @@ def practice_main():
 
 
 def main():
+    global DISCORD_LINKS
     SIM.adaptive = os.environ.get("PITWALL_ADAPTIVE", "1") != "0"
     if PRACTICE:
         return practice_main()
@@ -5507,6 +5519,10 @@ def main():
             with open(os.path.join(BOT_DIR, fn), "rb") as f:
                 archive_script(fn[:-3], f.read())
     threading.Thread(target=stats_saver, daemon=True).start()
+    if os.environ.get("PITWALL_EXPORT_TOKEN"):
+        from discord_link import Links
+        DISCORD_LINKS = Links(DATA_DIR, ACCOUNTS, lambda u: os.path.isfile(bot_path(u)) or os.path.isfile(queued_path(u)))
+        threading.Thread(target=DISCORD_LINKS.run, daemon=True).start()
     if v2 and PRACTICE_ON:
         threading.Thread(target=practice_supervisor, daemon=True).start()
     if v2 and SUPPORT_ON:

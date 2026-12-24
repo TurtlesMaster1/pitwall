@@ -69,8 +69,9 @@ export function openLogin(signup = false) {
     S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified, googleEmailStatus: j.google_email_status };
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
+    if (created) act("signup_complete", { google: !!j.verified });
+    if (/^\/discord\/?$/.test(location.pathname)) return;
     if (created) {
-      act("signup_complete", { google: !!j.verified });
       return openFirstDrive(() => openScript({ editor: true }), { claim: !!S.guest && !S.demo });
     }
     toast(`Welcome back, ${j.user}`);

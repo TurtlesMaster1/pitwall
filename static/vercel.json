@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/((?!css/|js/|assets/|fixtures/|design/|models/|vendor/|docs/v1\\.html|livery\\.html|config\\.js).*)", "destination": "/index.html" }
+    { "source": "/((?!discord-callback\\.html|css/|js/|assets/|fixtures/|design/|models/|vendor/|docs/v1\\.html|livery\\.html|config\\.js).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

@@ -36,6 +36,7 @@ export function privacy(el) {
   <h3>Your account</h3>
   <ul>
     <li><b>Username and password.</b> The password is stored only as a salted PBKDF2 hash; nobody can read it.</li>
+    <li><b>Discord linking is optional.</b> We check your Discord identity once and store your Discord user ID to sync visible driver and achievement roles through our Vercel service. We discard the OAuth token after checking it. Unlink at <a href="/discord">Discord &amp; badges</a> or delete your account. We retain the ID until role removal succeeds.</li>
     <li><b>When you signed up</b>, which version of these terms you accepted, and a salted hash of the IP address you signed up from (to spot duplicate accounts; the address itself isn’t stored).</li>
     <li><b>If you use Sign in with Google:</b> your verified Google email address and a hashed form of your Google account ID, which Google sends us when you choose your account. We use them to log you in, to keep it to one team per person, and to contact you about your account if we need to. Google’s own <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">privacy policy</a> applies on its side.</li>
   </ul>

@@ -1256,3 +1256,14 @@ html.festive .wordmark { position: relative; }
 html.festive .wordmark::before { content: ""; position: absolute; left: -9px; top: -11px; width: 22px; height: 18px; transform: rotate(-18deg); pointer-events: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 18'%3E%3Cpath d='M2 14 C5 6 11 1 17 3 C19 4 20 7 19 9 C15 7 11 9 9 14 Z' fill='%23e3262e'/%3E%3Crect x='1' y='12.5' width='13' height='4.5' rx='2.2' fill='%23fff'/%3E%3Ccircle cx='19.3' cy='9.6' r='2.4' fill='%23fff'/%3E%3C/svg%3E") no-repeat center / contain; }
 body[data-route="live"] .topbar > .xmas-lights { pointer-events: none; }
+
+.driver-pass { max-width: 1000px; display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px,6vw,80px); align-items: start; padding-block: 48px; }
+.driver-pass .pass-label { color: var(--caution); font-size: 13px; letter-spacing: .13em; }
+.driver-pass h1 { font-size: clamp(32px,4vw,48px); line-height: 1.1; margin: 16px 0; }
+.driver-pass p { margin-block: 12px; }
+.pass-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.driver-pass ul { list-style: none; padding: 0; margin-top: 12px; }
+.driver-pass li { display: flex; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); }
+.driver-pass li > span { width: 32px; text-align: center; font-size: 22px; }
+.driver-pass li strong { margin-left: auto; color: var(--good); font-size: 14px; }
+@media(max-width: 740px) { .driver-pass { grid-template-columns: 1fr; padding-block: 24px; } }

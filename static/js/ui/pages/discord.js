@@ -11,7 +11,9 @@ const badges = [
   ["podium", "🥉", "Podium Finisher", "Finish in the top three"],
   ["winner", "🏆", "Race Winner", "Win in any division"],
   ["ten", "🏁", "10 Wins", "Win ten races across divisions"],
-  ["champion", "👑", "World Champion", "Lead F1 constructors at month end"]
+  ["champion", "👑", "World Champion", "Hold first place in the current F1 team standings"],
+  ["second", "🥈", "F1 #2", "Hold second place in the current F1 team standings"],
+  ["third", "🥉", "F1 #3", "Hold third place in the current F1 team standings"]
 ];
 const send = action => api("/api/my/discord", { action });
 const invite = "https://discord.gg/dUDpwAyKnH";

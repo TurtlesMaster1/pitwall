@@ -10,7 +10,6 @@ import threading
 import time
 import urllib.request
 
-from race.schedule import local_date
 
 APP = "1575696927100502056"
 RELAY = "https://pitwall-driver-roles.vercel.app/api/roles"
@@ -53,18 +52,16 @@ def standings(root):
             entry = stats.setdefault(row["name"], [0, 0])
             entry[0] += row["wins"]
             entry[1] += row["podiums"]
-    champions = set()
-    current = local_date(time.time()).strftime("%Y-%m")
-    for path in (root / "seasons").glob("????-??.json"):
-        if path.stem < current:
-            rows = read(path).get("constructors", [])
-            if rows and rows[0]["starts"]:
-                champions.add(rows[0]["name"])
-    return teams, stats, champions
+    # Match the default /standings F1 teams tab, including its UTC month
+    # and the standings engine's countback order for tied points.
+    current = time.strftime("%Y-%m", time.gmtime())
+    rows = read(root / "v3" / (current + ".json")).get("constructors", [])
+    podium = {row["name"]: role for row, role in zip(rows, ("champion", "second", "third"))}
+    return teams, stats, podium
 
 
 def awards(user, tables, deployed):
-    teams, stats, champions = tables
+    teams, stats, podium = tables
     wins, podiums = stats.get(user, (0, 0))
     roles = ["linked"]
     if deployed:
@@ -77,8 +74,8 @@ def awards(user, tables, deployed):
         roles.append("winner")
     if wins >= 10:
         roles.append("ten")
-    if user in champions:
-        roles.append("champion")
+    if user in podium:
+        roles.append(podium[user])
     return roles
 
 

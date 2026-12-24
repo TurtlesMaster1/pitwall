@@ -1,5 +1,6 @@
 import io
 import json
+import time
 import pytest
 
 import discord_link as dc
@@ -74,8 +75,26 @@ def test_badges(tmp_path):
     table("history/alltime.json", 2)
     table("support/history/alltime.json", 3)
     table("f3/history/alltime.json", 5)
-    table("seasons/2020-02.json", 1)
+    table(time.strftime("v3/%Y-%m.json", time.gmtime()), 1)
     (tmp_path / "divisions.json").write_text('{"teams":{"sid":2}}')
     tables = dc.standings(tmp_path)
     assert dc.awards("sid", tables, True) == ["linked", "engineer", "f2", "podium", "winner", "ten", "champion"]
     assert dc.awards("other", tables, False) == ["linked"]
+
+
+def test_live_podium_moves_and_expires(tmp_path):
+    current = time.strftime("%Y-%m.json", time.gmtime())
+    (tmp_path / "v3").mkdir()
+    (tmp_path / "seasons").mkdir()
+    for path in ["seasons/2020-02.json", "v3/2020-02.json", "seasons/" + current]:
+        (tmp_path / path).write_text('{"constructors":[{"name":"old","starts":2}]}')
+
+    def ranking(names):
+        rows = [{"name": name, "points": 25} for name in names]
+        (tmp_path / "v3" / current).write_text(json.dumps({"constructors": rows}))
+        tables = dc.standings(tmp_path)
+        return {u: dc.awards(u, tables, False)[1:] for u in ["a", "b", "c", "old"]}
+
+    assert ranking(["a", "b", "c", "old"]) == {"a": ["champion"], "b": ["second"], "c": ["third"], "old": []}
+    assert ranking(["b", "c", "old", "a"]) == {"a": [], "b": ["champion"], "c": ["second"], "old": ["third"]}
+    assert not any(ranking([]).values())

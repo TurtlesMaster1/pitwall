@@ -4,17 +4,21 @@ import { openLogin, openScript } from "../account.js";
 import { esc } from "../../fmt.js";
 import { page } from "./common.js";
 
+// Match Discord's hierarchy while showing a single current division badge.
 const badges = [
-  ["linked", "✓", "Verified Driver", "Link your account"],
-  ["engineer", "🛠", "Engineer", "Deploy a race bot"],
-  ["division", "🏎", "Division driver", "Join an F1, F2 or F3 grid"],
-  ["podium", "🥉", "Podium Finisher", "Finish in the top three"],
-  ["winner", "🏆", "Race Winner", "Win in any division"],
-  ["ten", "🏁", "10 Wins", "Win ten races across divisions"],
   ["champion", "👑", "World Champion", "Hold first place in the current F1 team standings"],
   ["second", "🥈", "F1 #2", "Hold second place in the current F1 team standings"],
-  ["third", "🥉", "F1 #3", "Hold third place in the current F1 team standings"]
+  ["third", "🥉", "F1 #3", "Hold third place in the current F1 team standings"],
+  ["ten", "🏁", "10 Wins", "Win ten races across divisions"],
+  ["f1", "🏎", "Division driver", "Join an F1, F2 or F3 grid"],
+  ["winner", "🏆", "Race Winner", "Win in any division"],
+  ["f2", "🏎", "Division driver", "Join an F1, F2 or F3 grid"],
+  ["podium", "🥉", "Podium Finisher", "Finish in the top three"],
+  ["f3", "🏎", "Division driver", "Join an F1, F2 or F3 grid"],
+  ["engineer", "🛠", "Engineer", "Deploy a race bot"],
+  ["linked", "✓", "Verified Driver", "Link your account"]
 ];
+const visibleBadges = tier => badges.filter(([key]) => !/^f[123]$/.test(key) || key === (tier || "f3"));
 const send = action => api("/api/my/discord", { action });
 const invite = "https://discord.gg/dUDpwAyKnH";
 
@@ -61,9 +65,9 @@ export function mount(el) {
       <p role="status" class="muted">${message}</p>
       <div class="pass-actions">${actions}</div><p role="alert" class="err"></p></section>
       <section><h2>Driver badges</h2>
-      <ul>${badges.map(([key, icon, name, desc]) => {
-        const held = ready && (key === "division" ? tier : earned.includes(key));
-        return `<li><span aria-hidden="true">${icon}</span><div><b>${held && key === "division" ? tier.toUpperCase() + " Driver" : name}</b><div class="muted">${desc}</div></div>${held ? '<strong>Earned</strong>' : ""}</li>`;
+      <ul>${visibleBadges(tier).map(([key, icon, name, desc]) => {
+        const held = ready && earned.includes(key);
+        return `<li><span aria-hidden="true">${icon}</span><div><b>${held && key === tier ? tier.toUpperCase() + " Driver" : name}</b><div class="muted">${desc}</div></div>${held ? '<strong>Earned</strong>' : ""}</li>`;
       }).join("")}</ul></section>`;
   }
   main.onclick = async e => {

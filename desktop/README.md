@@ -10,6 +10,19 @@ Download `PITWALL-windows-x64.zip` (322 MB) from [this release](https://github.c
 
 It needs 64-bit Windows 10 or 11, a Direct3D 11 graphics card and about 2 GB of free memory. The program is not signed, so Windows may warn on the first start.
 
+### Linux
+
+The Windows program also runs through Wine. On Ubuntu or Debian:
+
+```sh
+sudo apt install wine wine64 unzip
+unzip PITWALL-windows-x64.zip && cd PITWALL
+wget https://raw.githubusercontent.com/TurtlesMaster1/pitwall/feat/windows-desktop-app/desktop/linux/pitwall.sh
+sh pitwall.sh
+```
+
+[`linux/pitwall.sh`](linux/pitwall.sh) keeps the app in its own Wine folder (`~/.local/share/pitwall-wine`) and passes options on to the program. Tested with Wine 10 on Ubuntu, with the live race and the recorded one, on a machine without a graphics card: the picture is right, at about 2 fps. It has not been tried with a real graphics card on Linux. DXVK crashed on that machine, so the script uses Wine's own Direct3D.
+
 It reads the same public feeds as the site. If the race server does not answer, a recorded race start plays and the app keeps trying to go live.
 
 | Key | Does |
